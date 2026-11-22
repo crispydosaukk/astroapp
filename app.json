@@ -3,7 +3,7 @@
     "name": "AstroParihar",
     "slug": "astroparihar",
     "scheme": "astroparihar",
-    "version": "1.0.2",
+    "version": "1.0.3",
     "orientation": "portrait",
     "userInterfaceStyle": "automatic",
     "backgroundColor": "#FAF9F6",
@@ -29,7 +29,7 @@
     },
     "android": {
       "package": "com.astroparihar.app",
-      "versionCode": 3,
+      "versionCode": 4,
       "edgeToEdgeEnabled": true,
       "googleServicesFile": "./google-services.json",
       "adaptiveIcon": {
