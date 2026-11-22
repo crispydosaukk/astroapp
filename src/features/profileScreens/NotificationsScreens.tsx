@@ -783,9 +783,6 @@ export function NotificationSettingsScreen() {
   const fetchNotifications = useNotificationStore((s) => s.fetchNotifications);
   const requestAndRegisterPushToken = useNotificationStore((s) => s.requestAndRegisterPushToken);
   const updatePreference = useNotificationStore((s) => s.updatePreference);
-  const sendTestLocalNotification = useNotificationStore((s) => s.sendTestLocalNotification);
-
-  const [testing, setTesting] = useState(false);
 
   useEffect(() => {
     if (!isAuth) {
@@ -815,27 +812,6 @@ export function NotificationSettingsScreen() {
       showSnackBar('Push notifications activated on this device!', '#2D9E6B');
     } else {
       showSnackBar('Please allow notifications in system settings.', colors.surfaceVariant);
-    }
-  };
-
-  const handleTestNotification = async (delaySeconds = 0) => {
-    setTesting(true);
-    const ok = await sendTestLocalNotification(delaySeconds);
-    setTesting(false);
-    if (ok) {
-      showSnackBar(
-        delaySeconds > 0
-          ? `Lock your screen now! Test alert arrives in ${delaySeconds} seconds.`
-          : 'Test notification delivered!',
-        '#2D9E6B'
-      );
-    } else {
-      showSnackBar(
-        Platform.OS === 'web'
-          ? 'Local push banners work on iOS & Android devices.'
-          : 'Enable notification permissions first to test.',
-        colors.surfaceVariant
-      );
     }
   };
 
@@ -1093,40 +1069,6 @@ export function NotificationSettingsScreen() {
             />
           </SettingsCard>
         </View>
-
-        {/* Test Notification Buttons */}
-        {settingsScreen.showTestButtons ? (
-          <View style={{ gap: 10 }}>
-            <ElevatedButton
-              testID="notificationSettings.sendTest"
-              label={testing ? settingsMicro.sendingTestLabel : settingsScreen.instantTestButtonLabel}
-              onPress={() => handleTestNotification(0)}
-              disabled={testing}
-              radius={14}
-              paddingV={15}
-              fontSize={14}
-              fontWeight="700"
-            />
-            <Pressable
-              testID="notificationSettings.sendLockScreenTest"
-              onPress={() => handleTestNotification(5)}
-              disabled={testing}
-              style={{
-                paddingVertical: 13,
-                borderRadius: 14,
-                borderWidth: 1.2,
-                borderColor: withAlpha(colors.goldAccent, 95),
-                backgroundColor: withAlpha(colors.goldAccent, colors.isLight ? 16 : 22),
-                alignItems: 'center',
-                justifyContent: 'center',
-              }}
-            >
-              <Text style={{ color: colors.goldAccent, fontSize: 13.5, fontWeight: '700' }}>
-                {settingsScreen.lockScreenTestButtonLabel}
-              </Text>
-            </Pressable>
-          </View>
-        ) : null}
       </ScrollView>
     </View>
   );
