@@ -23,7 +23,8 @@ import { ElevatedButton } from '@/components/common';
 import { showSnackBar } from '@/components/overlays';
 import { lh, Text } from '@/components/Text';
 import { IconBadge, SettingsCard, SwitchTile, TileDivider } from '@/components/tiles';
-import { AppRoutes, pop, push } from '@/navigation/routes';
+import { AppRoutes, go, pop, push } from '@/navigation/routes';
+import { useAuthStore } from '@/features/auth/authStore';
 import {
   AppNotificationItem,
   DEFAULT_NOTIFICATION_CATEGORIES,
@@ -115,6 +116,9 @@ export function NotificationsScreen() {
   const insets = useSafeAreaInsets();
   const { t } = useTranslation();
   const inboxMicro = useAppScreensCmsStore((s) => s.config.cmsMicroLabels.notificationsInbox);
+  const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
+  const authUser = useAuthStore((s) => s.user);
+  const isAuth = Boolean(isAuthenticated && authUser && (authUser.uid || authUser.phone));
 
   const notifications = useNotificationStore((s) => s.notifications);
   const categories = useNotificationStore((s) => s.categories);
@@ -158,9 +162,13 @@ export function NotificationsScreen() {
   }, [categories, notifications, inboxMicro.allTab, inboxMicro.unreadTab]);
 
   useEffect(() => {
+    if (!isAuth) {
+      useNotificationStore.getState().resetForGuest();
+      return;
+    }
     checkPermission();
     fetchNotifications();
-  }, [checkPermission, fetchNotifications]);
+  }, [isAuth, checkPermission, fetchNotifications]);
 
   const readSet = useMemo(() => new Set(readIds), [readIds]);
 
@@ -216,6 +224,72 @@ export function NotificationsScreen() {
       ]
     );
   };
+
+  if (!isAuth) {
+    return (
+      <View style={{ flex: 1, backgroundColor: colors.background }} testID="notifications.guestGate">
+        <AppBar
+          title={settingsScreen.inboxScreenTitle || t('profile.notifications', 'Notifications')}
+          onBack={pop}
+          testIDPrefix="notifications"
+          backgroundColor={colors.background}
+          backColor={colors.textPrimary}
+        />
+        <View style={{ flex: 1, justifyContent: 'center', paddingHorizontal: 24, paddingBottom: 60 }}>
+          <View
+            style={{
+              padding: 26,
+              borderRadius: 22,
+              backgroundColor: colors.surface,
+              borderWidth: 1.2,
+              borderColor: colors.cardBorder,
+              alignItems: 'center',
+            }}
+          >
+            <View
+              style={{
+                width: 66,
+                height: 66,
+                borderRadius: 33,
+                backgroundColor: withAlpha(colors.goldAccent, 24),
+                borderWidth: 1.2,
+                borderColor: withAlpha(colors.goldAccent, 80),
+                alignItems: 'center',
+                justifyContent: 'center',
+                marginBottom: 16,
+              }}
+            >
+              <AppIcon name="notifications_off_outlined" color={colors.goldAccent} size={32} />
+            </View>
+            <Text style={{ color: colors.textPrimary, fontSize: 18, fontWeight: '800', textAlign: 'center' }}>
+              Sign In to View Notifications
+            </Text>
+            <Text
+              style={{
+                color: colors.textSecondary,
+                fontSize: 13,
+                textAlign: 'center',
+                marginTop: 8,
+                lineHeight: 20,
+              }}
+            >
+              Sign in to your AstroParihar account to receive personalized daily horoscopes, auspicious Muhurat timings, consultation reminders, and wallet alerts.
+            </Text>
+            <ElevatedButton
+              testID="notifications.guestSignInBtn"
+              label="Sign In / Register"
+              onPress={() => go(AppRoutes.signInScreen)}
+              style={{ marginTop: 22, width: '100%' }}
+              radius={14}
+              paddingV={14}
+              fontSize={14}
+              fontWeight="700"
+            />
+          </View>
+        </View>
+      </View>
+    );
+  }
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.background }} testID="notifications.screen">
@@ -695,6 +769,9 @@ export function NotificationSettingsScreen() {
   const insets = useSafeAreaInsets();
   const { t } = useTranslation();
   const settingsMicro = useAppScreensCmsStore((s) => s.config.cmsMicroLabels.notificationSettings);
+  const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
+  const authUser = useAuthStore((s) => s.user);
+  const isAuth = Boolean(isAuthenticated && authUser && (authUser.uid || authUser.phone));
 
   const preferences = useNotificationStore((s) => s.preferences);
   const categories = useNotificationStore((s) => s.categories);
@@ -711,9 +788,13 @@ export function NotificationSettingsScreen() {
   const [testing, setTesting] = useState(false);
 
   useEffect(() => {
+    if (!isAuth) {
+      useNotificationStore.getState().resetForGuest();
+      return;
+    }
     checkPermission();
     fetchNotifications();
-  }, [checkPermission, fetchNotifications]);
+  }, [isAuth, checkPermission, fetchNotifications]);
 
   const handleToggle = async (
     key: string,
@@ -763,6 +844,75 @@ export function NotificationSettingsScreen() {
     () => categories.filter((c) => c.active !== false),
     [categories]
   );
+
+  if (!isAuth) {
+    return (
+      <View style={{ flex: 1, backgroundColor: colors.background }} testID="notificationSettings.guestGate">
+        <AppBar
+          title={
+            settingsScreen.settingsScreenTitle ||
+            t('profile.notificationSettings', 'Notification Settings')
+          }
+          onBack={pop}
+          testIDPrefix="notificationSettings"
+          backgroundColor={colors.background}
+          backColor={colors.textPrimary}
+        />
+        <View style={{ flex: 1, justifyContent: 'center', paddingHorizontal: 24, paddingBottom: 60 }}>
+          <View
+            style={{
+              padding: 26,
+              borderRadius: 22,
+              backgroundColor: colors.surface,
+              borderWidth: 1.2,
+              borderColor: colors.cardBorder,
+              alignItems: 'center',
+            }}
+          >
+            <View
+              style={{
+                width: 66,
+                height: 66,
+                borderRadius: 33,
+                backgroundColor: withAlpha(colors.goldAccent, 24),
+                borderWidth: 1.2,
+                borderColor: withAlpha(colors.goldAccent, 80),
+                alignItems: 'center',
+                justifyContent: 'center',
+                marginBottom: 16,
+              }}
+            >
+              <AppIcon name="tune_outlined" color={colors.goldAccent} size={32} />
+            </View>
+            <Text style={{ color: colors.textPrimary, fontSize: 18, fontWeight: '800', textAlign: 'center' }}>
+              Sign In to Manage Notification Settings
+            </Text>
+            <Text
+              style={{
+                color: colors.textSecondary,
+                fontSize: 13,
+                textAlign: 'center',
+                marginTop: 8,
+                lineHeight: 20,
+              }}
+            >
+              Please sign in to your AstroParihar account to customize your push alert categories, sound preferences, and quiet hours.
+            </Text>
+            <ElevatedButton
+              testID="notificationSettings.guestSignInBtn"
+              label="Sign In / Register"
+              onPress={() => go(AppRoutes.signInScreen)}
+              style={{ marginTop: 22, width: '100%' }}
+              radius={14}
+              paddingV={14}
+              fontSize={14}
+              fontWeight="700"
+            />
+          </View>
+        </View>
+      </View>
+    );
+  }
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.background }} testID="notificationSettings.screen">

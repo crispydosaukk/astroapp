@@ -59,7 +59,6 @@ export default function RootLayout() {
     loadLanguage();
     configureForegroundNotificationHandler();
     useNotificationStore.getState().hydrate();
-    useNotificationStore.getState().fetchNotifications();
     useAppScreensCmsStore.getState().hydrate();
     useAppScreensCmsStore.getState().fetchConfig();
     if (Platform.OS !== 'web') {
@@ -67,20 +66,33 @@ export default function RootLayout() {
     }
   }, [loadTheme, loadLanguage]);
 
-  // Register push token & refresh inbox on login and when app returns to foreground
+  // Register push token & refresh inbox ONLY when signed in; clear everything for Guests
   useEffect(() => {
     const store = useNotificationStore.getState();
+    const signedIn = Boolean(authUid || authPhone);
+    if (!signedIn) {
+      store.resetForGuest();
+      return;
+    }
     store.fetchNotifications();
     if (Platform.OS !== 'web') {
-      // Request permission when logged in; silently refresh token when already granted
-      store.requestAndRegisterPushToken(Boolean(authUid || authPhone));
+      store.requestAndRegisterPushToken(true);
     }
   }, [authUid, authPhone]);
 
   useEffect(() => {
+    const isSignedInNow = () => {
+      const st = useAuthStore.getState();
+      return Boolean(st.isAuthenticated && st.user && (st.user.uid || st.user.phone));
+    };
+
     const appStateSub = AppState.addEventListener('change', (state) => {
       if (state === 'active') {
-        useNotificationStore.getState().fetchNotifications();
+        if (isSignedInNow()) {
+          useNotificationStore.getState().fetchNotifications();
+        } else {
+          useNotificationStore.getState().resetForGuest();
+        }
         useAppScreensCmsStore.getState().fetchConfig();
       }
     });
@@ -90,6 +102,10 @@ export default function RootLayout() {
     }
 
     const handleResponse = (response: Notifications.NotificationResponse | null | undefined) => {
+      if (!isSignedInNow()) {
+        setTimeout(() => push('/sign-in-screen'), 180);
+        return;
+      }
       const data = response?.notification?.request?.content?.data as Record<string, any> | undefined;
       const notifId = typeof data?.notificationId === 'string' ? data.notificationId : '';
       const actionRoute = typeof data?.actionRoute === 'string' ? data.actionRoute : '';
@@ -109,7 +125,9 @@ export default function RootLayout() {
       .catch(() => {});
 
     const recvSub = Notifications.addNotificationReceivedListener(() => {
-      useNotificationStore.getState().fetchNotifications();
+      if (isSignedInNow()) {
+        useNotificationStore.getState().fetchNotifications();
+      }
     });
 
     const respSub = Notifications.addNotificationResponseReceivedListener(handleResponse);

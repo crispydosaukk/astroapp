@@ -505,7 +505,8 @@ export default function ProfileScreen() {
     });
   };
 
-  const unreadNotificationsCount = useNotificationStore((s) => s.unreadCount);
+  const rawUnreadNotificationsCount = useNotificationStore((s) => s.unreadCount);
+  const unreadNotificationsCount = isAuth ? rawUnreadNotificationsCount : 0;
 
   // 1. Fetch live dynamic profile configuration from Admin Dashboard API
   const fetchDynamicProfileConfig = async () => {
@@ -666,8 +667,12 @@ export default function ProfileScreen() {
   useEffect(() => {
     fetchDynamicProfileConfig();
     useSupportLegalStore.getState().fetchContent();
-    useNotificationStore.getState().fetchNotifications();
-  }, []);
+    if (isAuth) {
+      useNotificationStore.getState().fetchNotifications();
+    } else {
+      useNotificationStore.getState().resetForGuest();
+    }
+  }, [isAuth]);
 
   useEffect(() => {
     if (isAuthenticated) {
@@ -684,7 +689,9 @@ export default function ProfileScreen() {
     setRefreshing(true);
     await Promise.all([
       fetchDynamicProfileConfig(),
-      useNotificationStore.getState().fetchNotifications(),
+      isAuth
+        ? useNotificationStore.getState().fetchNotifications()
+        : useNotificationStore.getState().resetForGuest(),
       loadProfiles().then(() => loadUserData()).catch(() => loadUserData()),
       getWalletBalance().then(setWalletBalance),
     ]);

@@ -205,12 +205,26 @@ const STORAGE_SETTINGS_UI_KEY = 'astroparihar_notifications_settings_ui_v1';
 
 let handlerConfigured = false;
 
+function isUserSignedIn(): boolean {
+  const st = useAuthStore.getState();
+  return Boolean(st.isAuthenticated && st.user && (st.user.uid || st.user.phone));
+}
+
 export function configureForegroundNotificationHandler() {
   if (handlerConfigured || Platform.OS === 'web') return;
   handlerConfigured = true;
   try {
     Notifications.setNotificationHandler({
       handleNotification: async () => {
+        if (!isUserSignedIn()) {
+          return {
+            shouldShowAlert: false,
+            shouldShowBanner: false,
+            shouldShowList: false,
+            shouldPlaySound: false,
+            shouldSetBadge: false,
+          };
+        }
         const prefs = useNotificationStore.getState().preferences;
         return {
           shouldShowAlert: prefs.enabled,
@@ -265,6 +279,7 @@ interface NotificationStoreState {
   hydrated: boolean;
 
   hydrate: () => Promise<void>;
+  resetForGuest: () => Promise<void>;
   checkPermission: () => Promise<'granted' | 'denied' | 'undetermined' | 'unsupported'>;
   requestAndRegisterPushToken: (interactive?: boolean) => Promise<boolean>;
   fetchNotifications: () => Promise<void>;
@@ -295,26 +310,44 @@ export const useNotificationStore = create<NotificationStoreState>((set, get) =>
   loading: false,
   hydrated: false,
 
+  resetForGuest: async () => {
+    set({
+      notifications: [],
+      readIds: [],
+      deletedIds: [],
+      unreadCount: 0,
+      loading: false,
+    });
+    syncAppBadge(0);
+    await Promise.all([
+      AsyncStorage.removeItem(STORAGE_NOTIFS_KEY),
+      AsyncStorage.removeItem(STORAGE_READ_KEY),
+      AsyncStorage.removeItem(STORAGE_DEL_KEY),
+    ]).catch(() => {});
+  },
+
   hydrate: async () => {
     if (get().hydrated) return;
     try {
+      const signedIn = isUserSignedIn();
       const [rawNotifs, rawRead, rawDel, rawPrefs, rawToken, rawCats, rawSettingsUi] =
         await Promise.all([
-          AsyncStorage.getItem(STORAGE_NOTIFS_KEY),
-          AsyncStorage.getItem(STORAGE_READ_KEY),
-          AsyncStorage.getItem(STORAGE_DEL_KEY),
+          signedIn ? AsyncStorage.getItem(STORAGE_NOTIFS_KEY) : Promise.resolve(null),
+          signedIn ? AsyncStorage.getItem(STORAGE_READ_KEY) : Promise.resolve(null),
+          signedIn ? AsyncStorage.getItem(STORAGE_DEL_KEY) : Promise.resolve(null),
           AsyncStorage.getItem(STORAGE_PREFS_KEY),
-          AsyncStorage.getItem(STORAGE_TOKEN_KEY),
+          signedIn ? AsyncStorage.getItem(STORAGE_TOKEN_KEY) : Promise.resolve(null),
           AsyncStorage.getItem(STORAGE_CATS_KEY),
           AsyncStorage.getItem(STORAGE_SETTINGS_UI_KEY),
         ]);
 
-      const readIds: string[] = rawRead ? JSON.parse(rawRead) : [];
-      const deletedIds: string[] = rawDel ? JSON.parse(rawDel) : [];
+      const readIds: string[] = signedIn && rawRead ? JSON.parse(rawRead) : [];
+      const deletedIds: string[] = signedIn && rawDel ? JSON.parse(rawDel) : [];
       const delSet = new Set(deletedIds);
-      const cachedNotifs: AppNotificationItem[] = rawNotifs
-        ? (JSON.parse(rawNotifs) as AppNotificationItem[]).filter((n) => !delSet.has(n.id))
-        : [];
+      const cachedNotifs: AppNotificationItem[] =
+        signedIn && rawNotifs
+          ? (JSON.parse(rawNotifs) as AppNotificationItem[]).filter((n) => !delSet.has(n.id))
+          : [];
       const prefs: UserNotificationPreferences = rawPrefs
         ? { ...DEFAULT_NOTIFICATION_PREFERENCES, ...JSON.parse(rawPrefs) }
         : DEFAULT_NOTIFICATION_PREFERENCES;
@@ -325,7 +358,7 @@ export const useNotificationStore = create<NotificationStoreState>((set, get) =>
         ? { ...DEFAULT_NOTIFICATION_SETTINGS_SCREEN, ...JSON.parse(rawSettingsUi) }
         : DEFAULT_NOTIFICATION_SETTINGS_SCREEN;
 
-      const unreadCount = computeUnread(cachedNotifs, readIds);
+      const unreadCount = signedIn ? computeUnread(cachedNotifs, readIds) : 0;
       set({
         notifications: cachedNotifs,
         categories:
@@ -337,7 +370,7 @@ export const useNotificationStore = create<NotificationStoreState>((set, get) =>
         deletedIds,
         unreadCount,
         preferences: prefs,
-        expoPushToken: rawToken || null,
+        expoPushToken: signedIn ? rawToken || null : null,
         hydrated: true,
       });
       syncAppBadge(unreadCount);
@@ -363,6 +396,9 @@ export const useNotificationStore = create<NotificationStoreState>((set, get) =>
   },
 
   requestAndRegisterPushToken: async (interactive = true) => {
+    if (!isUserSignedIn()) {
+      return false;
+    }
     if (Platform.OS === 'web') {
       set({ permissionStatus: 'unsupported' });
       return false;
@@ -455,6 +491,10 @@ export const useNotificationStore = create<NotificationStoreState>((set, get) =>
 
   fetchNotifications: async () => {
     await get().hydrate();
+    if (!isUserSignedIn()) {
+      await get().resetForGuest();
+      return;
+    }
     set({ loading: true });
 
     try {

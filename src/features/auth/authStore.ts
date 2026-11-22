@@ -172,6 +172,11 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         await useBirthProfileStore.getState().clearProfiles();
       } catch {}
 
+      try {
+        const { useNotificationStore } = await import('@/services/notificationStore');
+        await useNotificationStore.getState().resetForGuest();
+      } catch {}
+
       // Clear all active user session and cached chat keys so guest mode is 100% clean
       const allKeys = await AsyncStorage.getAllKeys();
       const keysToRemove = allKeys.filter((k) =>
@@ -181,6 +186,8 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         k.startsWith('astroparihar_user_birth_details') ||
         k.startsWith('astroparihar_wallet_') ||
         k.startsWith('astroparihar_report_draft') ||
+        k.startsWith('astroparihar_notifications_') ||
+        k === 'astroparihar_push_token_v1' ||
         k === STORAGE_USER_KEY ||
         k === STORAGE_TOKEN_KEY
       );

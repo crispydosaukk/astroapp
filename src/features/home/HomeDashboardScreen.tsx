@@ -67,9 +67,11 @@ function HomeHeader() {
   const homeCms = useAppScreensCmsStore((s) => s.config.home);
   const user = useAuthStore((s) => s.user);
   const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
+  const isAuth = Boolean(isAuthenticated && user && (user.uid || user.phone));
   const activeProfile = useBirthProfileStore((s) => s.activeProfile);
   const loadProfiles = useBirthProfileStore((s) => s.loadProfiles);
-  const unreadNotificationsCount = useNotificationStore((s) => s.unreadCount);
+  const rawUnreadCount = useNotificationStore((s) => s.unreadCount);
+  const unreadNotificationsCount = isAuth ? rawUnreadCount : 0;
   const [showProfileSwitcher, setShowProfileSwitcher] = useState(false);
 
   useEffect(() => {
