@@ -266,11 +266,11 @@ export function isFemaleAstrologer(name?: string, gender?: string): boolean {
   return false;
 }
 
-// Android/iOS Male voice identifiers
+// Android/iOS Male voice identifiers (Studio Network HD & Local)
 const MALE_PATTERNS = [
   'male', 'man', 'boy', 'guy', 'david', 'ravi', 'mohan', 'madhav', 'kumar',
   'narayan', 'valluvar', 'george', 'mark', 'daniel', 'alex', 'oliver', 'tom',
-  'evan', 'fred', 'nathan', 'aaron', 'cove', 'echo', 'onyx', 'rishi', 'prabhat', 'anil', 'siddharth',
+  'evan', 'fred', 'nathan', 'aaron', 'cove', 'echo', 'onyx', 'ash', 'rishi', 'prabhat', 'anil', 'siddharth',
   '-tem-', 'tem-network', 'tem-local', '-tem', '_tem',
   '-hid-', 'hid-network', 'hid-local', '-hid', '_hid',
   '-hie-', 'hie-network', 'hie-local', '-hie', '_hie',
@@ -278,12 +278,14 @@ const MALE_PATTERNS = [
   '-him-', 'him-network', 'him-local', '-him', '_him',
   '-tpm-', 'tpm-network', 'tpm-local', '-tpm', '_tpm',
   '-tpb-', 'tpb-network', 'tpb-local', '-tpb', '_tpb',
+  '-tpd-', 'tpd-network', 'tpd-local', '-tpd', '_tpd',
+  '-iom-', 'iom-network', 'iom-local', '-iom', '_iom',
+  '-iol-', 'iol-network', 'iol-local', '-iol', '_iol',
   '-knm-', 'knm-network', 'knm-local', '-knm', '_knm',
   '-knd-', 'knd-network', 'knd-local', '-knd', '_knd',
   '-mlm-', 'mlm-network', 'mlm-local', '-mlm', '_mlm',
   '-mle-', 'mle-network', 'mle-local', '-mle', '_mle',
   '-end-', 'end-network', 'end-local', '-end', '_end',
-  '-enc-', 'enc-network', 'enc-local', '-enc', '_enc',
   '-ene-', 'ene-network', 'ene-local', '-ene', '_ene',
   '-enm-', 'enm-network', 'enm-local', '-enm', '_enm',
   '-dfm-', 'dfm-network', 'dfm-local', '-dfm', '_dfm',
@@ -292,23 +294,26 @@ const MALE_PATTERNS = [
   '_male', '-male', '#male', ':male', 'gender:male', 'gender=male'
 ];
 
-// Android/iOS Female voice identifiers
+// Android/iOS Female voice identifiers (Studio Network HD & Local)
 const FEMALE_PATTERNS = [
   'female', 'woman', 'girl', 'lady', 'zira', 'swara', 'heera', 'shruti', 'pallavi',
   'kalpana', 'samantha', 'ava', 'karen', 'moira', 'victoria', 'siri', 'juniper',
-  'nova', 'shimmer', 'breeze', 'allison', 'susan', 'fiona', 'veena', 'ananya', 'aditi',
+  'nova', 'shimmer', 'coral', 'sage', 'breeze', 'allison', 'susan', 'fiona', 'veena', 'ananya', 'aditi', 'neerja',
   '-tef-', 'tef-network', 'tef-local', '-tef', '_tef',
   '-tee-', 'tee-network', 'tee-local', '-tee', '_tee',
   '-hia-', 'hia-network', 'hia-local', '-hia', '_hia',
   '-hib-', 'hib-network', 'hib-local', '-hib', '_hib',
   '-taf-', 'taf-network', 'taf-local', '-taf', '_taf',
-  '-tpd-', 'tpd-network', 'tpd-local', '-tpd', '_tpd',
   '-tpf-', 'tpf-network', 'tpf-local', '-tpf', '_tpf',
+  '-iob-', 'iob-network', 'iob-local', '-iob', '_iob',
+  '-iog-', 'iog-network', 'iog-local', '-iog', '_iog',
+  '-sfg-', 'sfg-network', 'sfg-local', '-sfg', '_sfg',
   '-knf-', 'knf-network', 'knf-local', '-knf', '_knf',
   '-mlb-', 'mlb-network', 'mlb-local', '-mlb', '_mlb',
   '-mlf-', 'mlf-network', 'mlf-local', '-mlf', '_mlf',
   '-ena-', 'ena-network', 'ena-local', '-ena', '_ena',
   '-enb-', 'enb-network', 'enb-local', '-enb', '_enb',
+  '-enc-', 'enc-network', 'enc-local', '-enc', '_enc',
   '-enf-', 'enf-network', 'enf-local', '-enf', '_enf',
   '-dfc-', 'dfc-network', 'dfc-local', '-dfc', '_dfc',
   '-dff-', 'dff-network', 'dff-local', '-dff', '_dff',
@@ -358,67 +363,52 @@ async function resolveVoiceIdentifier(langCode: string, isFemale: boolean): Prom
 
     const premiumTags = ['enhanced', 'premium', 'natural', 'neural', 'wavenet', 'studio', 'high'];
 
+    const rankSmoothness = (v: Speech.Voice) => {
+      const id = `${v.name || ''} ${v.identifier || ''}`.toLowerCase();
+      let score = 0;
+      if (premiumTags.some((t) => id.includes(t))) score += 40;
+      if (id.includes('network')) score += 25; // Android Google HD Neural voices sound much smoother than robotic local voices
+      if (id.includes('en-in') || id.includes('en_in')) score += 10;
+      if (id.includes('local')) score += 5;
+      return score;
+    };
+
     if (!isFemale) {
-      // 1. Male Voice Search:
-      const maleCandidates = matching.filter((v) => {
-        const lower = `${v.name || ''} ${v.identifier || ''}`.toLowerCase();
-        const hasMale = MALE_PATTERNS.some((k) => lower.includes(k));
-        const hasFemale = FEMALE_PATTERNS.some((k) => lower.includes(k));
-        return hasMale && !hasFemale;
-      });
-
-      // Prefer local offline male voice
-      const localMale = maleCandidates.filter((v) => {
-        const lower = (v.identifier || '').toLowerCase();
-        return lower.includes('local') || !lower.includes('network');
-      });
-
-      if (localMale.length > 0) {
-        return { voiceId: localMale[0].identifier, isNativeGenderMatched: true };
-      }
+      // 1. Male Voice Search (prefer smooth HD network/neural male voices first):
+      const maleCandidates = matching
+        .filter((v) => {
+          const lower = `${v.name || ''} ${v.identifier || ''}`.toLowerCase();
+          const hasMale = MALE_PATTERNS.some((k) => lower.includes(k));
+          const hasFemale = FEMALE_PATTERNS.some((k) => lower.includes(k));
+          return hasMale && !hasFemale;
+        })
+        .sort((a, b) => rankSmoothness(b) - rankSmoothness(a));
 
       if (maleCandidates.length > 0) {
         return { voiceId: maleCandidates[0].identifier, isNativeGenderMatched: true };
       }
 
-      // No native male voice installed on device for this language (common in Telugu, Tamil, Kannada, Malayalam).
-      // Pick the reliable local offline voice for this language and use the Pandit baritone pitch modulator!
-      const localVoices = matching.filter((v) => {
-        const lower = (v.identifier || '').toLowerCase();
-        return lower.includes('local') || !lower.includes('network');
-      });
-
-      const fallbackLocal = localVoices.length > 0 ? localVoices[0] : matching[0];
-      return { voiceId: fallbackLocal?.identifier, isNativeGenderMatched: false };
+      // No native male voice installed on device for this language (common in some regional languages).
+      // Pick the smoothest voice for this language and apply a subtle baritone pitch shift.
+      const sorted = [...matching].sort((a, b) => rankSmoothness(b) - rankSmoothness(a));
+      return { voiceId: sorted[0]?.identifier, isNativeGenderMatched: false };
     } else {
-      // 2. Female Voice Search:
-      const femaleCandidates = matching.filter((v) => {
-        const lower = `${v.name || ''} ${v.identifier || ''}`.toLowerCase();
-        const hasFemale = FEMALE_PATTERNS.some((k) => lower.includes(k));
-        const hasMale = MALE_PATTERNS.some((k) => lower.includes(k));
-        return hasFemale && !hasMale;
-      });
-
-      const localFemale = femaleCandidates.filter((v) => {
-        const lower = (v.identifier || '').toLowerCase();
-        return lower.includes('local') || !lower.includes('network');
-      });
-
-      if (localFemale.length > 0) {
-        return { voiceId: localFemale[0].identifier, isNativeGenderMatched: true };
-      }
+      // 2. Female Voice Search (prefer smooth HD network/neural female voices first):
+      const femaleCandidates = matching
+        .filter((v) => {
+          const lower = `${v.name || ''} ${v.identifier || ''}`.toLowerCase();
+          const hasFemale = FEMALE_PATTERNS.some((k) => lower.includes(k));
+          const hasMale = MALE_PATTERNS.some((k) => lower.includes(k));
+          return hasFemale && !hasMale;
+        })
+        .sort((a, b) => rankSmoothness(b) - rankSmoothness(a));
 
       if (femaleCandidates.length > 0) {
         return { voiceId: femaleCandidates[0].identifier, isNativeGenderMatched: true };
       }
 
-      const localVoices = matching.filter((v) => {
-        const lower = (v.identifier || '').toLowerCase();
-        return lower.includes('local') || !lower.includes('network');
-      });
-
-      const fallbackLocal = localVoices.length > 0 ? localVoices[0] : matching[0];
-      return { voiceId: fallbackLocal?.identifier, isNativeGenderMatched: false };
+      const sorted = [...matching].sort((a, b) => rankSmoothness(b) - rankSmoothness(a));
+      return { voiceId: sorted[0]?.identifier, isNativeGenderMatched: false };
     }
   } catch {
     return { voiceId: undefined, isNativeGenderMatched: false };
@@ -453,7 +443,21 @@ async function fetchSmoothNeuralAudioChunk(params: {
     clearTimeout(timeout);
     if (!res.ok) return null;
     const data = await res.json();
-    if (data?.success && typeof data.audioBase64 === 'string' && data.audioBase64.length > 64) {
+    const voiceUsed = String(data?.voiceUsed || '').toLowerCase();
+    // Only use remote audio if the server synthesized a genuine gender-specific studio voice
+    // (OpenAI ChatGPT gpt-4o-mini-tts / tts-1-hd or true neural voice).
+    // Reject single-voice generic fallbacks (e.g. Google Translate fallback:*) so Male and Female
+    // astrologers ALWAYS keep strictly separate, smooth voices on-device until studio TTS is active.
+    const isGenuineStudioVoice =
+      data?.provider === 'openai' ||
+      voiceUsed.startsWith('openai:') ||
+      voiceUsed.startsWith('neural:');
+    if (
+      data?.success &&
+      isGenuineStudioVoice &&
+      typeof data.audioBase64 === 'string' &&
+      data.audioBase64.length > 64
+    ) {
       return data.audioBase64;
     }
     return null;
