@@ -90,6 +90,9 @@ export default function RootLayout() {
       if (state === 'active') {
         if (isSignedInNow()) {
           useNotificationStore.getState().fetchNotifications();
+          if (Platform.OS !== 'web') {
+            useNotificationStore.getState().requestAndRegisterPushToken(false);
+          }
         } else {
           useNotificationStore.getState().resetForGuest();
         }
