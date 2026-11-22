@@ -3,7 +3,7 @@
     "name": "AstroParihar",
     "slug": "astroparihar",
     "scheme": "astroparihar",
-    "version": "1.0.3",
+    "version": "1.0.4",
     "orientation": "portrait",
     "userInterfaceStyle": "automatic",
     "backgroundColor": "#FAF9F6",
@@ -29,12 +29,12 @@
     },
     "android": {
       "package": "com.astroparihar.app",
-      "versionCode": 4,
+      "versionCode": 5,
       "edgeToEdgeEnabled": true,
       "googleServicesFile": "./google-services.json",
       "adaptiveIcon": {
         "foregroundImage": "./assets/images/app_logo_emblem_adaptive.png",
-        "backgroundColor": "#080D1A"
+        "backgroundColor": "#FAF9F6"
       },
       "permissions": [
         "CAMERA",
