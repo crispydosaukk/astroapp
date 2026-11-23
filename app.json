@@ -34,7 +34,7 @@
       "googleServicesFile": "./google-services.json",
       "adaptiveIcon": {
         "foregroundImage": "./assets/images/app_logo_emblem_adaptive.png",
-        "backgroundColor": "#FAF9F6"
+        "backgroundColor": "#FFFFFF"
       },
       "permissions": [
         "CAMERA",
