@@ -78,6 +78,9 @@ export default function RootLayout() {
     if (Platform.OS !== 'web') {
       store.requestAndRegisterPushToken(true);
     }
+    import('@/services/sessionService')
+      .then(({ registerOrHeartbeatSession }) => registerOrHeartbeatSession())
+      .catch(() => {});
   }, [authUid, authPhone]);
 
   useEffect(() => {
@@ -93,6 +96,9 @@ export default function RootLayout() {
           if (Platform.OS !== 'web') {
             useNotificationStore.getState().requestAndRegisterPushToken(false);
           }
+          import('@/services/sessionService')
+            .then(({ registerOrHeartbeatSession }) => registerOrHeartbeatSession())
+            .catch(() => {});
         } else {
           useNotificationStore.getState().resetForGuest();
         }

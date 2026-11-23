@@ -574,30 +574,64 @@ export default function ConsultationHistoryScreen() {
                     <Text numberOfLines={2} style={{ color: colors.textSecondary, fontSize: 11 }}>{`${cms.topicPrefix} ${c.topic}`}</Text>
                   </View>
 
-                  <View style={{ marginTop: 12, flexDirection: 'row', alignItems: 'center' }}>
-                    {[0, 1, 2, 3, 4].map((i) => (
-                      <AppIcon key={i} name={i < c.rating ? 'star_rounded' : 'star_outline_rounded'} color={colors.goldAccent} size={15} />
-                    ))}
-                    <Text style={{ marginLeft: 6, flex: 1, color: colors.textMuted, fontSize: 11 }}>{c.status}</Text>
+                  {/* Rating & Status Row */}
+                  <View
+                    style={{
+                      marginTop: 12,
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: 10,
+                    }}
+                  >
+                    <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+                      {[0, 1, 2, 3, 4].map((i) => (
+                        <AppIcon key={i} name={i < c.rating ? 'star_rounded' : 'star_outline_rounded'} color={colors.goldAccent} size={16} />
+                      ))}
+                    </View>
+                    <View
+                      style={{
+                        flexShrink: 0,
+                        flexDirection: 'row',
+                        alignItems: 'center',
+                        paddingHorizontal: 9,
+                        paddingVertical: 3,
+                        borderRadius: 100,
+                        backgroundColor: withAlpha('#2D9E6B', colors.isLight ? 18 : 26),
+                        borderWidth: 1,
+                        borderColor: withAlpha('#2D9E6B', 55),
+                      }}
+                    >
+                      <AppIcon name="check_circle_outline" color="#2D9E6B" size={12} style={{ marginRight: 4 }} />
+                      <Text
+                        numberOfLines={1}
+                        style={{ color: '#2D9E6B', fontSize: 11, fontWeight: '700' }}
+                      >
+                        {c.status || 'Completed'}
+                      </Text>
+                    </View>
+                  </View>
 
-                    {/* View Summary Report Button */}
+                  {/* Action Buttons Row */}
+                  <View style={{ marginTop: 10, flexDirection: 'row', alignItems: 'center', gap: 10 }}>
                     <Pressable
                       testID={`consultationHistory.card.${idx}.viewReport`}
                       onPress={() => handleViewReport(c)}
                       style={{
-                        marginRight: 8,
+                        flex: 1,
                         paddingHorizontal: 12,
-                        paddingVertical: 6,
+                        paddingVertical: 8,
                         borderRadius: 100,
-                        backgroundColor: withAlpha(colors.goldAccent, colors.isLight ? 25 : 30),
+                        backgroundColor: withAlpha(colors.goldAccent, colors.isLight ? 22 : 28),
                         borderWidth: 1,
                         borderColor: colors.goldAccent,
                         flexDirection: 'row',
                         alignItems: 'center',
+                        justifyContent: 'center',
                       }}
                     >
-                      <AppIcon name="description" color={colors.goldAccent} size={13} style={{ marginRight: 4 }} />
-                      <Text style={{ color: colors.goldAccent, fontSize: 11, fontWeight: '800' }}>
+                      <AppIcon name="description" color={colors.goldAccent} size={14} style={{ marginRight: 5 }} />
+                      <Text numberOfLines={1} style={{ color: colors.goldAccent, fontSize: 12, fontWeight: '800' }}>
                         {cms.viewReportBtn}
                       </Text>
                     </Pressable>
@@ -606,13 +640,16 @@ export default function ConsultationHistoryScreen() {
                       testID={`consultationHistory.card.${idx}.bookAgain`}
                       onPress={() => handleBookAgain(c)}
                       style={{
+                        flex: 1,
                         paddingHorizontal: 12,
-                        paddingVertical: 6,
+                        paddingVertical: 8,
                         borderRadius: 100,
                         backgroundColor: colors.goldAccent,
+                        alignItems: 'center',
+                        justifyContent: 'center',
                       }}
                     >
-                      <Text style={{ color: '#0A0E1A', fontSize: 11, fontWeight: '800' }}>
+                      <Text numberOfLines={1} style={{ color: '#0A0E1A', fontSize: 12, fontWeight: '800' }}>
                         {c.source === 'ai' ? cms.consultAiBtn : cms.bookAgainBtn}
                       </Text>
                     </Pressable>

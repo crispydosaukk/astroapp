@@ -119,6 +119,11 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         await AsyncStorage.setItem(userKey, JSON.stringify(detailsToSave));
         if (phoneKey) await AsyncStorage.setItem(phoneKey, JSON.stringify(detailsToSave));
         await AsyncStorage.setItem('astroparihar_user_birth_details', JSON.stringify(detailsToSave));
+
+        // Register real active device session in backend
+        import('@/services/sessionService')
+          .then(({ registerOrHeartbeatSession }) => registerOrHeartbeatSession())
+          .catch(() => {});
       } else {
         await AsyncStorage.removeItem(STORAGE_USER_KEY);
         await AsyncStorage.removeItem(STORAGE_TOKEN_KEY);
@@ -160,6 +165,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   },
 
   logout: async () => {
+    const prevUser = get().user;
     set({
       user: null,
       token: null,
@@ -167,6 +173,11 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       pendingAuth: null,
     });
     try {
+      try {
+        const { markCurrentSessionLoggedOut } = await import('@/services/sessionService');
+        await markCurrentSessionLoggedOut(prevUser?.uid, prevUser?.phone);
+      } catch {}
+
       try {
         const { useBirthProfileStore } = await import('@/services/birthProfileStore');
         await useBirthProfileStore.getState().clearProfiles();

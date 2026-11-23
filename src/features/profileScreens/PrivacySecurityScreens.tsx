@@ -4,24 +4,30 @@
  */
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { LinearGradient } from 'expo-linear-gradient';
-import React, { useEffect, useState } from 'react';
-import { Alert, Pressable, RefreshControl, ScrollView, View } from 'react-native';
+import React, { useCallback, useEffect, useState } from 'react';
+import { ActivityIndicator, Alert, Pressable, RefreshControl, ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AppBar } from '@/components/AppBar';
 import { AppIcon } from '@/components/AppIcon';
-import { ProgressRing } from '@/components/common';
+import { ElevatedButton } from '@/components/common';
 import { showSnackBar } from '@/components/overlays';
 import { Text } from '@/components/Text';
 import { IconBadge, ListTile, SettingsCard, SwitchTile, TileDivider } from '@/components/tiles';
+import { useAuthStore } from '@/features/auth/authStore';
 import { AppRoutes, go, pop, push } from '@/navigation/routes';
 import { requestPermanentAccountDeletion } from '@/services/accountDeletionService';
+import {
+  ActiveDeviceSession,
+  fetchActiveSessions,
+  revokeAllOtherDeviceSessions,
+  revokeDeviceSession,
+} from '@/services/sessionService';
 import { useSupportLegalStore } from '@/services/supportLegalStore';
 import { withAlpha } from '@/theme/colors';
 import { useTranslation } from '@/theme/languageStore';
 import { useThemeColors } from '@/theme/themeStore';
 
 const STORAGE_PRIVACY_PREFS = 'astroparihar_user_privacy_toggles_v1';
-const STORAGE_SECURITY_PREFS = 'astroparihar_user_security_toggles_v1';
 
 const H = ({ children }: { children: string }) => {
   const colors = useThemeColors();
@@ -224,6 +230,23 @@ export function PrivacyScreen() {
   );
 }
 
+function formatSessionLastActive(session: ActiveDeviceSession): string {
+  if (session.isCurrent) return 'Active now';
+  const ts = session.lastActiveAtMs || Date.parse(session.lastActiveAt || '');
+  if (!ts || Number.isNaN(ts)) return 'Active recently';
+  const diffMs = Math.max(0, Date.now() - ts);
+  if (diffMs < 60_000) return 'Active just now';
+  if (diffMs < 3_600_000) return `Active ${Math.floor(diffMs / 60_000)}m ago`;
+  if (diffMs < 86_400_000) return `Active ${Math.floor(diffMs / 3_600_000)}h ago`;
+  return `Active ${Math.floor(diffMs / 86_400_000)}d ago`;
+}
+
+function getSessionDeviceIcon(platform: string): string {
+  if (platform === 'web') return 'laptop_mac';
+  if (platform === 'ios') return 'phone_iphone';
+  return 'phone_android';
+}
+
 export function SecurityScreen() {
   const insets = useSafeAreaInsets();
   const colors = useThemeColors();
@@ -231,35 +254,124 @@ export function SecurityScreen() {
 
   const sec = useSupportLegalStore((s) => s.content.securityScreen);
   const fetchContent = useSupportLegalStore((s) => s.fetchContent);
-  const [refreshing, setRefreshing] = useState(false);
 
-  const [bio, setBio] = useState(true);
-  const [twoFactor, setTwoFactor] = useState(false);
-  const [alerts, setAlerts] = useState(true);
+  const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
+  const authUser = useAuthStore((s) => s.user);
+  const logout = useAuthStore((s) => s.logout);
+
+  const [refreshing, setRefreshing] = useState(false);
+  const [loadingSessions, setLoadingSessions] = useState(false);
+  const [sessions, setSessions] = useState<ActiveDeviceSession[]>([]);
+  const [currentSessionId, setCurrentSessionId] = useState('');
+  const [revokingId, setRevokingId] = useState<string | null>(null);
+  const [revokingAll, setRevokingAll] = useState(false);
+
+  const loadSessions = useCallback(async () => {
+    if (!isAuthenticated) {
+      setSessions([]);
+      setCurrentSessionId('');
+      return;
+    }
+    setLoadingSessions(true);
+    try {
+      const result = await fetchActiveSessions();
+      if (result.currentSessionRevoked) {
+        showSnackBar('This session was signed out from another device.', '#CF4444');
+        go(AppRoutes.signInScreen);
+        return;
+      }
+      setSessions(result.sessions);
+      setCurrentSessionId(result.currentSessionId);
+    } finally {
+      setLoadingSessions(false);
+    }
+  }, [isAuthenticated]);
 
   useEffect(() => {
     fetchContent();
-    AsyncStorage.getItem(STORAGE_SECURITY_PREFS)
-      .then((raw) => {
-        if (raw) {
-          const parsed = JSON.parse(raw);
-          if (typeof parsed.bio === 'boolean') setBio(parsed.bio);
-          if (typeof parsed.twoFactor === 'boolean') setTwoFactor(parsed.twoFactor);
-          if (typeof parsed.alerts === 'boolean') setAlerts(parsed.alerts);
-        }
-      })
-      .catch(() => {});
   }, [fetchContent]);
 
-  const persistSecurity = (next: { bio: boolean; twoFactor: boolean; alerts: boolean }) => {
-    AsyncStorage.setItem(STORAGE_SECURITY_PREFS, JSON.stringify(next)).catch(() => {});
-  };
+  useEffect(() => {
+    loadSessions();
+  }, [loadSessions]);
 
   const onRefresh = async () => {
     setRefreshing(true);
-    await fetchContent();
+    await Promise.all([fetchContent(), loadSessions()]);
     setRefreshing(false);
   };
+
+  const handleChangeMobileNumber = () => {
+    Alert.alert(
+      'Change Mobile Number?',
+      'To switch to a different mobile number, you will be signed out of this session and asked to verify your new number via OTP.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Verify New Number',
+          onPress: async () => {
+            await logout();
+            go(AppRoutes.signInScreen);
+          },
+        },
+      ]
+    );
+  };
+
+  const handleRevokeSession = (session: ActiveDeviceSession) => {
+    Alert.alert(
+      'Revoke Device Session?',
+      `Sign out "${session.deviceName}" from your AstroParihar account?`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: sec.revokeButtonText || 'Revoke',
+          style: 'destructive',
+          onPress: async () => {
+            setRevokingId(session.sessionId);
+            const ok = await revokeDeviceSession(session.sessionId);
+            setRevokingId(null);
+            if (ok) {
+              setSessions((prev) => prev.filter((item) => item.sessionId !== session.sessionId));
+              showSnackBar(`Signed out ${session.deviceName}`, '#2D9E6B');
+            } else {
+              showSnackBar('Could not revoke session. Please try again.', '#CF4444');
+            }
+          },
+        },
+      ]
+    );
+  };
+
+  const handleRevokeAllOtherSessions = () => {
+    const otherCount = sessions.filter((s) => !s.isCurrent).length;
+    if (otherCount === 0 || !currentSessionId) return;
+
+    Alert.alert(
+      'Sign Out Other Devices?',
+      `This will immediately revoke ${otherCount} other active ${otherCount === 1 ? 'session' : 'sessions'} while keeping this device signed in.`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Sign Out Others',
+          style: 'destructive',
+          onPress: async () => {
+            setRevokingAll(true);
+            const ok = await revokeAllOtherDeviceSessions(currentSessionId);
+            setRevokingAll(false);
+            if (ok) {
+              setSessions((prev) => prev.filter((item) => item.isCurrent));
+              showSnackBar('Signed out all other devices', '#2D9E6B');
+            } else {
+              showSnackBar('Could not revoke other sessions. Please try again.', '#CF4444');
+            }
+          },
+        },
+      ]
+    );
+  };
+
+  const otherSessionsCount = sessions.filter((s) => !s.isCurrent).length;
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.background }} testID="security.screen">
@@ -274,189 +386,219 @@ export function SecurityScreen() {
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.goldAccent} />}
         contentContainerStyle={{ paddingHorizontal: 20, paddingTop: 16, paddingBottom: Math.max(150, insets.bottom + 90), gap: 20 }}
       >
-        <LinearGradient
-          colors={
-            colors.isLight
-              ? ['#FFF9F0', '#F2E9DE']
-              : [withAlpha(colors.goldAccent, 25), colors.surfaceVariant]
-          }
-          start={{ x: 0, y: 0.5 }}
-          end={{ x: 1, y: 0.5 }}
-          style={{
-            padding: 20,
-            borderRadius: 20,
-            borderWidth: 1,
-            borderColor: colors.cardBorder,
-            flexDirection: 'row',
-            alignItems: 'center',
-          }}
-        >
-          <ProgressRing
-            value={twoFactor ? 1 : 0.65}
-            size={64}
-            strokeWidth={6}
-            color={twoFactor ? '#2D9E6B' : '#D4821A'}
-            backgroundColor={colors.surfaceVariant}
+        {!isAuthenticated ? (
+          <View
+            style={{
+              backgroundColor: colors.surface,
+              borderRadius: 20,
+              borderWidth: 1,
+              borderColor: colors.cardBorder,
+              padding: 24,
+              alignItems: 'center',
+            }}
           >
-            <Text style={{ color: colors.textPrimary, fontSize: 16, fontWeight: '800' }}>
-              {twoFactor ? '100' : '65'}
+            <View
+              style={{
+                width: 64,
+                height: 64,
+                borderRadius: 32,
+                backgroundColor: withAlpha(colors.goldAccent, 24),
+                borderWidth: 1,
+                borderColor: withAlpha(colors.goldAccent, 60),
+                alignItems: 'center',
+                justifyContent: 'center',
+              }}
+            >
+              <AppIcon name="verified_user" color={colors.goldAccent} size={30} />
+            </View>
+            <Text style={{ marginTop: 16, color: colors.textPrimary, fontSize: 17, fontWeight: '700', textAlign: 'center' }}>
+              Sign In to Manage Account Security
             </Text>
-          </ProgressRing>
-          <View style={{ marginLeft: 16, flex: 1 }}>
-            <Text style={{ color: colors.textPrimary, fontSize: 16, fontWeight: '700' }}>
-              {twoFactor ? sec.statusTitleHigh || 'Excellent Security' : sec.statusTitleLow || 'Good Security'}
+            <Text style={{ marginTop: 8, color: colors.textMuted, fontSize: 13, lineHeight: 19, textAlign: 'center' }}>
+              Sign in with your mobile number via OTP to manage your verified mobile credential and active device sessions.
             </Text>
-            <Text style={{ marginTop: 4, color: colors.textMuted, fontSize: 12 }}>
-              {twoFactor
-                ? sec.statusSubtitleHigh || 'Your account is fully protected'
-                : sec.statusSubtitleLow || 'Enable 2FA to achieve 100% protection'}
-            </Text>
+            <ElevatedButton
+              label="Sign In / Register"
+              onPress={() => go(AppRoutes.signInScreen)}
+              bg={colors.goldAccent}
+              fg="#FFFFFF"
+              style={{ marginTop: 20, width: '100%' }}
+              paddingV={13}
+              fontSize={14}
+            />
           </View>
-        </LinearGradient>
-
-        <View>
-          <H>{sec.sectionTitle || 'Authentication'}</H>
-          <SettingsCard>
-            <SwitchTile
-              testID="security.biometric"
-              title={sec.biometricTitle || 'Biometric Login'}
-              subtitle={sec.biometricSubtitle || 'Use fingerprint or Face ID'}
-              value={bio}
-              onChange={(v) => {
-                setBio(v);
-                persistSecurity({ bio: v, twoFactor, alerts });
-                showSnackBar(`${sec.biometricTitle || 'Biometric login'} ${v ? 'activated' : 'deactivated'}`, colors.surfaceVariant);
+        ) : (
+          <>
+            <LinearGradient
+              colors={[withAlpha('#2D9E6B', colors.isLight ? 22 : 32), colors.surface]}
+              start={{ x: 0, y: 0.5 }}
+              end={{ x: 1, y: 0.5 }}
+              style={{
+                padding: 18,
+                borderRadius: 18,
+                borderWidth: 1,
+                borderColor: withAlpha('#2D9E6B', 80),
+                flexDirection: 'row',
+                alignItems: 'center',
               }}
-              secondary={<IconBadge icon="fingerprint_rounded" color={colors.goldAccent} size={22} />}
-            />
-            <TileDivider indent={16} endIndent={16} />
-            <SwitchTile
-              testID="security.twoFactor"
-              title={sec.twoFactorTitle || 'Two-Factor Authentication'}
-              subtitle={sec.twoFactorSubtitle || 'Extra security via SMS/WhatsApp OTP'}
-              value={twoFactor}
-              onChange={(v) => {
-                setTwoFactor(v);
-                persistSecurity({ bio, twoFactor: v, alerts });
-                showSnackBar(
-                  `${sec.twoFactorTitle || '2FA'} ${v ? 'enabled! Security score is now 100%' : 'disabled'}`,
-                  colors.surfaceVariant
-                );
-              }}
-              secondary={<IconBadge icon="security_outlined" color="#4FC3F7" size={22} />}
-            />
-            <TileDivider indent={16} endIndent={16} />
-            <SwitchTile
-              testID="security.loginAlerts"
-              title={sec.alertsTitle || 'Login Alerts'}
-              subtitle={sec.alertsSubtitle || 'Get notified of new logins'}
-              value={alerts}
-              onChange={(v) => {
-                setAlerts(v);
-                persistSecurity({ bio, twoFactor, alerts: v });
-              }}
-              secondary={<IconBadge icon="notifications_active_outlined" color="#2D9E6B" size={22} />}
-            />
-          </SettingsCard>
-        </View>
-
-        <View>
-          <H>{sec.credentialsSectionTitle || 'Account Credentials'}</H>
-          <SettingsCard>
-            <ListTile
-              testID="security.changePassword"
-              leading={<IconBadge icon="lock_outline_rounded" color={colors.goldAccent} />}
-              title={sec.changePasswordTitle || 'Change Password'}
-              subtitle={sec.changePasswordSubtitle || 'Update your master passcode'}
-              trailing="chevron"
-              onPress={() =>
-                showSnackBar(
-                  sec.changePasswordMessage || 'Passcode reset link sent to registered mobile',
-                  colors.surfaceVariant
-                )
-              }
-            />
-            <TileDivider />
-            <ListTile
-              testID="security.changePhone"
-              leading={<IconBadge icon="phone_outlined" color="#4FC3F7" />}
-              title={sec.changePhoneTitle || 'Change Mobile Number'}
-              subtitle={sec.changePhoneSubtitle || 'Update linked OTP number'}
-              trailing="chevron"
-              onPress={() =>
-                showSnackBar(
-                  sec.changePhoneMessage || 'Verification OTP will be required on new phone number',
-                  colors.surfaceVariant
-                )
-              }
-            />
-          </SettingsCard>
-        </View>
-
-        <View>
-          <H>{sec.sessionSectionTitle || 'Active Sessions'}</H>
-          <SettingsCard>
-            {(
-              [
-                ['📱', sec.deviceTitle || 'Primary Mobile App', sec.deviceSubtitle || 'Current Active Device', true],
-                ['💻', sec.secondarySessionTitle || 'Web Astro Dashboard', sec.secondarySessionSubtitle || 'Active 2h ago', false],
-              ] as const
-            ).map(([e, d, info, cur], i) => (
-              <View key={d}>
-                {i > 0 ? <TileDivider /> : null}
-                <ListTile
-                  leading={
-                    <View
-                      style={{
-                        width: 40,
-                        height: 40,
-                        borderRadius: 10,
-                        backgroundColor: colors.surfaceVariant,
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                      }}
-                    >
-                      <Text style={{ fontSize: 18 }}>{e}</Text>
-                    </View>
-                  }
-                  titleNode={
-                    <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-                      <Text style={{ color: colors.textPrimary, fontSize: 13, fontWeight: '600' }}>{d}</Text>
-                      {cur ? (
-                        <View
-                          style={{
-                            marginLeft: 8,
-                            paddingHorizontal: 6,
-                            paddingVertical: 2,
-                            borderRadius: 6,
-                            backgroundColor: withAlpha('#2D9E6B', 25),
-                          }}
-                        >
-                          <Text style={{ color: '#2D9E6B', fontSize: 10, fontWeight: '700' }}>
-                            {sec.currentBadgeText || 'Current'}
-                          </Text>
-                        </View>
-                      ) : null}
-                    </View>
-                  }
-                  subtitle={info}
-                  trailing={
-                    cur ? null : (
-                      <Pressable
-                        testID="security.revoke"
-                        onPress={() => showSnackBar(sec.revokeMessage || 'Web session logged out', colors.surfaceVariant)}
-                      >
-                        <Text style={{ color: '#CF4444', fontSize: 12, fontWeight: '600' }}>
-                          {sec.revokeButtonText || 'Revoke'}
-                        </Text>
-                      </Pressable>
-                    )
-                  }
-                />
+            >
+              <View
+                style={{
+                  width: 48,
+                  height: 48,
+                  borderRadius: 24,
+                  backgroundColor: withAlpha('#2D9E6B', 28),
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                }}
+              >
+                <AppIcon name="verified_user" color="#2D9E6B" size={24} />
               </View>
-            ))}
-          </SettingsCard>
-        </View>
+              <View style={{ marginLeft: 14, flex: 1 }}>
+                <Text style={{ color: colors.textPrimary, fontSize: 15, fontWeight: '700' }}>
+                  OTP-Protected Account
+                </Text>
+                <Text style={{ marginTop: 3, color: colors.textMuted, fontSize: 12, lineHeight: 17 }}>
+                  {authUser?.phone
+                    ? `Verified mobile: ${authUser.phone}`
+                    : 'Your account uses passwordless mobile OTP verification.'}
+                </Text>
+              </View>
+            </LinearGradient>
+
+            <View>
+              <H>{sec.credentialsSectionTitle || 'Account Credentials'}</H>
+              <SettingsCard>
+                <ListTile
+                  testID="security.changePhone"
+                  leading={<IconBadge icon="phone_outlined" color="#4FC3F7" />}
+                  title={sec.changePhoneTitle || 'Change Mobile Number'}
+                  subtitle={
+                    authUser?.phone
+                      ? `Linked: ${authUser.phone}`
+                      : sec.changePhoneSubtitle || 'Update linked OTP number'
+                  }
+                  trailing="chevron"
+                  onPress={handleChangeMobileNumber}
+                />
+              </SettingsCard>
+            </View>
+
+            <View>
+              <H>{sec.sessionSectionTitle || 'Active Sessions'}</H>
+              <SettingsCard>
+                {loadingSessions && sessions.length === 0 ? (
+                  <View style={{ padding: 20, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 10 }}>
+                    <ActivityIndicator size="small" color={colors.goldAccent} />
+                    <Text style={{ color: colors.textMuted, fontSize: 13 }}>Loading active sessions...</Text>
+                  </View>
+                ) : (
+                  sessions.map((session, i) => {
+                    const isRevokingThis = revokingId === session.sessionId;
+                    const versionPart = session.appVersion ? ` • v${session.appVersion}` : '';
+                    const subtitleText = `${session.osLabel}${versionPart} • ${formatSessionLastActive(session)}`;
+
+                    return (
+                      <View key={session.sessionId}>
+                        {i > 0 ? <TileDivider /> : null}
+                        <ListTile
+                          leading={
+                            <IconBadge
+                              icon={getSessionDeviceIcon(session.platform)}
+                              color={session.isCurrent ? '#2D9E6B' : colors.goldAccent}
+                            />
+                          }
+                          titleNode={
+                            <View style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
+                              <Text
+                                style={{ color: colors.textPrimary, fontSize: 13, fontWeight: '600', flexShrink: 1 }}
+                                numberOfLines={1}
+                              >
+                                {session.deviceName}
+                              </Text>
+                              {session.isCurrent ? (
+                                <View
+                                  style={{
+                                    paddingHorizontal: 7,
+                                    paddingVertical: 2,
+                                    borderRadius: 6,
+                                    backgroundColor: withAlpha('#2D9E6B', 25),
+                                    flexShrink: 0,
+                                  }}
+                                >
+                                  <Text style={{ color: '#2D9E6B', fontSize: 10, fontWeight: '700' }}>
+                                    {sec.currentBadgeText || 'Current'}
+                                  </Text>
+                                </View>
+                              ) : null}
+                            </View>
+                          }
+                          subtitle={subtitleText}
+                          trailing={
+                            session.isCurrent ? null : (
+                              <Pressable
+                                testID={`security.revoke.${i}`}
+                                disabled={isRevokingThis || revokingAll}
+                                onPress={() => handleRevokeSession(session)}
+                                style={{ paddingHorizontal: 8, paddingVertical: 6 }}
+                              >
+                                {isRevokingThis ? (
+                                  <ActivityIndicator size="small" color="#CF4444" />
+                                ) : (
+                                  <Text style={{ color: '#CF4444', fontSize: 12, fontWeight: '700' }}>
+                                    {sec.revokeButtonText || 'Revoke'}
+                                  </Text>
+                                )}
+                              </Pressable>
+                            )
+                          }
+                        />
+                      </View>
+                    );
+                  })
+                )}
+              </SettingsCard>
+
+              {!loadingSessions && otherSessionsCount === 0 && sessions.length > 0 ? (
+                <Text style={{ marginTop: 10, color: colors.textMuted, fontSize: 12, paddingHorizontal: 4 }}>
+                  Only this device is currently signed in to your account.
+                </Text>
+              ) : null}
+
+              {otherSessionsCount > 0 ? (
+                <Pressable
+                  testID="security.revokeAllOthers"
+                  disabled={revokingAll}
+                  onPress={handleRevokeAllOtherSessions}
+                  style={{
+                    marginTop: 12,
+                    paddingVertical: 13,
+                    paddingHorizontal: 16,
+                    borderRadius: 14,
+                    borderWidth: 1,
+                    borderColor: withAlpha('#CF4444', 90),
+                    backgroundColor: withAlpha('#CF4444', colors.isLight ? 14 : 22),
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    flexDirection: 'row',
+                    gap: 8,
+                  }}
+                >
+                  {revokingAll ? (
+                    <ActivityIndicator size="small" color="#CF4444" />
+                  ) : (
+                    <>
+                      <AppIcon name="logout_rounded" color="#CF4444" size={16} />
+                      <Text style={{ color: '#CF4444', fontSize: 13, fontWeight: '700' }}>
+                        Sign Out All Other Devices ({otherSessionsCount})
+                      </Text>
+                    </>
+                  )}
+                </Pressable>
+              ) : null}
+            </View>
+          </>
+        )}
       </ScrollView>
     </View>
   );
