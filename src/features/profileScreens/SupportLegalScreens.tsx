@@ -89,7 +89,7 @@ export function HelpCentreScreen() {
   return (
     <View style={{ flex: 1, backgroundColor: colors.background }} testID="helpCentre.screen">
       <AppBar
-        title={t('profile.helpCentre', help.appBarTitle || 'Help Centre')}
+        title={help.appBarTitle || t('profile.helpCentre', 'Help Centre')}
         onBack={pop}
         testIDPrefix="helpCentre"
         backgroundColor={colors.background}
@@ -448,7 +448,7 @@ export function ContactSupportScreen() {
   return (
     <View style={{ flex: 1, backgroundColor: colors.background }} testID="contactSupport.screen">
       <AppBar
-        title={t('profile.contactSupport', contact.appBarTitle || 'Contact Support')}
+        title={contact.appBarTitle || t('profile.contactSupport', 'Contact Support')}
         onBack={pop}
         testIDPrefix="contactSupport"
         backgroundColor={colors.background}
@@ -657,7 +657,7 @@ export function TermsOfServiceScreen() {
   return (
     <LegalScreen
       testID="terms.screen"
-      title={t('profile.terms', terms.title || 'Terms of Service')}
+      title={terms.title || t('profile.terms', 'Terms of Service')}
       emoji={terms.emoji || '⚖️'}
       lastUpdated={terms.lastUpdated}
       sections={terms.sections || []}
@@ -686,7 +686,7 @@ export function PrivacyPolicyScreen() {
   return (
     <LegalScreen
       testID="privacyPolicy.screen"
-      title={t('profile.privacyPolicy', privacyPolicy.title || 'Privacy Policy')}
+      title={privacyPolicy.title || t('profile.privacyPolicy', 'Privacy Policy')}
       emoji={privacyPolicy.emoji || '🔒'}
       lastUpdated={privacyPolicy.lastUpdated}
       sections={privacyPolicy.sections || []}
