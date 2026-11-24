@@ -60,13 +60,13 @@ export function LanguageScreen() {
 
   const handleSaveLanguage = async () => {
     await setLanguage(selected);
-    showSnackBar(`${t('profile.language', prefs?.languageAppBarTitle || 'Language')} updated to ${selected}`, colors.surfaceVariant);
+    showSnackBar(`${prefs?.languageAppBarTitle || t('profile.language', 'Language')} updated to ${selected}`, colors.surfaceVariant);
     pop();
   };
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.background }} testID="language.screen">
-      <AppBar title={t('profile.language', prefs?.languageAppBarTitle || 'Language')} onBack={pop} testIDPrefix="language" />
+      <AppBar title={prefs?.languageAppBarTitle || t('profile.language', 'Language')} onBack={pop} testIDPrefix="language" />
       <ScrollView
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.goldAccent} />}
         contentContainerStyle={{ paddingHorizontal: 20, paddingTop: 16, paddingBottom: Math.max(150, insets.bottom + 90) }}
@@ -210,7 +210,7 @@ export function ThemeScreen() {
   return (
     <View style={{ flex: 1, backgroundColor: colors.background }} testID="theme.screen">
       <AppBar
-        title={t('profile.theme', prefs?.themeAppBarTitle || 'Theme')}
+        title={prefs?.themeAppBarTitle || t('profile.theme', 'Theme')}
         onBack={pop}
         testIDPrefix="theme"
         backgroundColor={colors.background}
