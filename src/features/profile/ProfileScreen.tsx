@@ -7,9 +7,11 @@
  * - Unified professional Vedic theme with high-contrast text and zero visual clutter.
  */
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import React, { useEffect, useRef, useState } from 'react';
+import { useFocusEffect } from '@react-navigation/native';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Alert,
+  AppState,
   Keyboard,
   Modal,
   Pressable,
@@ -461,10 +463,10 @@ export default function ProfileScreen() {
     return sections.map((sec) => {
       let items = (sec.items || []).map((it) => {
         if (it.id === 'notifications' || it.route === AppRoutes.notificationsScreen) {
-          return { ...it, route: AppRoutes.notificationsScreen, active: true };
+          return { ...it, route: AppRoutes.notificationsScreen };
         }
         if (it.id === 'notificationSettings' || it.route === AppRoutes.notificationSettingsScreen) {
-          return { ...it, route: AppRoutes.notificationSettingsScreen, active: true };
+          return { ...it, route: AppRoutes.notificationSettingsScreen };
         }
         return it;
       });
@@ -509,27 +511,33 @@ export default function ProfileScreen() {
   const unreadNotificationsCount = isAuth ? rawUnreadNotificationsCount : 0;
 
   // 1. Fetch live dynamic profile configuration from Admin Dashboard API
-  const fetchDynamicProfileConfig = async () => {
+  const fetchDynamicProfileConfig = useCallback(async (skipCacheHydrate = false) => {
     try {
-      // First load from local storage
-      const cached = await AsyncStorage.getItem(STORAGE_PROFILE_CONFIG_KEY);
-      if (cached) {
-        try {
-          const parsed = JSON.parse(cached);
-          if (parsed && Array.isArray(parsed.sections)) {
-            setConfig((prev) => ({
-              ...prev,
-              ...parsed,
-              sections: ensureNotificationItems(parsed.sections),
-            }));
-          }
-        } catch {}
+      // First load from local storage only on initial mount
+      if (!skipCacheHydrate) {
+        const cached = await AsyncStorage.getItem(STORAGE_PROFILE_CONFIG_KEY);
+        if (cached) {
+          try {
+            const parsed = JSON.parse(cached);
+            if (parsed && Array.isArray(parsed.sections)) {
+              setConfig((prev) => ({
+                ...prev,
+                ...parsed,
+                sections: ensureNotificationItems(parsed.sections),
+              }));
+            }
+          } catch {}
+        }
       }
 
-      // Fetch live from server
+      // Fetch live from server with strict cache-busting so Admin edits always appear immediately
       const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 6000);
-      const res = await fetch(API_ENDPOINTS.profile, { signal: controller.signal });
+      const timeoutId = setTimeout(() => controller.abort(), 10000);
+      const res = await fetch(`${API_ENDPOINTS.profile}?_t=${Date.now()}`, {
+        signal: controller.signal,
+        cache: 'no-store',
+        headers: { 'Cache-Control': 'no-cache, no-store, must-revalidate', Pragma: 'no-cache' },
+      });
       clearTimeout(timeoutId);
 
       if (res.ok) {
@@ -549,7 +557,7 @@ export default function ProfileScreen() {
     } catch {
       // Offline fallback already loaded from cache or default
     }
-  };
+  }, []);
 
   const loadUserData = async () => {
     try {
@@ -665,14 +673,29 @@ export default function ProfileScreen() {
   };
 
   useEffect(() => {
-    fetchDynamicProfileConfig();
+    fetchDynamicProfileConfig(false);
     useSupportLegalStore.getState().fetchContent();
     if (isAuth) {
       useNotificationStore.getState().fetchNotifications();
     } else {
       useNotificationStore.getState().resetForGuest();
     }
-  }, [isAuth]);
+  }, [isAuth, fetchDynamicProfileConfig]);
+
+  useFocusEffect(
+    useCallback(() => {
+      fetchDynamicProfileConfig(true);
+    }, [fetchDynamicProfileConfig])
+  );
+
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (state) => {
+      if (state === 'active') {
+        fetchDynamicProfileConfig(true);
+      }
+    });
+    return () => sub.remove();
+  }, [fetchDynamicProfileConfig]);
 
   useEffect(() => {
     if (isAuthenticated) {
@@ -688,7 +711,7 @@ export default function ProfileScreen() {
   const onRefresh = async () => {
     setRefreshing(true);
     await Promise.all([
-      fetchDynamicProfileConfig(),
+      fetchDynamicProfileConfig(true),
       isAuth
         ? useNotificationStore.getState().fetchNotifications()
         : useNotificationStore.getState().resetForGuest(),

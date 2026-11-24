@@ -102,7 +102,7 @@ export default function RootLayout() {
         } else {
           useNotificationStore.getState().resetForGuest();
         }
-        useAppScreensCmsStore.getState().fetchConfig();
+        useAppScreensCmsStore.getState().fetchConfig(true);
       }
     });
 

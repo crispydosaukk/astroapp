@@ -646,8 +646,12 @@ export const useServiceDetailsStore = create<ServiceDetailsState>((set, get) => 
 
     try {
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 6000);
-      const res = await fetch(API_ENDPOINTS.serviceDetails, { signal: controller.signal });
+      const timer = setTimeout(() => controller.abort(), 10000);
+      const res = await fetch(`${API_ENDPOINTS.serviceDetails}?_t=${Date.now()}`, {
+        signal: controller.signal,
+        cache: 'no-store',
+        headers: { 'Cache-Control': 'no-cache, no-store, must-revalidate', Pragma: 'no-cache' },
+      });
       clearTimeout(timer);
 
       if (res.ok) {

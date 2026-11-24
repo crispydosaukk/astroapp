@@ -63,7 +63,7 @@ export const useAppScreensCmsStore = create<AppScreensCmsState>((set, get) => ({
 
   fetchConfig: async (force = false) => {
     const now = Date.now();
-    if (!force && now - get().lastFetchedAt < 15_000) {
+    if (!force && now - get().lastFetchedAt < 3_000) {
       return get().config;
     }
     if (inFlightPromise && !force) {
@@ -73,12 +73,14 @@ export const useAppScreensCmsStore = create<AppScreensCmsState>((set, get) => ({
     inFlightPromise = (async () => {
       set({ loading: true });
       const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), 7000);
+      const timeout = setTimeout(() => controller.abort(), 10000);
       try {
-        const url = force
-          ? `${API_ENDPOINTS.screensConfig}?t=${Date.now()}`
-          : API_ENDPOINTS.screensConfig;
-        const res = await fetch(url, { signal: controller.signal });
+        const url = `${API_ENDPOINTS.screensConfig}?_t=${Date.now()}`;
+        const res = await fetch(url, {
+          signal: controller.signal,
+          cache: 'no-store',
+          headers: { 'Cache-Control': 'no-cache, no-store, must-revalidate', Pragma: 'no-cache' },
+        });
         clearTimeout(timeout);
         if (res.ok) {
           const json = await res.json();

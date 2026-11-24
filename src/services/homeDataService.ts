@@ -264,8 +264,12 @@ export async function getDynamicPromotions(): Promise<DynamicPromotion[]> {
     // 2. Fetch live banners from dashboard API
     try {
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 3500);
-      const res = await fetch(API_ENDPOINTS.banners, { signal: controller.signal });
+      const timer = setTimeout(() => controller.abort(), 10000);
+      const res = await fetch(`${API_ENDPOINTS.banners}?_t=${Date.now()}`, {
+        signal: controller.signal,
+        cache: 'no-store',
+        headers: { 'Cache-Control': 'no-cache, no-store, must-revalidate', Pragma: 'no-cache' },
+      });
       clearTimeout(timer);
 
       if (res.ok) {
@@ -335,9 +339,11 @@ export async function getDynamicCosmicInsights(): Promise<CosmicInsight[]> {
     // 2. Try Next.js API endpoint
     try {
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 3500);
-      const res = await fetch(API_ENDPOINTS.cosmicInsights, {
+      const timer = setTimeout(() => controller.abort(), 10000);
+      const res = await fetch(`${API_ENDPOINTS.cosmicInsights}?_t=${Date.now()}`, {
         signal: controller.signal,
+        cache: 'no-store',
+        headers: { 'Cache-Control': 'no-cache, no-store, must-revalidate', Pragma: 'no-cache' },
       });
       clearTimeout(timer);
       if (res.ok) {

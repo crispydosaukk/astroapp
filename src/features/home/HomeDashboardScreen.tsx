@@ -3,9 +3,10 @@
  * RefreshIndicator → RefreshControl (800 ms no-op refresh, same as source).
  */
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { useFocusEffect } from '@react-navigation/native';
 import { LinearGradient } from 'expo-linear-gradient';
-import React, { useEffect, useState } from 'react';
-import { ActivityIndicator, Alert, FlatList, Modal, Pressable, RefreshControl, ScrollView, View } from 'react-native';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { ActivityIndicator, Alert, AppState, FlatList, Modal, Pressable, RefreshControl, ScrollView, View } from 'react-native';
 import Animated from 'react-native-reanimated';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AnimatedPressable, switcherEntering } from '@/components/AnimatedBox';
@@ -721,8 +722,12 @@ function QuickActionsGrid({ refreshKey }: { refreshKey?: number }) {
     async function loadDynamicActions() {
       try {
         const controller = new AbortController();
-        const timer = setTimeout(() => controller.abort(), 5000);
-        const res = await fetch(API_ENDPOINTS.services, { signal: controller.signal });
+        const timer = setTimeout(() => controller.abort(), 10000);
+        const res = await fetch(`${API_ENDPOINTS.services}?_t=${Date.now()}`, {
+          signal: controller.signal,
+          cache: 'no-store',
+          headers: { 'Cache-Control': 'no-cache, no-store, must-revalidate', Pragma: 'no-cache' },
+        });
         clearTimeout(timer);
         if (res.ok) {
           const data = await res.json();
@@ -844,10 +849,16 @@ function AshtaPariharRemediesCard({ refreshKey }: { refreshKey?: number }) {
     async function loadRemedies() {
       try {
         const controller = new AbortController();
-        const timer = setTimeout(() => controller.abort(), 6000);
+        const timer = setTimeout(() => controller.abort(), 10000);
+        const ts = Date.now();
+        const noCacheOpts = {
+          signal: controller.signal,
+          cache: 'no-store' as const,
+          headers: { 'Cache-Control': 'no-cache, no-store, must-revalidate', Pragma: 'no-cache' },
+        };
         const [servRes, remRes] = await Promise.all([
-          fetch(API_ENDPOINTS.services, { signal: controller.signal }).catch(() => null),
-          fetch(API_ENDPOINTS.remedies, { signal: controller.signal }).catch(() => null),
+          fetch(`${API_ENDPOINTS.services}?_t=${ts}`, noCacheOpts).catch(() => null),
+          fetch(`${API_ENDPOINTS.remedies}?_t=${ts}`, noCacheOpts).catch(() => null),
         ]);
         clearTimeout(timer);
 
@@ -2338,8 +2349,29 @@ export default function HomeDashboardScreen() {
     // 2. Fetch fresh live data and poll gently at 25s intervals
     loadData(true);
     const poll = setInterval(() => loadData(true), 25000);
-    return () => clearInterval(poll);
+    const appStateSub = AppState.addEventListener('change', (state) => {
+      if (state === 'active') {
+        setRefreshKey((k) => k + 1);
+        loadData(true);
+      }
+    });
+    return () => {
+      clearInterval(poll);
+      appStateSub.remove();
+    };
   }, []);
+
+  const hasMountedHomeRef = useRef(false);
+  useFocusEffect(
+    useCallback(() => {
+      if (!hasMountedHomeRef.current) {
+        hasMountedHomeRef.current = true;
+        return;
+      }
+      setRefreshKey((k) => k + 1);
+      useAppScreensCmsStore.getState().fetchConfig(true);
+    }, [])
+  );
 
   const onRefresh = async () => {
     setRefreshing(true);

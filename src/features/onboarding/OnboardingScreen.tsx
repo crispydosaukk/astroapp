@@ -139,9 +139,13 @@ export default function OnboardingScreen() {
 
     // Fetch dynamic slides from Admin Dashboard API
     const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 4000);
+    const timeout = setTimeout(() => controller.abort(), 10000);
 
-    fetch(DYNAMIC_API_URL, { signal: controller.signal })
+    fetch(`${DYNAMIC_API_URL}?_t=${Date.now()}`, {
+      signal: controller.signal,
+      cache: 'no-store',
+      headers: { 'Cache-Control': 'no-cache, no-store, must-revalidate', Pragma: 'no-cache' },
+    })
       .then((res) => res.json())
       .then((json) => {
         clearTimeout(timeout);

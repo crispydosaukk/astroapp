@@ -584,8 +584,12 @@ export const useSupportLegalStore = create<SupportLegalState>((set, get) => ({
     set({ loading: true });
     try {
       const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 6000);
-      const res = await fetch(API_ENDPOINTS.supportLegal, { signal: controller.signal });
+      const timeoutId = setTimeout(() => controller.abort(), 10000);
+      const res = await fetch(`${API_ENDPOINTS.supportLegal}?_t=${Date.now()}`, {
+        signal: controller.signal,
+        cache: 'no-store',
+        headers: { 'Cache-Control': 'no-cache, no-store, must-revalidate', Pragma: 'no-cache' },
+      });
       clearTimeout(timeoutId);
 
       if (res.ok) {
