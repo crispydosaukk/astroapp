@@ -53,7 +53,7 @@ export function getCurrentDeviceDescriptor(): {
   const appVersion =
     Constants.expoConfig?.version ||
     Constants.nativeAppVersion ||
-    '1.0.6';
+    '1.0.7';
 
   return {
     deviceName,
