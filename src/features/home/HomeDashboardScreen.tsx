@@ -1780,7 +1780,7 @@ function AiAstrologersCarousel({ aiAstrologers = [] }: { aiAstrologers?: LiveAst
         </View>
         <Pressable
           testID="home.aiAstrologers.viewAll"
-          onPress={() => push(AppRoutes.liveAstrologersScreen)}
+          onPress={() => push(AppRoutes.liveAstrologersScreen, { astrologerType: 'ai' })}
           style={{
             paddingHorizontal: 10,
             paddingVertical: 5,
@@ -2254,7 +2254,7 @@ function StickyHomeCTAs() {
         {/* Left: Chat with AI Astrologer */}
         <Pressable
           testID="home.sticky.chatAI"
-          onPress={() => push(AppRoutes.liveAstrologersScreen)}
+          onPress={() => push(AppRoutes.aiChatScreen)}
           style={{
             flex: 1,
             flexDirection: 'row',
