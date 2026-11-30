@@ -45,19 +45,19 @@ export interface RechargeOption {
 const INR_RECHARGE_OPTIONS: RechargeOption[] = [
   { amount: '₹100', value: 100, valueINR: 100, bonus: null },
   { amount: '₹200', value: 200, valueINR: 200, bonus: null },
-  { amount: '₹500', value: 500, valueINR: 500, bonus: '₹25 bonus' },
-  { amount: '₹1000', value: 1000, valueINR: 1000, bonus: '₹75 bonus' },
-  { amount: '₹2000', value: 2000, valueINR: 2000, bonus: '₹200 bonus' },
-  { amount: '₹5000', value: 5000, valueINR: 5000, bonus: '₹600 bonus' },
+  { amount: '₹500', value: 500, valueINR: 500, bonus: null },
+  { amount: '₹1000', value: 1000, valueINR: 1000, bonus: null },
+  { amount: '₹2000', value: 2000, valueINR: 2000, bonus: null },
+  { amount: '₹5000', value: 5000, valueINR: 5000, bonus: null },
 ];
 
 const USD_RECHARGE_OPTIONS: RechargeOption[] = [
   { amount: '$5', value: 5, valueINR: Math.round(5 / 0.012), bonus: null },
   { amount: '$10', value: 10, valueINR: Math.round(10 / 0.012), bonus: null },
-  { amount: '$25', value: 25, valueINR: Math.round(25 / 0.012), bonus: '$2 bonus' },
-  { amount: '$50', value: 50, valueINR: Math.round(50 / 0.012), bonus: '$5 bonus' },
-  { amount: '$100', value: 100, valueINR: Math.round(100 / 0.012), bonus: '$12 bonus' },
-  { amount: '$200', value: 200, valueINR: Math.round(200 / 0.012), bonus: '$30 bonus' },
+  { amount: '$25', value: 25, valueINR: Math.round(25 / 0.012), bonus: null },
+  { amount: '$50', value: 50, valueINR: Math.round(50 / 0.012), bonus: null },
+  { amount: '$100', value: 100, valueINR: Math.round(100 / 0.012), bonus: null },
+  { amount: '$200', value: 200, valueINR: Math.round(200 / 0.012), bonus: null },
 ];
 
 const STORAGE_KEY_CURRENCY = 'astroparihar_currency';
