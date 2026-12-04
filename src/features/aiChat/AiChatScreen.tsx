@@ -41,6 +41,19 @@ import {
   sendLiveAIChatMessage,
   stripTrailingAstrologerQuestions,
 } from '@/services/astrologyService';
+import {
+  fetchAiChatInsights,
+  PersonalAstrologyProfile,
+  TimelineMilestone,
+  YearComparisonOutlook,
+} from '@/services/aiChatInsightsService';
+import {
+  AiChatCompareView,
+  AiChatModeTabBar,
+  AiChatProfileView,
+  AiChatTabId,
+  AiChatTimelineView,
+} from './AiChatInsightsTabs';
 import { generateConsultationSummaryReport } from '@/services/reportService';
 import { AppLanguage, useLanguageStore, useTranslation } from '@/theme/languageStore';
 import { useThemeColors } from '@/theme/themeStore';
@@ -1304,6 +1317,12 @@ export default function AiChatScreen() {
   const [input, setInput] = useState('');
   const [isTyping, setIsTyping] = useState(false);
   const [selectedTopic, setSelectedTopic] = useState('All');
+  const [activeTab, setActiveTab] = useState<AiChatTabId>('chat');
+  const [astroProfile, setAstroProfile] = useState<PersonalAstrologyProfile | null>(null);
+  const [yearComparison, setYearComparison] = useState<YearComparisonOutlook[]>([]);
+  const [selectedCompareYear, setSelectedCompareYear] = useState<number>(new Date().getFullYear());
+  const [timelineMilestones, setTimelineMilestones] = useState<TimelineMilestone[]>([]);
+  const [insightsLoading, setInsightsLoading] = useState(false);
 
   const scrollRef = useRef<ScrollView>(null);
   const listRef = useRef<FlatList<ChatMessage | 'typing'>>(null);
@@ -1471,6 +1490,44 @@ export default function AiChatScreen() {
     }
     return userProfile;
   }, [isAuth, activeProfile, userProfile]);
+
+  useEffect(() => {
+    if (!isAuth || !effectiveUserInfo?.dob) {
+      setAstroProfile(null);
+      setYearComparison([]);
+      setTimelineMilestones([]);
+      return;
+    }
+    let cancelled = false;
+    setInsightsLoading(true);
+    fetchAiChatInsights(effectiveUserInfo)
+      .then((bundle) => {
+        if (cancelled) return;
+        if (bundle.profile) setAstroProfile(bundle.profile);
+        if (bundle.yearComparison?.length) {
+          setYearComparison(bundle.yearComparison);
+          setSelectedCompareYear((prev) =>
+            bundle.yearComparison.some((y) => y.year === prev) ? prev : bundle.yearComparison[0].year
+          );
+        }
+        if (bundle.timeline?.length) setTimelineMilestones(bundle.timeline);
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (!cancelled) setInsightsLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    isAuth,
+    effectiveUserInfo?.dob,
+    effectiveUserInfo?.tob,
+    effectiveUserInfo?.time,
+    effectiveUserInfo?.pob,
+    effectiveUserInfo?.place,
+    effectiveUserInfo?.name,
+  ]);
 
   const { currencyCode, currencySymbol, formatPrice, getPromptCost, getRechargeOptions } = useCurrencyStore();
   const promptCost = getPromptCost();
@@ -1782,6 +1839,16 @@ export default function AiChatScreen() {
 
       if (res.newBalance !== undefined) {
         setWalletBalance(res.newBalance);
+      }
+      if (res.profile) setAstroProfile(res.profile);
+      if (Array.isArray(res.yearComparison) && res.yearComparison.length > 0) {
+        setYearComparison(res.yearComparison);
+        setSelectedCompareYear((prev) =>
+          res.yearComparison!.some((y) => y.year === prev) ? prev : res.yearComparison![0].year
+        );
+      }
+      if (Array.isArray(res.timeline) && res.timeline.length > 0) {
+        setTimelineMilestones(res.timeline);
       }
 
       setMessages((prev) => [
@@ -2135,8 +2202,18 @@ export default function AiChatScreen() {
           </View>
         </View>
 
-        {/* Topic Chips with Remedies in First Position (hidden when typing to maximize screen real estate) */}
-        {!(keyboardHeight > 0 || isInputFocused) && (
+        {/* AI Chat Mode Navigation Bar (Chat | Profile | Compare | Timeline) above Remedies */}
+        <AiChatModeTabBar
+          activeTab={activeTab}
+          onSelectTab={(tab) => {
+            Keyboard.dismiss();
+            setActiveTab(tab);
+          }}
+          language={selectedLanguage}
+        />
+
+        {/* Topic Chips with Remedies in First Position (hidden when typing or outside Chat tab) */}
+        {activeTab === 'chat' && !(keyboardHeight > 0 || isInputFocused) && (
           <View style={{ height: 42, backgroundColor: '#EFE7DC', borderBottomWidth: 1, borderBottomColor: '#E2D9C8' }}>
             <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: 10, paddingVertical: 5, alignItems: 'center' }}>
               {TOPICS.map((topic) => {
@@ -2190,6 +2267,45 @@ export default function AiChatScreen() {
           </View>
         )}
 
+        {/* Active Tab View (Chat | Profile | Compare | Timeline) */}
+        {activeTab === 'profile' ? (
+          <AiChatProfileView
+            profile={astroProfile}
+            userName={effectiveUserInfo?.name || authUser?.name || 'Devotee'}
+            loading={insightsLoading}
+            bottomInset={insets.bottom}
+            onAskQuestion={(questionText) => {
+              setActiveTab('chat');
+              setTimeout(() => sendMessage(questionText), 60);
+            }}
+            onGoToChat={() => setActiveTab('chat')}
+          />
+        ) : activeTab === 'compare' ? (
+          <AiChatCompareView
+            yearComparison={yearComparison}
+            selectedYear={selectedCompareYear}
+            onSelectYear={setSelectedCompareYear}
+            loading={insightsLoading}
+            bottomInset={insets.bottom}
+            onAskQuestion={(questionText) => {
+              setActiveTab('chat');
+              setTimeout(() => sendMessage(questionText), 60);
+            }}
+            onGoToChat={() => setActiveTab('chat')}
+          />
+        ) : activeTab === 'timeline' ? (
+          <AiChatTimelineView
+            milestones={timelineMilestones}
+            loading={insightsLoading}
+            bottomInset={insets.bottom}
+            onAskQuestion={(questionText) => {
+              setActiveTab('chat');
+              setTimeout(() => sendMessage(questionText), 60);
+            }}
+            onGoToChat={() => setActiveTab('chat')}
+          />
+        ) : (
+        <>
         {/* Message Feed */}
         <View style={{ flex: 1 }}>
           <FlatList
@@ -2470,6 +2586,8 @@ export default function AiChatScreen() {
             </View>
           );
         })()}
+        </>
+        )}
       </KeyboardAvoidingView>
 
       {/* 1. Language Selection Modal */}

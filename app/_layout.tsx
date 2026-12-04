@@ -17,6 +17,7 @@ import { AppState, Platform, View } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { AppErrorBoundary } from '@/components/ErrorBoundary';
+import { AppUpdateModal } from '@/components/AppUpdateModal';
 import { NeuralAudioHost } from '@/components/NeuralAudioHost';
 import { OverlayHost, SnackbarHost } from '@/components/overlays';
 import { PickerHost } from '@/components/pickers';
@@ -174,6 +175,7 @@ export default function RootLayout() {
           </Stack>
         </AppErrorBoundary>
         <OverlayHost />
+        <AppUpdateModal />
         <PickerHost />
         <SnackbarHost />
         <NeuralAudioHost />

@@ -32,6 +32,7 @@ export const API_ENDPOINTS = {
   supportLegal: `${BASE_URL}/api/app-dynamic/support-legal`,
   supportTickets: `${BASE_URL}/api/app-dynamic/support-tickets`,
   screensConfig: `${BASE_URL}/api/app-dynamic/screens-config`,
+  versionCheck: `${BASE_URL}/api/app-dynamic/version-check`,
   mahadashaGuides: `${BASE_URL}/api/app-dynamic/mahadasha-guides`,
   notifications: `${BASE_URL}/api/app-dynamic/notifications`,
   registerPushToken: `${BASE_URL}/api/app-dynamic/notifications/register-token`,

@@ -38,6 +38,7 @@ import { ElevatedButton, OutlinedButton } from '@/components/common';
 import { BottomSheet, Dialog, SheetContainer, showSnackBar } from '@/components/overlays';
 import { lh, Text, TextInput } from '@/components/Text';
 import { API_ENDPOINTS } from '@/config/api';
+import { REMEDIES } from '@/data/remedies';
 import {
   APPLY_TRANSLATIONS,
   ApplyLanguageCode,
@@ -59,6 +60,11 @@ import { AppColors, withAlpha } from '@/theme/colors';
 import { AppLanguage, useLanguageStore } from '@/theme/languageStore';
 import { useThemeColors } from '@/theme/themeStore';
 import { useAppScreensCmsStore } from '@/services/appScreensCmsStore';
+import {
+  DEFAULT_APP_SCREENS_CMS,
+  type ApplyFormFieldConfig,
+  type ApplyFormSectionConfig,
+} from '@/services/appScreensCmsDefaults';
 
 const PHONE_CODES = [
   { code: '+91', label: '🇮🇳 +91 (India)' },
@@ -69,12 +75,21 @@ const PHONE_CODES = [
   { code: '+65', label: '🇸🇬 +65 (SG)' },
 ];
 
-const STRONGEST_AREAS = [
-  'Marriage & Relationships',
-  'Career & Business',
-  'Health & Medical Jyotish',
-  'Wealth & Finance',
-  'Progeny & Education',
+interface AshtadigbandhanaRemedyOption {
+  name: string;
+  direction?: string;
+  emoji?: string;
+}
+
+const DEFAULT_ASHTADIGBANDHANA_REMEDIES: AshtadigbandhanaRemedyOption[] = [
+  { name: 'Mantra Shakti (मन्त्र शक्ति)', direction: 'North', emoji: '🕉️' },
+  { name: 'Yantra (यन्त्र)', direction: 'North-East', emoji: '⬡' },
+  { name: 'Homa (होम / हवन)', direction: 'East', emoji: '🔥' },
+  { name: 'Devata Upasana (देवता उपासना)', direction: 'South-East', emoji: '🪔' },
+  { name: 'Ratna / Gemstones (रत्न)', direction: 'South', emoji: '💎' },
+  { name: 'Rudraksha (रुद्राक्ष)', direction: 'South-West', emoji: '📿' },
+  { name: 'Vastu (वास्तु)', direction: 'West', emoji: '🏠' },
+  { name: 'Dāna & Seva (दान एवं सेवा)', direction: 'North-West', emoji: '🤲' },
 ];
 
 const LANGUAGE_OPTIONS: Array<{ code: ApplyLanguageCode; appLang: AppLanguage; label: string }> = [
@@ -118,14 +133,13 @@ interface KundaliCaseData {
   clientQuestion: string;
 }
 
-type UploadTarget = 'aadhaar' | 'pan' | 'supporting' | null;
+type UploadTarget = 'aadhaar' | 'pan' | 'supporting' | string | null;
 
 export default function AstrologerApplyScreen() {
   const insets = useSafeAreaInsets();
   const colors = useThemeColors();
   const cms = useAppScreensCmsStore((s) => s.config.astrologerApply);
   const phoneCodes = cms.phoneCodes?.length ? cms.phoneCodes : PHONE_CODES;
-  const strongestAreas = cms.strongestAreas?.length ? cms.strongestAreas : STRONGEST_AREAS;
   const specialisations = cms.specialisations?.length ? cms.specialisations : SPECIALISATION_OPTIONS;
   const consultationLanguages = cms.consultationLanguages?.length
     ? cms.consultationLanguages
@@ -189,7 +203,11 @@ export default function AstrologerApplyScreen() {
   const [otherSpecText, setOtherSpecText] = useState('');
   const [showSpecsSheet, setShowSpecsSheet] = useState(false);
 
-  const [strongestArea, setStrongestArea] = useState(STRONGEST_AREAS[0]);
+  const [remedyAreaOptions, setRemedyAreaOptions] = useState<AshtadigbandhanaRemedyOption[]>(
+    DEFAULT_ASHTADIGBANDHANA_REMEDIES
+  );
+  const [loadingRemedyAreas, setLoadingRemedyAreas] = useState(false);
+  const [selectedStrongestAreas, setSelectedStrongestAreas] = useState<string[]>([]);
   const [showAreaSheet, setShowAreaSheet] = useState(false);
 
   const [experience, setExperience] = useState('');
@@ -205,6 +223,30 @@ export default function AstrologerApplyScreen() {
   const [uploadTarget, setUploadTarget] = useState<UploadTarget>(null);
   const [previewDoc, setPreviewDoc] = useState<UploadedDoc | null>(null);
   const [showPhoneCodeSheet, setShowPhoneCodeSheet] = useState<'phone' | 'whatsapp' | null>(null);
+  const [customValues, setCustomValues] = useState<Record<string, any>>({});
+  const [customSheetField, setCustomSheetField] = useState<ApplyFormFieldConfig | null>(null);
+
+  useEffect(() => {
+    useAppScreensCmsStore.getState().fetchConfig(true).catch(() => {});
+  }, []);
+
+  const resolveFieldOptions = (field: ApplyFormFieldConfig): string[] => {
+    if (field.optionsSource === 'remedies_api') {
+      return remedyAreaOptions.length > 0
+        ? remedyAreaOptions.map((o) => o.name)
+        : (cms.strongestAreas || []);
+    }
+    if (field.optionsSource === 'strongestAreas') {
+      return cms.strongestAreas || [];
+    }
+    if (field.optionsSource === 'specialisations') {
+      return specialisations;
+    }
+    if (field.optionsSource === 'languages') {
+      return consultationLanguages;
+    }
+    return field.options || [];
+  };
 
   // Step 2: Vedic Theory Assessment State
   const [questionCount, setQuestionCount] = useState<number>(5);
@@ -254,6 +296,74 @@ export default function AstrologerApplyScreen() {
   >([]);
   const [submittingFinal, setSubmittingFinal] = useState(false);
   const [applicationRefId, setApplicationRefId] = useState('AP-2026-8941');
+
+  // Dynamically fetch the 8 Ashtadigbandhana remedies from backend (/api/app-dynamic/services & /remedies)
+  useEffect(() => {
+    let isMounted = true;
+    const loadAshtadigbandhanaRemedies = async () => {
+      setLoadingRemedyAreas(true);
+      try {
+        const [svcRes, remRes] = await Promise.all([
+          fetch(`${API_ENDPOINTS.services}?_t=${Date.now()}`).catch(() => null),
+          fetch(`${API_ENDPOINTS.remedies}?_t=${Date.now()}`).catch(() => null),
+        ]);
+
+        let activeItems: any[] = [];
+        let ashtaDirections: any[] = [];
+
+        if (svcRes && svcRes.ok) {
+          const svcData = await svcRes.json().catch(() => null);
+          if (svcData?.success && Array.isArray(svcData.categories)) {
+            const remCat = svcData.categories.find(
+              (c: any) => c.id === 'cat-remedies' || c.category === 'remedies'
+            );
+            if (remCat && Array.isArray(remCat.items) && remCat.items.length > 0) {
+              activeItems = remCat.items.filter((it: any) => it.active !== false);
+            }
+          }
+        }
+
+        if (remRes && remRes.ok) {
+          const remData = await remRes.json().catch(() => null);
+          if (remData?.success && Array.isArray(remData.ashtaDirections)) {
+            ashtaDirections = remData.ashtaDirections;
+          }
+        }
+
+        if (isMounted && activeItems.length > 0) {
+          const mapped: AshtadigbandhanaRemedyOption[] = activeItems.map((it: any, idx: number) => {
+            const nameStr = String(it.name || '').trim();
+            const baseMatch = REMEDIES.find(
+              (b) =>
+                nameStr.toLowerCase().includes(b.name.toLowerCase().split(' ')[0]) ||
+                (it.direction && b.direction.toLowerCase() === String(it.direction).toLowerCase())
+            ) || REMEDIES[idx];
+            const dirMatch = ashtaDirections.find((ad: any) =>
+              baseMatch && String(ad.direction || '').toLowerCase().includes(baseMatch.direction.toLowerCase())
+            );
+            return {
+              name: nameStr || baseMatch?.name || DEFAULT_ASHTADIGBANDHANA_REMEDIES[idx]?.name || '',
+              direction: String(it.direction || dirMatch?.direction || baseMatch?.direction || ''),
+              emoji: String(it.emoji || baseMatch?.emoji || DEFAULT_ASHTADIGBANDHANA_REMEDIES[idx]?.emoji || '✦'),
+            };
+          }).filter((opt) => opt.name.length > 0);
+
+          if (mapped.length > 0) {
+            setRemedyAreaOptions(mapped);
+          }
+        }
+      } catch {
+        // Keep DEFAULT_ASHTADIGBANDHANA_REMEDIES fallback cleanly
+      } finally {
+        if (isMounted) setLoadingRemedyAreas(false);
+      }
+    };
+
+    loadAshtadigbandhanaRemedies();
+    return () => {
+      isMounted = false;
+    };
+  }, []);
 
   // Fetch dynamic assessment settings from backend if available
   useEffect(() => {
@@ -343,6 +453,12 @@ export default function AstrologerApplyScreen() {
       setSupportingDocs((prev) => [...prev, item]);
       setNewSupportTitle('');
       showSnackBar(`Attached "${titleToUse}"`);
+    } else if (typeof target === 'string' && target.length > 0) {
+      setCustomValues((prev) => ({
+        ...prev,
+        [target]: { ...doc, fileName: doc.name },
+      }));
+      showSnackBar(`Attached "${doc.name}"`);
     }
     setUploadTarget(null);
   };
@@ -482,79 +598,117 @@ export default function AstrologerApplyScreen() {
     );
   };
 
+  const toggleStrongestArea = (area: string) => {
+    setSelectedStrongestAreas((prev) =>
+      prev.includes(area) ? prev.filter((a) => a !== area) : [...prev, area]
+    );
+  };
+
   const toggleConsultationLang = (lang: string) => {
     setSelectedLangs((prev) =>
       prev.includes(lang) ? prev.filter((l) => l !== lang) : [...prev, lang]
     );
   };
 
+  const stripReqMark = (label: string) => label.replace(/\s*\*\s*$/, '').trim();
+
   const handleStep1Submit = () => {
-    if (!name.trim()) {
-      showSnackBar('Please enter your Full Name (as per KYC).', AppColors.error);
-      return;
-    }
-    if (!email.trim() || !email.includes('@')) {
-      showSnackBar('Please enter a valid Email Address.', AppColors.error);
-      return;
-    }
-    const cleanPhone = phone.replace(/\D/g, '');
-    if (cleanPhone.length < 10) {
-      showSnackBar('Please enter a valid 10-digit Calling Phone Number.', AppColors.error);
-      return;
-    }
-    if (!whatsappSameAsPhone && whatsappNumber.replace(/\D/g, '').length < 10) {
-      showSnackBar('Please enter a valid 10-digit WhatsApp Number.', AppColors.error);
-      return;
-    }
-    if (!qualification.trim()) {
-      showSnackBar('Please enter your Astrological Qualification / Lineage.', AppColors.error);
-      return;
-    }
-    const cleanAadhaar = aadhaarNumber.replace(/\D/g, '');
-    if (cleanAadhaar.length !== 12) {
-      showSnackBar('Please enter a valid 12-digit Aadhaar Card Number.', AppColors.error);
-      return;
-    }
-    if (!aadhaarDoc) {
-      showSnackBar('Please upload your Aadhaar Card document (Photo or PDF).', AppColors.error);
-      return;
-    }
-    const cleanPan = panNumber.trim().toUpperCase();
-    if (cleanPan.length !== 10) {
-      showSnackBar('Please enter a valid 10-character PAN Card Number.', AppColors.error);
-      return;
-    }
-    if (!panDoc) {
-      showSnackBar('Please upload your PAN Card document (Photo or PDF).', AppColors.error);
-      return;
-    }
-    if (selectedSpecs.length === 0) {
-      showSnackBar('Please select at least one Primary Specialisation.', AppColors.error);
-      return;
-    }
-    if ((selectedSpecs.includes('Other') || selectedSpecs.includes('Other (Specify Below)')) && !otherSpecText.trim()) {
-      showSnackBar('Please specify your Other Specialisation.', AppColors.error);
-      return;
-    }
-    if (!experience.trim()) {
-      showSnackBar('Please enter your Total Experience in years.', AppColors.error);
-      return;
-    }
-    if (!city.trim()) {
-      showSnackBar('Please enter your Current City & State.', AppColors.error);
-      return;
-    }
-    if (selectedLangs.length === 0) {
-      showSnackBar('Please select at least one Consultation Language.', AppColors.error);
-      return;
-    }
-    if ((selectedLangs.includes('Other') || selectedLangs.includes('Other (Specify Below)')) && !otherLangText.trim()) {
-      showSnackBar('Please specify your Other Consultation Language.', AppColors.error);
-      return;
-    }
-    if (bio.trim().length < 20) {
-      showSnackBar('Please write a brief Professional Bio & Remedy Philosophy (min 20 chars).', AppColors.error);
-      return;
+    const activeSections = (
+      cms.formSections || DEFAULT_APP_SCREENS_CMS.astrologerApply.formSections
+    ).filter((s) => s.enabled !== false);
+
+    for (const sec of activeSections) {
+      for (const f of (sec.fields || []).filter((fld) => fld.enabled !== false)) {
+        if (!f.required) continue;
+
+        if (f.id === 'name') {
+          if (!name.trim()) {
+            showSnackBar(`Please enter ${f.label || 'Full Name'}.`, AppColors.error);
+            return;
+          }
+        } else if (f.id === 'email') {
+          if (!email.trim() || !email.includes('@')) {
+            showSnackBar(`Please enter a valid ${f.label || 'Email Address'}.`, AppColors.error);
+            return;
+          }
+        } else if (f.id === 'phone') {
+          if (phone.replace(/\D/g, '').length < 10) {
+            showSnackBar(`Please enter a valid 10-digit ${f.label || 'Phone Number'}.`, AppColors.error);
+            return;
+          }
+        } else if (f.id === 'whatsapp') {
+          if (!whatsappSameAsPhone && whatsappNumber.replace(/\D/g, '').length < 10) {
+            showSnackBar(`Please enter a valid 10-digit ${f.label || 'WhatsApp Number'}.`, AppColors.error);
+            return;
+          }
+        } else if (f.id === 'learningBackground') {
+          if (!qualification.trim()) {
+            showSnackBar(`Please enter ${f.label || 'Qualification / Lineage'}.`, AppColors.error);
+            return;
+          }
+        } else if (f.id === 'courseDetails') {
+          if (!certificationTitle.trim()) {
+            showSnackBar(`Please enter ${f.label || 'Certification Details'}.`, AppColors.error);
+            return;
+          }
+        } else if (f.id === 'aadhaar' || f.type === 'aadhaar_kyc') {
+          if (aadhaarNumber.replace(/\D/g, '').length !== 12 || !aadhaarDoc) {
+            showSnackBar(`Please complete ${f.label || 'Aadhaar Card'} number and document upload.`, AppColors.error);
+            return;
+          }
+        } else if (f.id === 'pan' || f.type === 'pan_kyc') {
+          if (panNumber.trim().length !== 10 || !panDoc) {
+            showSnackBar(`Please complete ${f.label || 'PAN Card'} number and document upload.`, AppColors.error);
+            return;
+          }
+        } else if (f.id === 'otherDocuments' || f.type === 'supporting_docs') {
+          if (supportingDocs.length === 0) {
+            showSnackBar(`Please upload at least one ${f.label || 'Supporting Certificate'}.`, AppColors.error);
+            return;
+          }
+        } else if (f.id === 'specialisations') {
+          if (selectedSpecs.length === 0) {
+            showSnackBar(`Please select ${f.label || 'Primary Specialisation'}.`, AppColors.error);
+            return;
+          }
+        } else if (f.id === 'strongestAreas') {
+          if (selectedStrongestAreas.length === 0) {
+            showSnackBar(`Please select ${f.label || 'Ashtadigbandhana Area'}.`, AppColors.error);
+            return;
+          }
+        } else if (f.id === 'experience') {
+          if (!experience.trim()) {
+            showSnackBar(`Please enter ${f.label || 'Experience'}.`, AppColors.error);
+            return;
+          }
+        } else if (f.id === 'location') {
+          if (!city.trim()) {
+            showSnackBar(`Please enter ${f.label || 'City & State'}.`, AppColors.error);
+            return;
+          }
+        } else if (f.id === 'languages') {
+          if (selectedLangs.length === 0 && !otherLangText.trim()) {
+            showSnackBar(`Please select ${f.label || 'Consultation Languages'}.`, AppColors.error);
+            return;
+          }
+        } else if (f.id === 'bio') {
+          if (!bio.trim()) {
+            showSnackBar(`Please enter ${f.label || 'Professional Bio'}.`, AppColors.error);
+            return;
+          }
+        } else {
+          const val = customValues[f.id];
+          const empty =
+            val === undefined ||
+            val === null ||
+            (typeof val === 'string' && !val.trim()) ||
+            (Array.isArray(val) && val.length === 0);
+          if (empty) {
+            showSnackBar(`Please provide ${f.label || f.id}.`, AppColors.error);
+            return;
+          }
+        }
+      }
     }
 
     submitFinalApplication();
@@ -800,7 +954,52 @@ export default function AstrologerApplyScreen() {
       uploadedAt: new Date().toISOString(),
     }));
 
-    const payload = {
+      const activeSectionsPayload = (
+        cms.formSections || DEFAULT_APP_SCREENS_CMS.astrologerApply.formSections
+      ).filter((s) => s.enabled !== false);
+      const customFieldsPayload: Array<{
+        fieldId: string;
+        sectionId: string;
+        sectionTitle: string;
+        label: string;
+        type: string;
+        value: any;
+      }> = [];
+      const canonicalFieldIds = new Set([
+        'name',
+        'email',
+        'phone',
+        'whatsapp',
+        'learningBackground',
+        'courseDetails',
+        'aadhaar',
+        'pan',
+        'otherDocuments',
+        'specialisations',
+        'strongestAreas',
+        'experience',
+        'location',
+        'languages',
+        'bio',
+      ]);
+      activeSectionsPayload.forEach((sec) => {
+        (sec.fields || []).forEach((f) => {
+          if (f.enabled === false || canonicalFieldIds.has(f.id)) return;
+          const val = customValues[f.id];
+          if (val !== undefined && val !== '' && (!Array.isArray(val) || val.length > 0)) {
+            customFieldsPayload.push({
+              fieldId: f.id,
+              sectionId: sec.id,
+              sectionTitle: sec.title,
+              label: f.label || f.id,
+              type: f.type,
+              value: val?.dataUrl ? val.dataUrl : val,
+            });
+          }
+        });
+      });
+
+      const payload = {
       name: name.trim(),
       email: email.trim(),
       phone: fullCallingPhone,
@@ -825,11 +1024,15 @@ export default function AstrologerApplyScreen() {
       panFileData: panDoc?.dataUrl || panDoc?.uri || '',
       otherDocuments: formattedOtherDocs,
       supportingDocuments: formattedOtherDocs,
+      customFields: customFieldsPayload,
+      customFieldMap: customValues,
       // Practice & Specialisations
       specialisations: finalSpecsArray,
       specialisation: finalSpecs,
-      strongestArea,
-      experience: `${experience.trim()} Years`,
+      strongestAreas: selectedStrongestAreas,
+      strongestConsultationArea: selectedStrongestAreas,
+      strongestArea: selectedStrongestAreas.join(', '),
+      experience: experience.trim() ? `${experience.trim()} Years` : '',
       languages: finalLangsArray,
       languagesString: finalLangs,
       bio: bio.trim(),
@@ -1067,10 +1270,10 @@ export default function AstrologerApplyScreen() {
             </View>
             <View style={{ flex: 1 }}>
               <Text style={{ color: colors.textPrimary, fontSize: 13.5, fontWeight: '800' }}>
-                {cms.appBarTitle || 'Astrologer Onboarding Application'}
+                {cms.texts?.bannerTitle || cms.appBarTitle || 'Astrologer Onboarding Application'}
               </Text>
               <Text style={{ color: colors.textSecondary, fontSize: 11, marginTop: 2 }}>
-                {cms.heroSubtitle || '1-Step direct credential submission & administrative approval'}
+                {cms.texts?.bannerSubtitle || cms.heroSubtitle || '1-Step direct credential submission & administrative approval'}
               </Text>
             </View>
           </View>
@@ -1231,7 +1434,7 @@ export default function AstrologerApplyScreen() {
                     textAlign: 'center',
                   }}
                 >
-                  {t.portalBadge}
+                  {cms.texts?.portalBadge || t.portalBadge}
                 </Text>
                 <Text
                   style={{
@@ -1242,7 +1445,7 @@ export default function AstrologerApplyScreen() {
                     marginTop: 4,
                   }}
                 >
-                  {t.portalTitle}
+                  {cms.texts?.portalTitle || t.portalTitle}
                 </Text>
                 <Text
                   style={{
@@ -1252,835 +1455,600 @@ export default function AstrologerApplyScreen() {
                     ...lh(12.5, 1.4),
                   }}
                 >
-                  {t.portalSubtitle}
+                  {cms.texts?.portalSubtitle || t.portalSubtitle}
                 </Text>
               </View>
 
-              {/* Section 1: Personal & Contact Details */}
-              <View style={[styles.subSectionHeader, { borderBottomColor: colors.divider }]}>
-                <View style={[styles.subSectionBadge, { backgroundColor: AppColors.primary }]}>
-                  <Text style={{ color: '#FFFFFF', fontSize: 11, fontWeight: '800' }}>1</Text>
-                </View>
-                <Text style={{ color: colors.textPrimary, fontSize: 15, fontWeight: '800', marginLeft: 8 }}>
-                  {t.personalInfoSection.replace(/^\d+\.\s*/, '')}
-                </Text>
-              </View>
-
-              <FieldLabel label={t.fullNameLabel} colors={colors} />
-              <TextInput
-                testID="astrologerApply.nameInput"
-                value={name}
-                onChangeText={setName}
-                placeholder={t.fullNamePlaceholder}
-                placeholderTextColor={colors.textMuted}
-                style={[
-                  styles.textInput,
-                  {
-                    backgroundColor: colors.surfaceVariant,
-                    borderColor: colors.cardBorder,
-                    color: colors.textPrimary,
-                  },
-                ]}
-              />
-
-              <FieldLabel label={t.emailLabel} colors={colors} />
-              <TextInput
-                testID="astrologerApply.emailInput"
-                value={email}
-                onChangeText={setEmail}
-                placeholder="acharya@example.com"
-                placeholderTextColor={colors.textMuted}
-                keyboardType="email-address"
-                autoCapitalize="none"
-                style={[
-                  styles.textInput,
-                  {
-                    backgroundColor: colors.surfaceVariant,
-                    borderColor: colors.cardBorder,
-                    color: colors.textPrimary,
-                  },
-                ]}
-              />
-
-              <FieldLabel label={t.phoneLabel} colors={colors} />
-              <View style={{ flexDirection: 'row', gap: 8 }}>
-                <Pressable
-                  onPress={() => setShowPhoneCodeSheet('phone')}
-                  style={[
-                    styles.codePickerBtn,
-                    {
-                      backgroundColor: colors.surfaceVariant,
-                      borderColor: colors.cardBorder,
-                    },
-                  ]}
-                >
-                  <Text style={{ color: colors.textPrimary, fontSize: 13.5, fontWeight: '700' }}>
-                    {phoneCode}
-                  </Text>
-                  <AppIcon name="arrow_drop_down_rounded" size={18} color={colors.goldAccent} />
-                </Pressable>
-                <TextInput
-                  testID="astrologerApply.phoneInput"
-                  value={phone}
-                  onChangeText={(v) => setPhone(v.replace(/\D/g, '').slice(0, 10))}
-                  placeholder="98765 43210"
-                  placeholderTextColor={colors.textMuted}
-                  keyboardType="phone-pad"
-                  maxLength={10}
-                  style={[
-                    styles.textInput,
-                    {
-                      flex: 1,
-                      backgroundColor: colors.surfaceVariant,
-                      borderColor: colors.cardBorder,
-                      color: colors.textPrimary,
-                    },
-                  ]}
-                />
-              </View>
-
-              {/* WhatsApp Same as Calling Checkbox */}
-              <FieldLabel label={t.whatsappLabel} colors={colors} />
-              <Pressable
-                onPress={() => setWhatsappSameAsPhone(!whatsappSameAsPhone)}
-                style={[
-                  styles.checkboxRow,
-                  {
-                    backgroundColor: colors.surfaceVariant,
-                    borderColor: colors.cardBorder,
-                  },
-                ]}
-              >
-                <View
-                  style={[
-                    styles.checkboxBox,
-                    {
-                      backgroundColor: whatsappSameAsPhone ? AppColors.primary : 'transparent',
-                      borderColor: whatsappSameAsPhone ? AppColors.primary : colors.textMuted,
-                    },
-                  ]}
-                >
-                  {whatsappSameAsPhone ? (
-                    <AppIcon name="check" size={14} color="#FFFFFF" />
-                  ) : null}
-                </View>
-                <Text style={{ color: colors.textPrimary, fontSize: 13, fontWeight: '600', flex: 1 }}>
-                  {t.sameAsPhone}
-                </Text>
-              </Pressable>
-
-              {whatsappSameAsPhone ? (
-                <View
-                  style={[
-                    styles.syncedWhatsappBox,
-                    {
-                      backgroundColor: 'rgba(45, 158, 107, 0.1)',
-                      borderColor: 'rgba(45, 158, 107, 0.35)',
-                    },
-                  ]}
-                >
-                  <AppIcon name="check_circle" size={16} color={AppColors.success} />
-                  <Text
-                    style={{
-                      color: AppColors.success,
-                      fontSize: 12.5,
-                      fontWeight: '700',
-                      marginLeft: 8,
-                    }}
-                  >
-                    {`WhatsApp Synced: ${phoneCode} ${phone || '••••••••••'}`}
-                  </Text>
-                </View>
-              ) : (
-                <View style={{ flexDirection: 'row', gap: 8, marginTop: 8 }}>
-                  <Pressable
-                    onPress={() => setShowPhoneCodeSheet('whatsapp')}
-                    style={[
-                      styles.codePickerBtn,
-                      {
-                        backgroundColor: colors.surfaceVariant,
-                        borderColor: colors.cardBorder,
-                      },
-                    ]}
-                  >
-                    <Text style={{ color: colors.textPrimary, fontSize: 13.5, fontWeight: '700' }}>
-                      {whatsappCode}
-                    </Text>
-                    <AppIcon name="arrow_drop_down_rounded" size={18} color={colors.goldAccent} />
-                  </Pressable>
-                  <TextInput
-                    value={whatsappNumber}
-                    onChangeText={(v) => setWhatsappNumber(v.replace(/\D/g, '').slice(0, 10))}
-                    placeholder="Enter 10-digit WhatsApp number"
-                    placeholderTextColor={colors.textMuted}
-                    keyboardType="phone-pad"
-                    maxLength={10}
-                    style={[
-                      styles.textInput,
-                      {
-                        flex: 1,
-                        backgroundColor: colors.surfaceVariant,
-                        borderColor: colors.cardBorder,
-                        color: colors.textPrimary,
-                      },
-                    ]}
-                  />
-                </View>
-              )}
-
-              {/* Section 2: Astrological Qualifications & Mandatory KYC Uploads */}
-              <View style={[styles.subSectionHeader, { borderBottomColor: colors.divider, marginTop: 24 }]}>
-                <View style={[styles.subSectionBadge, { backgroundColor: AppColors.primary }]}>
-                  <Text style={{ color: '#FFFFFF', fontSize: 11, fontWeight: '800' }}>2</Text>
-                </View>
-                <Text style={{ color: colors.textPrimary, fontSize: 15, fontWeight: '800', marginLeft: 8 }}>
-                  {t.credentialsSection.replace(/^\d+\.\s*/, '')}
-                </Text>
-              </View>
-
-              <FieldLabel label={t.learningBgLabel} colors={colors} />
-              <TextInput
-                testID="astrologerApply.qualificationInput"
-                value={qualification}
-                onChangeText={setQualification}
-                placeholder={t.learningBgPlaceholder}
-                placeholderTextColor={colors.textMuted}
-                style={[
-                  styles.textInput,
-                  {
-                    backgroundColor: colors.surfaceVariant,
-                    borderColor: colors.cardBorder,
-                    color: colors.textPrimary,
-                  },
-                ]}
-              />
-
-              <FieldLabel label={t.certDetailsLabel} colors={colors} />
-              <TextInput
-                value={certificationTitle}
-                onChangeText={setCertificationTitle}
-                placeholder={t.certDetailsPlaceholder}
-                placeholderTextColor={colors.textMuted}
-                style={[
-                  styles.textInput,
-                  {
-                    backgroundColor: colors.surfaceVariant,
-                    borderColor: colors.cardBorder,
-                    color: colors.textPrimary,
-                  },
-                ]}
-              />
-
-              {/* MANDATORY AADHAAR CARD BOX */}
-              <View
-                style={[
-                  styles.kycBox,
-                  {
-                    backgroundColor: colors.surfaceVariant,
-                    borderColor: aadhaarDoc ? AppColors.success : colors.cardBorder,
-                  },
-                ]}
-              >
-                <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-                  <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-                    <AppIcon name="badge" size={18} color={colors.goldAccent} />
-                    <Text
-                      style={{
-                        color: colors.textPrimary,
-                        fontSize: 14,
-                        fontWeight: '800',
-                        marginLeft: 8,
-                      }}
-                    >
-                      Aadhaar Card Details *
-                    </Text>
-                  </View>
-                  <View
-                    style={{
-                      paddingHorizontal: 8,
-                      paddingVertical: 2,
-                      borderRadius: 100,
-                      backgroundColor: aadhaarDoc
-                        ? 'rgba(45, 158, 107, 0.16)'
-                        : withAlpha(colors.goldAccent, 30),
-                    }}
-                  >
-                    <Text
-                      style={{
-                        color: aadhaarDoc ? AppColors.success : colors.goldAccent,
-                        fontSize: 10,
-                        fontWeight: '800',
-                      }}
-                    >
-                      {aadhaarDoc ? '✓ KYC Ready' : 'Mandatory'}
-                    </Text>
-                  </View>
-                </View>
-
-                <FieldLabel label="Aadhaar Card Number * (12 Digits)" colors={colors} />
-                <TextInput
-                  testID="astrologerApply.aadhaarInput"
-                  value={aadhaarNumber}
-                  onChangeText={(v) => setAadhaarNumber(v.replace(/\D/g, '').slice(0, 12))}
-                  placeholder="XXXX XXXX XXXX"
-                  placeholderTextColor={colors.textMuted}
-                  keyboardType="number-pad"
-                  maxLength={12}
-                  style={[
-                    styles.textInput,
-                    {
-                      backgroundColor: colors.surface,
-                      borderColor: colors.cardBorder,
-                      color: colors.textPrimary,
-                      letterSpacing: 1.5,
-                    },
-                  ]}
-                />
-
-                <FieldLabel label="Upload Aadhaar Card (Front & Back Photo / PDF) *" colors={colors} />
-                {aadhaarDoc ? (
-                  renderUploadedDocCard(aadhaarDoc, () => setAadhaarDoc(null))
-                ) : (
-                  <Pressable
-                    testID="astrologerApply.uploadAadhaarBtn"
-                    onPress={() => setUploadTarget('aadhaar')}
-                    style={[
-                      styles.uploadDropzone,
-                      {
-                        backgroundColor: colors.surface,
-                        borderColor: withAlpha(colors.goldAccent, 110),
-                      },
-                    ]}
-                  >
-                    <View
-                      style={[
-                        styles.uploadIconCircle,
-                        { backgroundColor: withAlpha(colors.goldAccent, 28) },
-                      ]}
-                    >
-                      <AppIcon name="cloud_upload" size={22} color={colors.goldAccent} />
+              {(cms.formSections || DEFAULT_APP_SCREENS_CMS.astrologerApply.formSections)
+                .filter((sec: ApplyFormSectionConfig) => sec.enabled !== false)
+                .map((section: ApplyFormSectionConfig, sIdx: number) => (
+                  <View key={section.id}>
+                    <View style={[styles.subSectionHeader, { borderBottomColor: colors.divider, marginTop: sIdx === 0 ? 8 : 24 }]}>
+                      <View style={[styles.subSectionBadge, { backgroundColor: AppColors.primary }]}>
+                        <Text style={{ color: '#FFFFFF', fontSize: 11, fontWeight: '800' }}>{sIdx + 1}</Text>
+                      </View>
+                      <Text style={{ color: colors.textPrimary, fontSize: 15, fontWeight: '800', marginLeft: 8, flex: 1 }}>
+                        {section.title}
+                      </Text>
                     </View>
-                    <Text
-                      style={{
-                        color: colors.textPrimary,
-                        fontSize: 13.5,
-                        fontWeight: '700',
-                        marginTop: 8,
-                      }}
-                    >
-                      Tap to Upload Aadhaar Card
-                    </Text>
-                    <Text style={{ color: colors.textMuted, fontSize: 11.5, marginTop: 2 }}>
-                      Camera Photo, Gallery Image, or PDF (Max 5MB)
-                    </Text>
-                  </Pressable>
-                )}
-              </View>
+                    {section.subtitle ? (
+                      <Text style={{ color: colors.textSecondary, fontSize: 11.5, marginTop: 4 }}>
+                        {section.subtitle}
+                      </Text>
+                    ) : null}
 
-              {/* MANDATORY PAN CARD BOX */}
-              <View
-                style={[
-                  styles.kycBox,
-                  {
-                    backgroundColor: colors.surfaceVariant,
-                    borderColor: panDoc ? AppColors.success : colors.cardBorder,
-                  },
-                ]}
-              >
-                <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-                  <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-                    <AppIcon name="credit_card" size={18} color={colors.goldAccent} />
-                    <Text
-                      style={{
-                        color: colors.textPrimary,
-                        fontSize: 14,
-                        fontWeight: '800',
-                        marginLeft: 8,
-                      }}
-                    >
-                      PAN Card Details *
-                    </Text>
-                  </View>
-                  <View
-                    style={{
-                      paddingHorizontal: 8,
-                      paddingVertical: 2,
-                      borderRadius: 100,
-                      backgroundColor: panDoc
-                        ? 'rgba(45, 158, 107, 0.16)'
-                        : withAlpha(colors.goldAccent, 30),
-                    }}
-                  >
-                    <Text
-                      style={{
-                        color: panDoc ? AppColors.success : colors.goldAccent,
-                        fontSize: 10,
-                        fontWeight: '800',
-                      }}
-                    >
-                      {panDoc ? '✓ KYC Ready' : 'Mandatory'}
-                    </Text>
-                  </View>
-                </View>
+                    {(section.fields || [])
+                      .filter((f) => f.enabled !== false)
+                      .map((field) => {
+                        const fieldLabel = `${stripReqMark(field.label)}${field.required ? ' *' : ''}`;
 
-                <FieldLabel label="PAN Card Number * (10 Characters)" colors={colors} />
-                <TextInput
-                  testID="astrologerApply.panInput"
-                  value={panNumber}
-                  onChangeText={(v) => setPanNumber(v.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 10))}
-                  placeholder="ABCDE1234F"
-                  placeholderTextColor={colors.textMuted}
-                  autoCapitalize="characters"
-                  maxLength={10}
-                  style={[
-                    styles.textInput,
-                    {
-                      backgroundColor: colors.surface,
-                      borderColor: colors.cardBorder,
-                      color: colors.textPrimary,
-                      letterSpacing: 1.5,
-                    },
-                  ]}
-                />
-
-                <FieldLabel label="Upload PAN Card (Clear Photo / PDF) *" colors={colors} />
-                {panDoc ? (
-                  renderUploadedDocCard(panDoc, () => setPanDoc(null))
-                ) : (
-                  <Pressable
-                    testID="astrologerApply.uploadPanBtn"
-                    onPress={() => setUploadTarget('pan')}
-                    style={[
-                      styles.uploadDropzone,
-                      {
-                        backgroundColor: colors.surface,
-                        borderColor: withAlpha(colors.goldAccent, 110),
-                      },
-                    ]}
-                  >
-                    <View
-                      style={[
-                        styles.uploadIconCircle,
-                        { backgroundColor: withAlpha(colors.goldAccent, 28) },
-                      ]}
-                    >
-                      <AppIcon name="cloud_upload" size={22} color={colors.goldAccent} />
-                    </View>
-                    <Text
-                      style={{
-                        color: colors.textPrimary,
-                        fontSize: 13.5,
-                        fontWeight: '700',
-                        marginTop: 8,
-                      }}
-                    >
-                      Tap to Upload PAN Card
-                    </Text>
-                    <Text style={{ color: colors.textMuted, fontSize: 11.5, marginTop: 2 }}>
-                      Camera Photo, Gallery Image, or PDF (Max 5MB)
-                    </Text>
-                  </Pressable>
-                )}
-              </View>
-
-              {/* OPTIONAL SUPPORTING CERTIFICATES & EXPERIENCE DOCUMENTS */}
-              <View
-                style={[
-                  styles.kycBox,
-                  {
-                    backgroundColor: colors.surfaceVariant,
-                    borderColor: colors.cardBorder,
-                  },
-                ]}
-              >
-                <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-                  <View style={{ flexDirection: 'row', alignItems: 'center', flex: 1 }}>
-                    <AppIcon name="workspace_premium" size={18} color={colors.goldAccent} />
-                    <Text
-                      style={{
-                        color: colors.textPrimary,
-                        fontSize: 13.5,
-                        fontWeight: '800',
-                        marginLeft: 8,
-                        flex: 1,
-                      }}
-                    >
-                      Supporting Certificates & Experience Letters
-                    </Text>
-                  </View>
-                  <View
-                    style={{
-                      paddingHorizontal: 8,
-                      paddingVertical: 2,
-                      borderRadius: 100,
-                      backgroundColor: withAlpha(colors.goldAccent, 26),
-                    }}
-                  >
-                    <Text style={{ color: colors.goldAccent, fontSize: 10, fontWeight: '800' }}>
-                      Optional
-                    </Text>
-                  </View>
-                </View>
-
-                <Text style={{ color: colors.textSecondary, marginTop: 6, ...lh(11.5, 1.4) }}>
-                  Upload any additional astrology degrees, Gurukul certificates, awards, or prior platform experience letters.
-                </Text>
-
-                <FieldLabel label="Document Title / Certificate Name" colors={colors} />
-                <TextInput
-                  value={newSupportTitle}
-                  onChangeText={setNewSupportTitle}
-                  placeholder="e.g., Jyotish Acharya Certificate - BHU"
-                  placeholderTextColor={colors.textMuted}
-                  style={[
-                    styles.textInput,
-                    {
-                      backgroundColor: colors.surface,
-                      borderColor: colors.cardBorder,
-                      color: colors.textPrimary,
-                    },
-                  ]}
-                />
-
-                <FieldLabel label="Document Category" colors={colors} />
-                <Pressable
-                  onPress={() => setShowSupportCategorySheet(true)}
-                  style={[
-                    styles.selectorButton,
-                    {
-                      backgroundColor: colors.surface,
-                      borderColor: colors.cardBorder,
-                    },
-                  ]}
-                >
-                  <Text style={{ color: colors.textPrimary, fontSize: 13.5, fontWeight: '600', flex: 1 }}>
-                    {newSupportCategory}
-                  </Text>
-                  <AppIcon name="arrow_drop_down_rounded" size={20} color={colors.goldAccent} />
-                </Pressable>
-
-                <OutlinedButton
-                  label="+ Choose File & Attach Document"
-                  icon="attach_file"
-                  onPress={() => setUploadTarget('supporting')}
-                  color={colors.isLight ? AppColors.primary : colors.goldAccent}
-                  borderColor={withAlpha(colors.goldAccent, 120)}
-                  style={{ marginTop: 12, backgroundColor: colors.surface }}
-                  paddingV={12}
-                />
-
-                {supportingDocs.length > 0 ? (
-                  <View style={{ marginTop: 12, gap: 8 }}>
-                    <Text
-                      style={{
-                        color: colors.textSecondary,
-                        fontSize: 11,
-                        fontWeight: '800',
-                        textTransform: 'uppercase',
-                      }}
-                    >
-                      {`Attached Supporting Documents (${supportingDocs.length})`}
-                    </Text>
-                    {supportingDocs.map((doc, idx) => {
-                      const isImg =
-                        doc.mimeType.startsWith('image/') ||
-                        (doc.dataUrl && doc.dataUrl.startsWith('data:image/'));
-                      return (
-                        <View
-                          key={doc.id}
-                          style={[
-                            styles.supportingDocRow,
-                            {
-                              backgroundColor: colors.surface,
-                              borderColor: colors.cardBorder,
-                            },
-                          ]}
-                        >
-                          <Pressable onPress={() => setPreviewDoc(doc)}>
-                            {isImg ? (
-                              <Image
-                                source={{ uri: doc.dataUrl || doc.uri }}
-                                style={{ width: 40, height: 40, borderRadius: 8 }}
-                                contentFit="cover"
+                        if (field.id === 'name') {
+                          return (
+                            <View key={field.id}>
+                              <FieldLabel label={fieldLabel} colors={colors} />
+                              <TextInput
+                                testID="astrologerApply.nameInput"
+                                value={name}
+                                onChangeText={setName}
+                                placeholder={field.placeholder || t.fullNamePlaceholder}
+                                placeholderTextColor={colors.textMuted}
+                                style={[styles.textInput, { backgroundColor: colors.surfaceVariant, borderColor: colors.cardBorder, color: colors.textPrimary }]}
                               />
-                            ) : (
-                              <View
-                                style={{
-                                  width: 40,
-                                  height: 40,
-                                  borderRadius: 8,
-                                  backgroundColor: withAlpha(colors.goldAccent, 30),
-                                  alignItems: 'center',
-                                  justifyContent: 'center',
-                                }}
-                              >
-                                <AppIcon name="picture_as_pdf" size={20} color={AppColors.primary} />
-                              </View>
-                            )}
-                          </Pressable>
-                          <View style={{ flex: 1, marginLeft: 10 }}>
-                            <Text
-                              numberOfLines={1}
-                              style={{ color: colors.textPrimary, fontSize: 13, fontWeight: '700' }}
-                            >
-                              {idx + 1}. {doc.title}
-                            </Text>
-                            <View style={{ flexDirection: 'row', alignItems: 'center', marginTop: 2, gap: 6 }}>
-                              <Text style={{ color: colors.textMuted, fontSize: 11 }}>
-                                {doc.category} • {doc.sizeKB} KB
-                              </Text>
-                              <Pressable onPress={() => setPreviewDoc(doc)}>
-                                <Text
-                                  style={{
-                                    color: colors.goldAccent,
-                                    fontSize: 10.5,
-                                    fontWeight: '700',
-                                    textDecorationLine: 'underline',
-                                  }}
+                              {field.helperText ? <Text style={{ color: colors.textMuted, fontSize: 11, marginTop: 3 }}>{field.helperText}</Text> : null}
+                            </View>
+                          );
+                        }
+
+                        if (field.id === 'email') {
+                          return (
+                            <View key={field.id}>
+                              <FieldLabel label={fieldLabel} colors={colors} />
+                              <TextInput
+                                testID="astrologerApply.emailInput"
+                                value={email}
+                                onChangeText={setEmail}
+                                placeholder={field.placeholder || 'acharya@example.com'}
+                                placeholderTextColor={colors.textMuted}
+                                keyboardType="email-address"
+                                autoCapitalize="none"
+                                style={[styles.textInput, { backgroundColor: colors.surfaceVariant, borderColor: colors.cardBorder, color: colors.textPrimary }]}
+                              />
+                              {field.helperText ? <Text style={{ color: colors.textMuted, fontSize: 11, marginTop: 3 }}>{field.helperText}</Text> : null}
+                            </View>
+                          );
+                        }
+
+                        if (field.id === 'phone') {
+                          return (
+                            <View key={field.id}>
+                              <FieldLabel label={fieldLabel} colors={colors} />
+                              <View style={{ flexDirection: 'row', gap: 8 }}>
+                                <Pressable
+                                  onPress={() => setShowPhoneCodeSheet('phone')}
+                                  style={[styles.codePickerBtn, { backgroundColor: colors.surfaceVariant, borderColor: colors.cardBorder }]}
                                 >
-                                  Preview
+                                  <Text style={{ color: colors.textPrimary, fontSize: 13.5, fontWeight: '700' }}>{phoneCode}</Text>
+                                  <AppIcon name="arrow_drop_down_rounded" size={18} color={colors.goldAccent} />
+                                </Pressable>
+                                <TextInput
+                                  testID="astrologerApply.phoneInput"
+                                  value={phone}
+                                  onChangeText={(v) => setPhone(v.replace(/\D/g, '').slice(0, 10))}
+                                  placeholder={field.placeholder || '98765 43210'}
+                                  placeholderTextColor={colors.textMuted}
+                                  keyboardType="phone-pad"
+                                  maxLength={10}
+                                  style={[styles.textInput, { flex: 1, backgroundColor: colors.surfaceVariant, borderColor: colors.cardBorder, color: colors.textPrimary }]}
+                                />
+                              </View>
+                            </View>
+                          );
+                        }
+
+                        if (field.id === 'whatsapp') {
+                          return (
+                            <View key={field.id}>
+                              <FieldLabel label={fieldLabel} colors={colors} />
+                              <Pressable
+                                onPress={() => setWhatsappSameAsPhone(!whatsappSameAsPhone)}
+                                style={[styles.checkboxRow, { backgroundColor: colors.surfaceVariant, borderColor: colors.cardBorder }]}
+                              >
+                                <View style={[styles.checkboxBox, { backgroundColor: whatsappSameAsPhone ? AppColors.primary : 'transparent', borderColor: whatsappSameAsPhone ? AppColors.primary : colors.textMuted }]}>
+                                  {whatsappSameAsPhone ? <AppIcon name="check" size={14} color="#FFFFFF" /> : null}
+                                </View>
+                                <Text style={{ color: colors.textPrimary, fontSize: 13, fontWeight: '600', flex: 1 }}>
+                                  {cms.texts?.sameAsPhoneLabel || t.sameAsPhone}
                                 </Text>
                               </Pressable>
+                              {whatsappSameAsPhone ? (
+                                <View style={[styles.syncedWhatsappBox, { backgroundColor: 'rgba(45, 158, 107, 0.1)', borderColor: 'rgba(45, 158, 107, 0.35)' }]}>
+                                  <AppIcon name="check_circle" size={16} color={AppColors.success} />
+                                  <Text style={{ color: AppColors.success, fontSize: 12.5, fontWeight: '700', marginLeft: 8 }}>
+                                    {`${cms.texts?.whatsappSyncedPrefix || 'WhatsApp Synced:'} ${phoneCode} ${phone || '••••••••••'}`}
+                                  </Text>
+                                </View>
+                              ) : (
+                                <View style={{ flexDirection: 'row', gap: 8, marginTop: 8 }}>
+                                  <Pressable
+                                    onPress={() => setShowPhoneCodeSheet('whatsapp')}
+                                    style={[styles.codePickerBtn, { backgroundColor: colors.surfaceVariant, borderColor: colors.cardBorder }]}
+                                  >
+                                    <Text style={{ color: colors.textPrimary, fontSize: 13.5, fontWeight: '700' }}>{whatsappCode}</Text>
+                                    <AppIcon name="arrow_drop_down_rounded" size={18} color={colors.goldAccent} />
+                                  </Pressable>
+                                  <TextInput
+                                    value={whatsappNumber}
+                                    onChangeText={(v) => setWhatsappNumber(v.replace(/\D/g, '').slice(0, 10))}
+                                    placeholder={field.placeholder || 'Enter 10-digit WhatsApp number'}
+                                    placeholderTextColor={colors.textMuted}
+                                    keyboardType="phone-pad"
+                                    maxLength={10}
+                                    style={[styles.textInput, { flex: 1, backgroundColor: colors.surfaceVariant, borderColor: colors.cardBorder, color: colors.textPrimary }]}
+                                  />
+                                </View>
+                              )}
                             </View>
+                          );
+                        }
+
+                        if (field.id === 'learningBackground') {
+                          return (
+                            <View key={field.id}>
+                              <FieldLabel label={fieldLabel} colors={colors} />
+                              <TextInput
+                                testID="astrologerApply.qualificationInput"
+                                value={qualification}
+                                onChangeText={setQualification}
+                                placeholder={field.placeholder || t.learningBgPlaceholder}
+                                placeholderTextColor={colors.textMuted}
+                                style={[styles.textInput, { backgroundColor: colors.surfaceVariant, borderColor: colors.cardBorder, color: colors.textPrimary }]}
+                              />
+                              {field.helperText ? <Text style={{ color: colors.textMuted, fontSize: 11, marginTop: 3 }}>{field.helperText}</Text> : null}
+                            </View>
+                          );
+                        }
+
+                        if (field.id === 'courseDetails') {
+                          return (
+                            <View key={field.id}>
+                              <FieldLabel label={fieldLabel} colors={colors} />
+                              <TextInput
+                                value={certificationTitle}
+                                onChangeText={setCertificationTitle}
+                                placeholder={field.placeholder || t.certDetailsPlaceholder}
+                                placeholderTextColor={colors.textMuted}
+                                style={[styles.textInput, { backgroundColor: colors.surfaceVariant, borderColor: colors.cardBorder, color: colors.textPrimary }]}
+                              />
+                            </View>
+                          );
+                        }
+
+                        if (field.id === 'aadhaar' || field.type === 'aadhaar_kyc') {
+                          return (
+                            <View key={field.id} style={[styles.kycBox, { backgroundColor: colors.surfaceVariant, borderColor: aadhaarDoc ? AppColors.success : colors.cardBorder }]}>
+                              <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+                                <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+                                  <AppIcon name="badge" size={18} color={colors.goldAccent} />
+                                  <Text style={{ color: colors.textPrimary, fontSize: 14, fontWeight: '800', marginLeft: 8 }}>
+                                    {field.label || 'Aadhaar Card Details'}{field.required ? ' *' : ''}
+                                  </Text>
+                                </View>
+                                <View style={{ paddingHorizontal: 8, paddingVertical: 2, borderRadius: 100, backgroundColor: aadhaarDoc ? 'rgba(45, 158, 107, 0.16)' : withAlpha(colors.goldAccent, 30) }}>
+                                  <Text style={{ color: aadhaarDoc ? AppColors.success : colors.goldAccent, fontSize: 10, fontWeight: '800' }}>
+                                    {aadhaarDoc ? '✓ KYC Ready' : (field.badgeText || (field.required ? 'Mandatory' : 'Optional'))}
+                                  </Text>
+                                </View>
+                              </View>
+                              <FieldLabel label={`Aadhaar Card Number (12 Digits)${field.required ? ' *' : ''}`} colors={colors} />
+                              <TextInput
+                                testID="astrologerApply.aadhaarInput"
+                                value={aadhaarNumber}
+                                onChangeText={(v) => setAadhaarNumber(v.replace(/\D/g, '').slice(0, 12))}
+                                placeholder={field.placeholder || 'XXXX XXXX XXXX'}
+                                placeholderTextColor={colors.textMuted}
+                                keyboardType="number-pad"
+                                maxLength={12}
+                                style={[styles.textInput, { backgroundColor: colors.surface, borderColor: colors.cardBorder, color: colors.textPrimary, letterSpacing: 1.5 }]}
+                              />
+                              <FieldLabel label={field.helperText || 'Upload Aadhaar Card (Front & Back Photo / PDF)'} colors={colors} />
+                              {aadhaarDoc ? (
+                                renderUploadedDocCard(aadhaarDoc, () => setAadhaarDoc(null))
+                              ) : (
+                                <Pressable
+                                  testID="astrologerApply.uploadAadhaarBtn"
+                                  onPress={() => setUploadTarget('aadhaar')}
+                                  style={[styles.uploadDropzone, { backgroundColor: colors.surface, borderColor: withAlpha(colors.goldAccent, 110) }]}
+                                >
+                                  <View style={[styles.uploadIconCircle, { backgroundColor: withAlpha(colors.goldAccent, 28) }]}>
+                                    <AppIcon name="cloud_upload" size={22} color={colors.goldAccent} />
+                                  </View>
+                                  <Text style={{ color: colors.textPrimary, fontSize: 13.5, fontWeight: '700', marginTop: 8 }}>Tap to Upload Aadhaar Card</Text>
+                                  <Text style={{ color: colors.textMuted, fontSize: 11.5, marginTop: 2 }}>Camera Photo, Gallery Image, or PDF (Max 5MB)</Text>
+                                </Pressable>
+                              )}
+                            </View>
+                          );
+                        }
+
+                        if (field.id === 'pan' || field.type === 'pan_kyc') {
+                          return (
+                            <View key={field.id} style={[styles.kycBox, { backgroundColor: colors.surfaceVariant, borderColor: panDoc ? AppColors.success : colors.cardBorder }]}>
+                              <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+                                <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+                                  <AppIcon name="credit_card" size={18} color={colors.goldAccent} />
+                                  <Text style={{ color: colors.textPrimary, fontSize: 14, fontWeight: '800', marginLeft: 8 }}>
+                                    {field.label || 'PAN Card Details'}{field.required ? ' *' : ''}
+                                  </Text>
+                                </View>
+                                <View style={{ paddingHorizontal: 8, paddingVertical: 2, borderRadius: 100, backgroundColor: panDoc ? 'rgba(45, 158, 107, 0.16)' : withAlpha(colors.goldAccent, 30) }}>
+                                  <Text style={{ color: panDoc ? AppColors.success : colors.goldAccent, fontSize: 10, fontWeight: '800' }}>
+                                    {panDoc ? '✓ KYC Ready' : (field.badgeText || (field.required ? 'Mandatory' : 'Optional'))}
+                                  </Text>
+                                </View>
+                              </View>
+                              <FieldLabel label={`PAN Card Number (10 Characters)${field.required ? ' *' : ''}`} colors={colors} />
+                              <TextInput
+                                testID="astrologerApply.panInput"
+                                value={panNumber}
+                                onChangeText={(v) => setPanNumber(v.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 10))}
+                                placeholder={field.placeholder || 'ABCDE1234F'}
+                                placeholderTextColor={colors.textMuted}
+                                autoCapitalize="characters"
+                                maxLength={10}
+                                style={[styles.textInput, { backgroundColor: colors.surface, borderColor: colors.cardBorder, color: colors.textPrimary, letterSpacing: 1.5 }]}
+                              />
+                              <FieldLabel label={field.helperText || 'Upload PAN Card (Clear Photo / PDF)'} colors={colors} />
+                              {panDoc ? (
+                                renderUploadedDocCard(panDoc, () => setPanDoc(null))
+                              ) : (
+                                <Pressable
+                                  testID="astrologerApply.uploadPanBtn"
+                                  onPress={() => setUploadTarget('pan')}
+                                  style={[styles.uploadDropzone, { backgroundColor: colors.surface, borderColor: withAlpha(colors.goldAccent, 110) }]}
+                                >
+                                  <View style={[styles.uploadIconCircle, { backgroundColor: withAlpha(colors.goldAccent, 28) }]}>
+                                    <AppIcon name="cloud_upload" size={22} color={colors.goldAccent} />
+                                  </View>
+                                  <Text style={{ color: colors.textPrimary, fontSize: 13.5, fontWeight: '700', marginTop: 8 }}>Tap to Upload PAN Card</Text>
+                                  <Text style={{ color: colors.textMuted, fontSize: 11.5, marginTop: 2 }}>Camera Photo, Gallery Image, or PDF (Max 5MB)</Text>
+                                </Pressable>
+                              )}
+                            </View>
+                          );
+                        }
+
+                        if (field.id === 'otherDocuments' || field.type === 'supporting_docs') {
+                          return (
+                            <View key={field.id} style={[styles.kycBox, { backgroundColor: colors.surfaceVariant, borderColor: colors.cardBorder }]}>
+                              <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+                                <View style={{ flexDirection: 'row', alignItems: 'center', flex: 1 }}>
+                                  <AppIcon name="workspace_premium" size={18} color={colors.goldAccent} />
+                                  <Text style={{ color: colors.textPrimary, fontSize: 13.5, fontWeight: '800', marginLeft: 8, flex: 1 }}>
+                                    {field.label || 'Supporting Certificates & Experience Letters'}
+                                  </Text>
+                                </View>
+                                <View style={{ paddingHorizontal: 8, paddingVertical: 2, borderRadius: 100, backgroundColor: withAlpha(colors.goldAccent, 26) }}>
+                                  <Text style={{ color: colors.goldAccent, fontSize: 10, fontWeight: '800' }}>{field.badgeText || 'Optional'}</Text>
+                                </View>
+                              </View>
+                              {field.helperText ? <Text style={{ color: colors.textSecondary, marginTop: 6, ...lh(11.5, 1.4) }}>{field.helperText}</Text> : null}
+                              <FieldLabel label="Document Title / Certificate Name" colors={colors} />
+                              <TextInput
+                                value={newSupportTitle}
+                                onChangeText={setNewSupportTitle}
+                                placeholder="e.g., Jyotish Acharya Certificate - BHU"
+                                placeholderTextColor={colors.textMuted}
+                                style={[styles.textInput, { backgroundColor: colors.surface, borderColor: colors.cardBorder, color: colors.textPrimary }]}
+                              />
+                              <FieldLabel label="Document Category" colors={colors} />
+                              <Pressable
+                                onPress={() => setShowSupportCategorySheet(true)}
+                                style={[styles.selectorButton, { backgroundColor: colors.surface, borderColor: colors.cardBorder }]}
+                              >
+                                <Text style={{ color: colors.textPrimary, fontSize: 13.5, fontWeight: '600', flex: 1 }}>{newSupportCategory}</Text>
+                                <AppIcon name="arrow_drop_down_rounded" size={20} color={colors.goldAccent} />
+                              </Pressable>
+                              <OutlinedButton
+                                label="+ Choose File & Attach Document"
+                                icon="attach_file"
+                                onPress={() => setUploadTarget('supporting')}
+                                color={colors.isLight ? AppColors.primary : colors.goldAccent}
+                                borderColor={withAlpha(colors.goldAccent, 120)}
+                                style={{ marginTop: 12, backgroundColor: colors.surface }}
+                                paddingV={12}
+                              />
+                              {supportingDocs.length > 0 ? (
+                                <View style={{ marginTop: 12, gap: 8 }}>
+                                  <Text style={{ color: colors.textSecondary, fontSize: 11, fontWeight: '800', textTransform: 'uppercase' }}>
+                                    {`Attached Supporting Documents (${supportingDocs.length})`}
+                                  </Text>
+                                  {supportingDocs.map((doc, idx) => (
+                                    <View key={doc.id} style={[styles.supportingDocRow, { backgroundColor: colors.surface, borderColor: colors.cardBorder }]}>
+                                      <View style={{ flex: 1 }}>
+                                        <Text numberOfLines={1} style={{ color: colors.textPrimary, fontSize: 13, fontWeight: '700' }}>
+                                          {idx + 1}. {doc.title}
+                                        </Text>
+                                        <Text style={{ color: colors.textMuted, fontSize: 11 }}>{doc.category} • {doc.sizeKB} KB</Text>
+                                      </View>
+                                      <Pressable onPress={() => setSupportingDocs((prev) => prev.filter((d) => d.id !== doc.id))} style={{ padding: 6 }}>
+                                        <AppIcon name="delete_outline" size={18} color={AppColors.error} />
+                                      </Pressable>
+                                    </View>
+                                  ))}
+                                </View>
+                              ) : null}
+                            </View>
+                          );
+                        }
+
+                        if (field.id === 'specialisations') {
+                          return (
+                            <View key={field.id}>
+                              <FieldLabel label={fieldLabel} colors={colors} />
+                              <Pressable
+                                onPress={() => setShowSpecsSheet(true)}
+                                style={[styles.selectorButton, { backgroundColor: colors.surfaceVariant, borderColor: colors.cardBorder }]}
+                              >
+                                <Text style={{ color: colors.textPrimary, fontSize: 13.5, fontWeight: '600', flex: 1 }}>
+                                  {selectedSpecs.length > 0
+                                    ? `${selectedSpecs.length} Specialisation(s) Selected`
+                                    : (field.placeholder || 'Select Specialisations...')}
+                                </Text>
+                                <AppIcon name="arrow_drop_down_rounded" size={20} color={colors.goldAccent} />
+                              </Pressable>
+                              {selectedSpecs.length > 0 ? (
+                                <View style={styles.chipWrap}>
+                                  {selectedSpecs.map((spec) => (
+                                    <Pressable
+                                      key={spec}
+                                      onPress={() => toggleSpecialisation(spec)}
+                                      style={[styles.selectedTag, { backgroundColor: withAlpha(AppColors.primary, colors.isLight ? 18 : 50), borderColor: withAlpha(colors.goldAccent, 90) }]}
+                                    >
+                                      <Text style={{ color: colors.isLight ? AppColors.primary : colors.goldAccent, fontSize: 11.5, fontWeight: '700' }}>{`${spec} ×`}</Text>
+                                    </Pressable>
+                                  ))}
+                                </View>
+                              ) : null}
+                              {(selectedSpecs.includes('Other') || selectedSpecs.includes('Other (Specify Below)')) ? (
+                                <View style={{ marginTop: 8 }}>
+                                  <FieldLabel label="Specify Other Specialisation(s)" colors={colors} />
+                                  <TextInput
+                                    value={otherSpecText}
+                                    onChangeText={setOtherSpecText}
+                                    placeholder="e.g., Ramal Shastra, Swar Vigyan, Ashtamangala"
+                                    placeholderTextColor={colors.textMuted}
+                                    style={[styles.textInput, { backgroundColor: colors.surfaceVariant, borderColor: colors.cardBorder, color: colors.textPrimary }]}
+                                  />
+                                </View>
+                              ) : null}
+                            </View>
+                          );
+                        }
+
+                        if (field.id === 'strongestAreas') {
+                          return (
+                            <View key={field.id}>
+                              <FieldLabel label={fieldLabel} colors={colors} />
+                              <Pressable
+                                onPress={() => setShowAreaSheet(true)}
+                                style={[styles.selectorButton, { backgroundColor: colors.surfaceVariant, borderColor: colors.cardBorder }]}
+                              >
+                                <Text style={{ color: selectedStrongestAreas.length > 0 ? colors.textPrimary : colors.textMuted, fontSize: 13.5, fontWeight: '600', flex: 1 }}>
+                                  {selectedStrongestAreas.length > 0
+                                    ? `${selectedStrongestAreas.length} Remedy Area(s) Selected`
+                                    : loadingRemedyAreas
+                                    ? 'Loading Ashtadigbandhana Remedies...'
+                                    : (field.placeholder || 'Select Ashtadigbandhana Remedies...')}
+                                </Text>
+                                <AppIcon name="arrow_drop_down_rounded" size={20} color={colors.goldAccent} />
+                              </Pressable>
+                              {selectedStrongestAreas.length > 0 ? (
+                                <View style={styles.chipWrap}>
+                                  {selectedStrongestAreas.map((area) => (
+                                    <Pressable
+                                      key={area}
+                                      onPress={() => toggleStrongestArea(area)}
+                                      style={[styles.selectedTag, { backgroundColor: withAlpha(AppColors.primary, colors.isLight ? 18 : 50), borderColor: withAlpha(colors.goldAccent, 90) }]}
+                                    >
+                                      <Text style={{ color: colors.isLight ? AppColors.primary : colors.goldAccent, fontSize: 11.5, fontWeight: '700' }}>{`${area} ×`}</Text>
+                                    </Pressable>
+                                  ))}
+                                </View>
+                              ) : null}
+                            </View>
+                          );
+                        }
+
+                        if (field.id === 'experience') {
+                          return (
+                            <View key={field.id}>
+                              <FieldLabel label={fieldLabel} colors={colors} />
+                              <TextInput
+                                testID="astrologerApply.experienceInput"
+                                value={experience}
+                                onChangeText={(v) => setExperience(v.replace(/\D/g, '').slice(0, 2))}
+                                placeholder={field.placeholder || 'e.g., 8'}
+                                placeholderTextColor={colors.textMuted}
+                                keyboardType="number-pad"
+                                style={[styles.textInput, { backgroundColor: colors.surfaceVariant, borderColor: colors.cardBorder, color: colors.textPrimary }]}
+                              />
+                            </View>
+                          );
+                        }
+
+                        if (field.id === 'location') {
+                          return (
+                            <View key={field.id}>
+                              <FieldLabel label={fieldLabel} colors={colors} />
+                              <TextInput
+                                testID="astrologerApply.cityInput"
+                                value={city}
+                                onChangeText={setCity}
+                                placeholder={field.placeholder || t.locationPlaceholder}
+                                placeholderTextColor={colors.textMuted}
+                                style={[styles.textInput, { backgroundColor: colors.surfaceVariant, borderColor: colors.cardBorder, color: colors.textPrimary }]}
+                              />
+                            </View>
+                          );
+                        }
+
+                        if (field.id === 'languages') {
+                          return (
+                            <View key={field.id}>
+                              <FieldLabel label={fieldLabel} colors={colors} />
+                              <Pressable
+                                onPress={() => setShowLangsSheet(true)}
+                                style={[styles.selectorButton, { backgroundColor: colors.surfaceVariant, borderColor: colors.cardBorder }]}
+                              >
+                                <Text style={{ color: colors.textPrimary, fontSize: 13.5, fontWeight: '600', flex: 1 }}>
+                                  {selectedLangs.length > 0
+                                    ? `${selectedLangs.length} Language(s): ${selectedLangs.join(', ')}`
+                                    : (field.placeholder || 'Select Consultation Languages...')}
+                                </Text>
+                                <AppIcon name="arrow_drop_down_rounded" size={20} color={colors.goldAccent} />
+                              </Pressable>
+                              {selectedLangs.length > 0 ? (
+                                <View style={styles.chipWrap}>
+                                  {selectedLangs.map((lang) => (
+                                    <Pressable
+                                      key={lang}
+                                      onPress={() => toggleConsultationLang(lang)}
+                                      style={[styles.selectedTag, { backgroundColor: withAlpha(colors.goldAccent, 24), borderColor: withAlpha(colors.goldAccent, 95) }]}
+                                    >
+                                      <Text style={{ color: colors.isLight ? AppColors.primary : colors.goldAccent, fontSize: 11.5, fontWeight: '700' }}>{`${lang} ×`}</Text>
+                                    </Pressable>
+                                  ))}
+                                </View>
+                              ) : null}
+                              {(selectedLangs.includes('Other') || selectedLangs.includes('Other (Specify Below)')) ? (
+                                <View style={{ marginTop: 8 }}>
+                                  <FieldLabel label="Specify Other Language(s)" colors={colors} />
+                                  <TextInput
+                                    value={otherLangText}
+                                    onChangeText={setOtherLangText}
+                                    placeholder={t.otherLangPlaceholder}
+                                    placeholderTextColor={colors.textMuted}
+                                    style={[styles.textInput, { backgroundColor: colors.surfaceVariant, borderColor: colors.cardBorder, color: colors.textPrimary }]}
+                                  />
+                                </View>
+                              ) : null}
+                            </View>
+                          );
+                        }
+
+                        if (field.id === 'bio') {
+                          return (
+                            <View key={field.id}>
+                              <FieldLabel label={fieldLabel} colors={colors} />
+                              <TextInput
+                                testID="astrologerApply.bioInput"
+                                value={bio}
+                                onChangeText={setBio}
+                                placeholder={field.placeholder || t.bioPlaceholder}
+                                placeholderTextColor={colors.textMuted}
+                                multiline
+                                numberOfLines={4}
+                                style={[styles.textArea, { backgroundColor: colors.surfaceVariant, borderColor: colors.cardBorder, color: colors.textPrimary }]}
+                              />
+                            </View>
+                          );
+                        }
+
+                        // GENERIC CUSTOM ADMIN-ADDED FIELD
+                        const val = customValues[field.id];
+
+                        if (field.type === 'select' || field.type === 'multiselect') {
+                          const displayText =
+                            field.type === 'multiselect'
+                              ? Array.isArray(val) && val.length > 0
+                                ? `${val.length} Selected: ${val.join(', ')}`
+                                : (field.placeholder || 'Select options...')
+                              : typeof val === 'string' && val
+                              ? val
+                              : (field.placeholder || 'Select an option...');
+                          return (
+                            <View key={field.id}>
+                              <FieldLabel label={fieldLabel} colors={colors} />
+                              <Pressable
+                                onPress={() => setCustomSheetField(field)}
+                                style={[styles.selectorButton, { backgroundColor: colors.surfaceVariant, borderColor: colors.cardBorder }]}
+                              >
+                                <Text style={{ color: (Array.isArray(val) ? val.length > 0 : Boolean(val)) ? colors.textPrimary : colors.textMuted, fontSize: 13.5, fontWeight: '600', flex: 1 }}>
+                                  {displayText}
+                                </Text>
+                                <AppIcon name="arrow_drop_down_rounded" size={20} color={colors.goldAccent} />
+                              </Pressable>
+                            </View>
+                          );
+                        }
+
+                        if (field.type === 'file') {
+                          const fileDoc = val && typeof val === 'object' ? (val as UploadedDoc) : null;
+                          return (
+                            <View key={field.id} style={[styles.kycBox, { backgroundColor: colors.surfaceVariant, borderColor: fileDoc ? AppColors.success : colors.cardBorder }]}>
+                              <FieldLabel label={fieldLabel} colors={colors} />
+                              {fileDoc ? (
+                                renderUploadedDocCard(fileDoc, () =>
+                                  setCustomValues((prev) => {
+                                    const copy = { ...prev };
+                                    delete copy[field.id];
+                                    return copy;
+                                  })
+                                )
+                              ) : (
+                                <Pressable
+                                  onPress={() => setUploadTarget(field.id)}
+                                  style={[styles.uploadDropzone, { backgroundColor: colors.surface, borderColor: withAlpha(colors.goldAccent, 110) }]}
+                                >
+                                  <View style={[styles.uploadIconCircle, { backgroundColor: withAlpha(colors.goldAccent, 28) }]}>
+                                    <AppIcon name="cloud_upload" size={22} color={colors.goldAccent} />
+                                  </View>
+                                  <Text style={{ color: colors.textPrimary, fontSize: 13.5, fontWeight: '700', marginTop: 8 }}>
+                                    {field.placeholder || 'Tap to Upload File / Photo'}
+                                  </Text>
+                                  <Text style={{ color: colors.textMuted, fontSize: 11.5, marginTop: 2 }}>
+                                    {field.helperText || 'Camera Photo, Gallery Image, or PDF (Max 5MB)'}
+                                  </Text>
+                                </Pressable>
+                              )}
+                            </View>
+                          );
+                        }
+
+                        return (
+                          <View key={field.id}>
+                            <FieldLabel label={fieldLabel} colors={colors} />
+                            <TextInput
+                              value={typeof val === 'string' ? val : ''}
+                              onChangeText={(txt) => setCustomValues((prev) => ({ ...prev, [field.id]: txt }))}
+                              placeholder={field.placeholder || ''}
+                              placeholderTextColor={colors.textMuted}
+                              keyboardType={
+                                field.type === 'number'
+                                  ? 'number-pad'
+                                  : field.type === 'email'
+                                  ? 'email-address'
+                                  : field.type === 'phone'
+                                  ? 'phone-pad'
+                                  : 'default'
+                              }
+                              multiline={field.type === 'textarea'}
+                              numberOfLines={field.type === 'textarea' ? 4 : 1}
+                              style={[
+                                field.type === 'textarea' ? styles.textArea : styles.textInput,
+                                { backgroundColor: colors.surfaceVariant, borderColor: colors.cardBorder, color: colors.textPrimary },
+                              ]}
+                            />
+                            {field.helperText ? <Text style={{ color: colors.textMuted, fontSize: 11, marginTop: 3 }}>{field.helperText}</Text> : null}
                           </View>
-                          <Pressable
-                            onPress={() =>
-                              setSupportingDocs((prev) => prev.filter((d) => d.id !== doc.id))
-                            }
-                            style={{ padding: 6 }}
-                          >
-                            <AppIcon name="delete_outline" size={18} color={AppColors.error} />
-                          </Pressable>
-                        </View>
-                      );
-                    })}
+                        );
+                      })}
                   </View>
-                ) : null}
-              </View>
-
-              {/* Section 3: Practice & Specialisations */}
-              <View style={[styles.subSectionHeader, { borderBottomColor: colors.divider, marginTop: 24 }]}>
-                <View style={[styles.subSectionBadge, { backgroundColor: AppColors.primary }]}>
-                  <Text style={{ color: '#FFFFFF', fontSize: 11, fontWeight: '800' }}>3</Text>
-                </View>
-                <Text style={{ color: colors.textPrimary, fontSize: 15, fontWeight: '800', marginLeft: 8 }}>
-                  {t.practiceSection.replace(/^\d+\.\s*/, '')}
-                </Text>
-              </View>
-
-              <FieldLabel label={t.specialisationLabel} colors={colors} />
-              <Pressable
-                onPress={() => setShowSpecsSheet(true)}
-                style={[
-                  styles.selectorButton,
-                  {
-                    backgroundColor: colors.surfaceVariant,
-                    borderColor: colors.cardBorder,
-                  },
-                ]}
-              >
-                <Text style={{ color: colors.textPrimary, fontSize: 13.5, fontWeight: '600', flex: 1 }}>
-                  {selectedSpecs.length > 0
-                    ? `${selectedSpecs.length} Specialisation(s) Selected`
-                    : 'Select Specialisations...'}
-                </Text>
-                <AppIcon name="arrow_drop_down_rounded" size={20} color={colors.goldAccent} />
-              </Pressable>
-
-              {selectedSpecs.length > 0 ? (
-                <View style={styles.chipWrap}>
-                  {selectedSpecs.map((spec) => (
-                    <Pressable
-                      key={spec}
-                      onPress={() => toggleSpecialisation(spec)}
-                      style={[
-                        styles.selectedTag,
-                        {
-                          backgroundColor: withAlpha(AppColors.primary, colors.isLight ? 18 : 50),
-                          borderColor: withAlpha(colors.goldAccent, 90),
-                        },
-                      ]}
-                    >
-                      <Text
-                        style={{
-                          color: colors.isLight ? AppColors.primary : colors.goldAccent,
-                          fontSize: 11.5,
-                          fontWeight: '700',
-                        }}
-                      >
-                        {`${spec} ×`}
-                      </Text>
-                    </Pressable>
-                  ))}
-                </View>
-              ) : null}
-
-              {selectedSpecs.includes('Other') || selectedSpecs.includes('Other (Specify Below)') ? (
-                <View style={{ marginTop: 8 }}>
-                  <FieldLabel label="Specify Other Specialisation(s) *" colors={colors} />
-                  <TextInput
-                    value={otherSpecText}
-                    onChangeText={setOtherSpecText}
-                    placeholder="e.g., Ramal Shastra, Swar Vigyan, Ashtamangala"
-                    placeholderTextColor={colors.textMuted}
-                    style={[
-                      styles.textInput,
-                      {
-                        backgroundColor: colors.surfaceVariant,
-                        borderColor: colors.cardBorder,
-                        color: colors.textPrimary,
-                      },
-                    ]}
-                  />
-                </View>
-              ) : null}
-
-              <FieldLabel label="Strongest Consultation Area *" colors={colors} />
-              <Pressable
-                onPress={() => setShowAreaSheet(true)}
-                style={[
-                  styles.selectorButton,
-                  {
-                    backgroundColor: colors.surfaceVariant,
-                    borderColor: colors.cardBorder,
-                  },
-                ]}
-              >
-                <Text style={{ color: colors.textPrimary, fontSize: 13.5, fontWeight: '600', flex: 1 }}>
-                  {strongestArea}
-                </Text>
-                <AppIcon name="arrow_drop_down_rounded" size={20} color={colors.goldAccent} />
-              </Pressable>
-
-              <View style={{ flexDirection: 'row', gap: 12 }}>
-                <View style={{ flex: 1 }}>
-                  <FieldLabel label={t.experienceLabel} colors={colors} />
-                  <TextInput
-                    testID="astrologerApply.experienceInput"
-                    value={experience}
-                    onChangeText={(v) => setExperience(v.replace(/\D/g, '').slice(0, 2))}
-                    placeholder="e.g., 8"
-                    placeholderTextColor={colors.textMuted}
-                    keyboardType="number-pad"
-                    style={[
-                      styles.textInput,
-                      {
-                        backgroundColor: colors.surfaceVariant,
-                        borderColor: colors.cardBorder,
-                        color: colors.textPrimary,
-                      },
-                    ]}
-                  />
-                </View>
-                <View style={{ flex: 1.3 }}>
-                  <FieldLabel label={t.locationLabel} colors={colors} />
-                  <TextInput
-                    testID="astrologerApply.cityInput"
-                    value={city}
-                    onChangeText={setCity}
-                    placeholder={t.locationPlaceholder}
-                    placeholderTextColor={colors.textMuted}
-                    style={[
-                      styles.textInput,
-                      {
-                        backgroundColor: colors.surfaceVariant,
-                        borderColor: colors.cardBorder,
-                        color: colors.textPrimary,
-                      },
-                    ]}
-                  />
-                </View>
-              </View>
-
-              <FieldLabel label={t.languagesLabel} colors={colors} />
-              <Pressable
-                onPress={() => setShowLangsSheet(true)}
-                style={[
-                  styles.selectorButton,
-                  {
-                    backgroundColor: colors.surfaceVariant,
-                    borderColor: colors.cardBorder,
-                  },
-                ]}
-              >
-                <Text style={{ color: colors.textPrimary, fontSize: 13.5, fontWeight: '600', flex: 1 }}>
-                  {selectedLangs.length > 0
-                    ? `${selectedLangs.length} Language(s): ${selectedLangs.join(', ')}`
-                    : 'Select Consultation Languages...'}
-                </Text>
-                <AppIcon name="arrow_drop_down_rounded" size={20} color={colors.goldAccent} />
-              </Pressable>
-
-              {selectedLangs.length > 0 ? (
-                <View style={styles.chipWrap}>
-                  {selectedLangs.map((lang) => (
-                    <Pressable
-                      key={lang}
-                      onPress={() => toggleConsultationLang(lang)}
-                      style={[
-                        styles.selectedTag,
-                        {
-                          backgroundColor: withAlpha(colors.goldAccent, 24),
-                          borderColor: withAlpha(colors.goldAccent, 95),
-                        },
-                      ]}
-                    >
-                      <Text
-                        style={{
-                          color: colors.isLight ? AppColors.primary : colors.goldAccent,
-                          fontSize: 11.5,
-                          fontWeight: '700',
-                        }}
-                      >
-                        {`${lang} ×`}
-                      </Text>
-                    </Pressable>
-                  ))}
-                </View>
-              ) : null}
-
-              {selectedLangs.includes('Other') || selectedLangs.includes('Other (Specify Below)') ? (
-                <View style={{ marginTop: 8 }}>
-                  <FieldLabel label="Specify Other Language(s) *" colors={colors} />
-                  <TextInput
-                    value={otherLangText}
-                    onChangeText={setOtherLangText}
-                    placeholder={t.otherLangPlaceholder}
-                    placeholderTextColor={colors.textMuted}
-                    style={[
-                      styles.textInput,
-                      {
-                        backgroundColor: colors.surfaceVariant,
-                        borderColor: colors.cardBorder,
-                        color: colors.textPrimary,
-                      },
-                    ]}
-                  />
-                </View>
-              ) : null}
-
-              <FieldLabel label={t.bioLabel} colors={colors} />
-              <TextInput
-                testID="astrologerApply.bioInput"
-                value={bio}
-                onChangeText={setBio}
-                placeholder={t.bioPlaceholder}
-                placeholderTextColor={colors.textMuted}
-                multiline
-                numberOfLines={4}
-                style={[
-                  styles.textArea,
-                  {
-                    backgroundColor: colors.surfaceVariant,
-                    borderColor: colors.cardBorder,
-                    color: colors.textPrimary,
-                  },
-                ]}
-              />
+                ))}
 
               <ElevatedButton
                 testID="astrologerApply.step1ContinueBtn"
-                label={submittingFinal ? 'Submitting Application...' : (cms.submitButtonLabel || 'Submit Application for Verification')}
+                label={submittingFinal ? (cms.texts?.submittingButtonLabel || 'Submitting Application...') : (cms.submitButtonLabel || 'Submit Application for Verification')}
                 onPress={handleStep1Submit}
                 loading={submittingFinal}
                 disabled={submittingFinal}
@@ -3164,7 +3132,7 @@ export default function AstrologerApplyScreen() {
                   textAlign: 'center',
                 }}
               >
-                {t.submissionTitle}
+                {cms.texts?.confirmationTitle || t.submissionTitle}
               </Text>
               <Text
                 style={{
@@ -3174,8 +3142,7 @@ export default function AstrologerApplyScreen() {
                   ...lh(13, 1.45),
                 }}
               >
-                Thank you, <Text style={{ color: colors.textPrimary, fontWeight: '800' }}>{name}</Text>.{' '}
-                {t.submissionDesc}
+                {(cms.texts?.confirmationDesc || `Thank you, {name} Ji. ${t.submissionDesc}`).replace(/\{name\}/g, name || 'Candidate')}
               </Text>
 
               {/* Submitted Profile Summary Card */}
@@ -3198,7 +3165,7 @@ export default function AstrologerApplyScreen() {
                     letterSpacing: 1,
                   }}
                 >
-                  Onboarding Request Status
+                  {cms.texts?.confirmationStatusTitle || 'Onboarding Request Status'}
                 </Text>
                 <Text
                   style={{
@@ -3208,7 +3175,7 @@ export default function AstrologerApplyScreen() {
                     marginTop: 4,
                   }}
                 >
-                  Pending Admin Review
+                  {cms.texts?.confirmationStatusValue || 'Pending Admin Review'}
                 </Text>
 
                 <View
@@ -3223,7 +3190,7 @@ export default function AstrologerApplyScreen() {
                 >
                   <View style={{ flex: 1, alignItems: 'center', borderRightWidth: 1, borderRightColor: colors.divider }}>
                     <Text style={{ color: colors.textPrimary, fontSize: 14, fontWeight: '800' }}>
-                      {aadhaarDoc ? '✓ Attached' : 'Provided'}
+                      {aadhaarDoc ? '✓ Attached' : aadhaarNumber ? 'Provided' : 'Optional'}
                     </Text>
                     <Text style={{ color: colors.textSecondary, fontSize: 10, marginTop: 2 }}>
                       Aadhaar KYC
@@ -3231,7 +3198,7 @@ export default function AstrologerApplyScreen() {
                   </View>
                   <View style={{ flex: 1, alignItems: 'center', borderRightWidth: 1, borderRightColor: colors.divider }}>
                     <Text style={{ color: colors.textPrimary, fontSize: 14, fontWeight: '800' }}>
-                      {panDoc ? '✓ Attached' : 'Provided'}
+                      {panDoc ? '✓ Attached' : panNumber ? 'Provided' : 'Optional'}
                     </Text>
                     <Text style={{ color: colors.textSecondary, fontSize: 10, marginTop: 2 }}>
                       PAN KYC
@@ -3266,13 +3233,16 @@ export default function AstrologerApplyScreen() {
                     marginBottom: 10,
                   }}
                 >
-                  What happens next?
+                  {cms.texts?.whatHappensNextTitle || 'What happens next?'}
                 </Text>
-                {[
-                  'Your credentials, identity documents (Aadhaar & PAN), and certificates have been submitted directly to the Admin Panel.',
-                  'The administrator will review your application and documents, then accept or decline your onboarding request.',
-                  `Once accepted, your account is onboarded (offline by default). You can then sign in directly with ${phoneCode} ${phone}, update your profile, and toggle online in your dashboard.`,
-                ].map((txt, idx) => (
+                {(cms.texts?.whatHappensNextSteps?.length
+                  ? cms.texts.whatHappensNextSteps
+                  : [
+                      'Your credentials, identity documents (Aadhaar & PAN), and certificates have been submitted directly to the Admin Panel.',
+                      'The administrator will review your application and documents, then accept or decline your onboarding request.',
+                      `Once accepted, your account is onboarded (offline by default). You can then sign in directly with ${phoneCode} ${phone}, update your profile, and toggle online in your dashboard.`,
+                    ]
+                ).map((txt, idx) => (
                   <View
                     key={idx}
                     style={{ flexDirection: 'row', alignItems: 'flex-start', marginBottom: 8 }}
@@ -3569,32 +3539,75 @@ export default function AstrologerApplyScreen() {
         </SheetContainer>
       </BottomSheet>
 
-      {/* 5. Strongest Area Sheet */}
+      {/* 5. Multi-Select Ashtadigbandhana Remedies Sheet */}
       <BottomSheet
         visible={showAreaSheet}
         onClose={() => setShowAreaSheet(false)}
       >
         <SheetContainer style={{ padding: 20 }}>
-          <Text style={{ color: colors.textPrimary, fontSize: 17, fontWeight: '800', marginBottom: 12 }}>
-            Strongest Consultation Area
+          <Text style={{ color: colors.textPrimary, fontSize: 17, fontWeight: '800' }}>
+            Ashtadigbandhana Remedies
           </Text>
-          {strongestAreas.map((area) => (
-            <Pressable
-              key={area}
-              onPress={() => {
-                setStrongestArea(area);
-                setShowAreaSheet(false);
-              }}
-              style={[styles.sheetListItem, { borderBottomColor: colors.divider }]}
-            >
-              <Text style={{ color: colors.textPrimary, fontSize: 14, fontWeight: '600', flex: 1 }}>
-                {area}
-              </Text>
-              {strongestArea === area ? (
-                <AppIcon name="check_circle" size={20} color={colors.goldAccent} />
-              ) : null}
-            </Pressable>
-          ))}
+          <Text style={{ color: colors.textSecondary, fontSize: 12, marginTop: 2, marginBottom: 12 }}>
+            Select one or more of the eight Ashtadigbandhana remedies you specialise in:
+          </Text>
+          <ScrollView style={{ maxHeight: 360 }}>
+            {(() => {
+              const areaField = (cms.formSections || [])
+                .flatMap((s) => s.fields || [])
+                .find((f) => f.id === 'strongestAreas');
+              const sheetItems: AshtadigbandhanaRemedyOption[] =
+                !areaField || areaField.optionsSource === 'remedies_api'
+                  ? remedyAreaOptions
+                  : resolveFieldOptions(areaField).map((o) => ({ name: o }));
+              return sheetItems.map((item) => {
+              const checked = selectedStrongestAreas.includes(item.name);
+              return (
+                <Pressable
+                  key={item.name}
+                  onPress={() => toggleStrongestArea(item.name)}
+                  style={[styles.sheetListItem, { borderBottomColor: colors.divider }]}
+                >
+                  <View
+                    style={[
+                      styles.checkboxBox,
+                      {
+                        backgroundColor: checked ? AppColors.primary : 'transparent',
+                        borderColor: checked ? AppColors.primary : colors.textMuted,
+                      },
+                    ]}
+                  >
+                    {checked ? <AppIcon name="check" size={14} color="#FFFFFF" /> : null}
+                  </View>
+                  {item.emoji ? (
+                    <Text style={{ fontSize: 15, marginRight: 8 }}>{item.emoji}</Text>
+                  ) : null}
+                  <Text
+                    style={{
+                      color: colors.textPrimary,
+                      fontSize: 13.5,
+                      fontWeight: checked ? '700' : '500',
+                      flex: 1,
+                    }}
+                  >
+                    {item.name}
+                  </Text>
+                  {item.direction ? (
+                    <Text style={{ color: colors.goldAccent, fontSize: 11, fontWeight: '700', marginLeft: 8 }}>
+                      {item.direction}
+                    </Text>
+                  ) : null}
+                </Pressable>
+              );
+            });
+            })()}
+          </ScrollView>
+          <ElevatedButton
+            label={`Done (${selectedStrongestAreas.length} Selected)`}
+            onPress={() => setShowAreaSheet(false)}
+            style={{ marginTop: 14 }}
+            paddingV={13}
+          />
         </SheetContainer>
       </BottomSheet>
 
@@ -3753,6 +3766,74 @@ export default function AstrologerApplyScreen() {
           </View>
         ) : null}
       </Dialog>
+
+      {/* 10. Dynamic Custom Field Picker Sheet (Select / Multi-Select) */}
+      <BottomSheet
+        visible={customSheetField !== null}
+        onClose={() => setCustomSheetField(null)}
+      >
+        <SheetContainer style={{ padding: 20 }}>
+          {customSheetField ? (
+            <>
+              <Text style={{ color: colors.textPrimary, fontSize: 17, fontWeight: '800' }}>
+                {customSheetField.label}
+              </Text>
+              <ScrollView style={{ maxHeight: 340, marginTop: 12 }}>
+                {resolveFieldOptions(customSheetField).map((opt) => {
+                  const isMulti = customSheetField.type === 'multiselect';
+                  const curVal = customValues[customSheetField.id];
+                  const checked = isMulti
+                    ? Array.isArray(curVal) && curVal.includes(opt)
+                    : curVal === opt;
+                  return (
+                    <Pressable
+                      key={opt}
+                      onPress={() => {
+                        if (isMulti) {
+                          const prevArr: string[] = Array.isArray(curVal) ? curVal : [];
+                          setCustomValues((p) => ({
+                            ...p,
+                            [customSheetField.id]: checked
+                              ? prevArr.filter((x) => x !== opt)
+                              : [...prevArr, opt],
+                          }));
+                        } else {
+                          setCustomValues((p) => ({ ...p, [customSheetField.id]: opt }));
+                          setCustomSheetField(null);
+                        }
+                      }}
+                      style={[styles.sheetListItem, { borderBottomColor: colors.divider }]}
+                    >
+                      <View
+                        style={[
+                          styles.checkboxBox,
+                          {
+                            backgroundColor: checked ? AppColors.primary : 'transparent',
+                            borderColor: checked ? AppColors.primary : colors.textMuted,
+                          },
+                        ]}
+                      >
+                        {checked ? <AppIcon name="check" size={14} color="#FFFFFF" /> : null}
+                      </View>
+                      <Text style={{ color: colors.textPrimary, fontSize: 13.5, fontWeight: checked ? '700' : '500', flex: 1 }}>
+                        {opt}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </ScrollView>
+              {customSheetField.type === 'multiselect' ? (
+                <ElevatedButton
+                  label="Done"
+                  onPress={() => setCustomSheetField(null)}
+                  style={{ marginTop: 14 }}
+                  paddingV={13}
+                />
+              ) : null}
+            </>
+          ) : null}
+        </SheetContainer>
+      </BottomSheet>
     </SafeAreaView>
   );
 }

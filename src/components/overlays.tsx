@@ -471,6 +471,15 @@ export function SnackbarHost() {
   let iconColor = '#FFD700';
   let iconBg = 'rgba(201, 168, 76, 0.22)';
 
+  const neutralSurfaceBgs = new Set([
+    AppColors.surfaceVariantDark.toUpperCase(),
+    AppColors.surfaceLight.toUpperCase(),
+    AppColors.backgroundLight.toUpperCase(),
+    '#F5F2EB',
+    '#0D1B2A',
+    '#080D1A',
+  ]);
+
   if (isError) {
     containerBg = '#22080B';
     borderColor = '#FF5252';
@@ -483,8 +492,20 @@ export function SnackbarHost() {
     iconName = 'check_circle';
     iconColor = '#4ADE80';
     iconBg = 'rgba(52, 211, 153, 0.22)';
-  } else if (bg && bg !== AppColors.surfaceVariantDark) {
+  } else if (bg && !neutralSurfaceBgs.has(bg.trim().toUpperCase())) {
     containerBg = bg;
+  }
+
+  // Ensure crisp readable text contrast regardless of custom containerBg hex
+  let textColor = '#FFFFFF';
+  const hexMatch = containerBg.trim().match(/^#([0-9a-fA-F]{6})$/);
+  if (hexMatch) {
+    const hex = hexMatch[1];
+    const r = parseInt(hex.slice(0, 2), 16);
+    const g = parseInt(hex.slice(2, 4), 16);
+    const b = parseInt(hex.slice(4, 6), 16);
+    const luminance = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+    if (luminance > 0.6) textColor = '#1A1A2E';
   }
 
   return (
@@ -533,7 +554,7 @@ export function SnackbarHost() {
         allowFontScaling={false}
         style={{
           flex: 1,
-          color: '#FFFFFF',
+          color: textColor,
           fontSize: 14.5,
           fontFamily: ralewayFamily(700),
           fontWeight: '700',

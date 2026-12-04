@@ -6,8 +6,90 @@
 
 export const ALL_SCREENS_CMS_DOC_ID = 'all_screens_cms';
 
+export type ApplyFormFieldType =
+  | 'text'
+  | 'email'
+  | 'phone'
+  | 'whatsapp'
+  | 'number'
+  | 'textarea'
+  | 'select'
+  | 'multiselect'
+  | 'file'
+  | 'aadhaar_kyc'
+  | 'pan_kyc'
+  | 'supporting_docs';
+
+export interface ApplyFormFieldConfig {
+  id: string;
+  label: string;
+  placeholder?: string;
+  helperText?: string;
+  badgeText?: string;
+  type: ApplyFormFieldType;
+  required: boolean;
+  enabled: boolean;
+  optionsSource?: 'custom' | 'specialisations' | 'strongestAreas' | 'languages' | 'remedies_api';
+  options?: string[];
+}
+
+export interface ApplyFormSectionConfig {
+  id: string;
+  title: string;
+  subtitle?: string;
+  badgeText?: string;
+  icon?: string;
+  enabled: boolean;
+  fields: ApplyFormFieldConfig[];
+}
+
+export interface ApplyFormTextsConfig {
+  bannerTitle: string;
+  bannerSubtitle: string;
+  languageBarTitle: string;
+  languageBarSubtitle: string;
+  portalBadge: string;
+  portalTitle: string;
+  portalSubtitle: string;
+  sameAsPhoneLabel: string;
+  whatsappSyncedPrefix: string;
+  submittingButtonLabel: string;
+  securityEncrypted: string;
+  confirmationBadge: string;
+  confirmationTitle: string;
+  confirmationDesc: string;
+  confirmationStatusTitle: string;
+  confirmationStatusValue: string;
+  whatHappensNextTitle: string;
+  whatHappensNextSteps: string[];
+  returnHomeLabel: string;
+  referencePrefix: string;
+}
+
+export interface AppUpdateCmsConfig {
+  enabled: boolean;
+  autoCheckStore: boolean;
+  forceUpdate: boolean;
+  latestAndroidVersion: string;
+  minSupportedAndroidVersion: string;
+  androidStoreUrl: string;
+  latestIosVersion: string;
+  minSupportedIosVersion: string;
+  iosStoreUrl: string;
+  badge: string;
+  title: string;
+  subtitle: string;
+  whatsNewTitle: string;
+  releaseNotes: string;
+  updateButtonText: string;
+  laterButtonText: string;
+  forceUpdateNotice: string;
+}
+
 export interface AppScreensCmsConfig {
   updatedAt?: string;
+
+  appUpdate: AppUpdateCmsConfig;
 
   navigation: {
     tabs: Array<{
@@ -876,6 +958,8 @@ export interface AppScreensCmsConfig {
     proctorDisqualifiedMessage: string;
     submitButtonLabel: string;
     languageSheetTitle: string;
+    texts: ApplyFormTextsConfig;
+    formSections: ApplyFormSectionConfig[];
   };
 
   astrologerDashboard: {
@@ -949,6 +1033,29 @@ export interface AppScreensCmsConfig {
 }
 
 export const DEFAULT_APP_SCREENS_CMS: AppScreensCmsConfig = {
+  appUpdate: {
+    enabled: true,
+    autoCheckStore: true,
+    forceUpdate: false,
+    latestAndroidVersion: '1.0.10',
+    minSupportedAndroidVersion: '1.0.0',
+    androidStoreUrl: 'https://play.google.com/store/apps/details?id=com.astroparihar.app',
+    latestIosVersion: '2.5.6',
+    minSupportedIosVersion: '2.0.0',
+    iosStoreUrl: 'https://apps.apple.com/app/astroparihar',
+    badge: 'NEW VERSION AVAILABLE',
+    title: 'Update Available',
+    subtitle:
+      'A newer version of AstroParihar is available with improved Vedic guidance features and performance.',
+    whatsNewTitle: "What's New",
+    releaseNotes:
+      '• Enhanced Ashtadigbandhana & Kundli consultation experience\n• Faster AI Astrologer & live call performance\n• Bug fixes and stability improvements',
+    updateButtonText: 'Update Now',
+    laterButtonText: 'Maybe Later',
+    forceUpdateNotice:
+      'This update includes essential improvements and is required to continue using the app.',
+  },
+
   navigation: {
     tabs: [
       { route: 'home-dashboard-screen', label: 'Home', icon: 'home_outlined', activeIcon: 'home_rounded' },
@@ -2323,7 +2430,7 @@ export const DEFAULT_APP_SCREENS_CMS: AppScreensCmsConfig = {
 
   astrologerApply: {
     appBarTitle: 'Join Astrologer Panel',
-    heroSubtitle: 'Complete our 5-step Vedic verification & AI evaluation to join the AstroParihar panel.',
+    heroSubtitle: '1-Step direct credential submission & administrative approval',
     phoneCodes: [
       { code: '+91', label: '🇮🇳 +91 (India)' },
       { code: '+1', label: '🇺🇸 +1 (US/CA)' },
@@ -2333,11 +2440,14 @@ export const DEFAULT_APP_SCREENS_CMS: AppScreensCmsConfig = {
       { code: '+65', label: '🇸🇬 +65 (SG)' },
     ],
     strongestAreas: [
-      'Marriage & Relationships',
-      'Career & Business',
-      'Health & Medical Jyotish',
-      'Wealth & Finance',
-      'Progeny & Education',
+      'Mantra Shakti (मन्त्र शक्ति)',
+      'Yantra (यन्त्र)',
+      'Homa (होम / हवन)',
+      'Devata Upasana (देवता उपासना)',
+      'Ratna / Gemstones (रत्न)',
+      'Rudraksha (रुद्राक्ष)',
+      'Vastu (वास्तु)',
+      'Dāna & Seva (दान एवं सेवा)',
     ],
     specialisations: [
       'Vedic Astrology',
@@ -2378,12 +2488,200 @@ export const DEFAULT_APP_SCREENS_CMS: AppScreensCmsConfig = {
       'Business / Registration Proof',
       'Other Supporting Document',
     ],
-    proctorBannerText: 'AI Anti-Cheating Proctor Active • Do not switch apps during assessment',
-    proctorDisqualifiedTitle: 'Assessment Terminated',
-    proctorDisqualifiedMessage:
-      'Your assessment was automatically terminated due to 3 proctoring violations (switching apps during the live exam).',
-    submitButtonLabel: 'Submit Final Application',
-    languageSheetTitle: 'Select Assessment Language',
+    proctorBannerText: 'Direct 1-Step Administrative Verification',
+    proctorDisqualifiedTitle: 'Application Notice',
+    proctorDisqualifiedMessage: 'Please review your submitted details.',
+    submitButtonLabel: 'Submit Application for Verification',
+    languageSheetTitle: 'Select Application Language',
+    texts: {
+      bannerTitle: 'Astrologer Onboarding Application',
+      bannerSubtitle: '1-Step direct credential submission & administrative approval',
+      languageBarTitle: 'Application Language',
+      languageBarSubtitle: 'Choose your preferred language for the application form',
+      portalBadge: 'Verified Jyotish Board',
+      portalTitle: 'Join AstroParihar Panel',
+      portalSubtitle: 'Submit your details & credentials directly for administrative review',
+      sameAsPhoneLabel: 'WhatsApp number is same as calling number',
+      whatsappSyncedPrefix: 'WhatsApp Synced:',
+      submittingButtonLabel: 'Submitting Application...',
+      securityEncrypted: 'Encrypted Submission · Gmail SMTP & Firestore Sync',
+      confirmationBadge: 'Application Status: In Process / Under Human Review',
+      confirmationTitle: 'Application Submitted Successfully!',
+      confirmationDesc:
+        'Thank you, {name} Ji. Your personal details and documents have been securely submitted for administrative verification.',
+      confirmationStatusTitle: 'Onboarding Request Status',
+      confirmationStatusValue: 'Pending Admin Review',
+      whatHappensNextTitle: 'What happens next?',
+      whatHappensNextSteps: [
+        'Your credentials, identity documents, and submitted details have been forwarded directly to the Admin Panel.',
+        'The administrator will review your application and approve or decline your onboarding request via email.',
+        'Once accepted, your account is onboarded (offline by default). Sign in with your registered mobile number to toggle online in your Astrologer Dashboard.',
+      ],
+      returnHomeLabel: 'Return to Home',
+      referencePrefix: 'Application Reference ID',
+    },
+    formSections: [
+      {
+        id: 'personal_details',
+        title: 'Personal & Contact Details',
+        subtitle: 'Basic identity and contact coordinates',
+        icon: 'user',
+        enabled: true,
+        fields: [
+          {
+            id: 'name',
+            label: 'Full Name (Legal Name as on ID Proof)',
+            placeholder: 'e.g. Acharya Rakesh Sharma',
+            type: 'text',
+            required: true,
+            enabled: true,
+          },
+          {
+            id: 'email',
+            label: 'Email Address',
+            placeholder: 'astrologer@example.com',
+            badgeText: 'For Onboarding Confirmation',
+            type: 'email',
+            required: true,
+            enabled: true,
+          },
+          {
+            id: 'phone',
+            label: 'Calling Phone Number',
+            placeholder: '98765 43210',
+            type: 'phone',
+            required: true,
+            enabled: true,
+          },
+          {
+            id: 'whatsapp',
+            label: 'WhatsApp Number',
+            placeholder: '98765 43210',
+            type: 'whatsapp',
+            required: false,
+            enabled: true,
+          },
+        ],
+      },
+      {
+        id: 'qualifications_kyc',
+        title: 'Astrological Qualifications & KYC Uploads',
+        subtitle: 'Educational lineage and optional verification documents',
+        badgeText: 'Optional Uploads',
+        icon: 'shield',
+        enabled: true,
+        fields: [
+          {
+            id: 'learningBackground',
+            label: 'Astrological Tradition / Gurukul / University Lineage',
+            placeholder: 'e.g. Traditional Gurukul, ICAS, Banaras Hindu University (BHU)',
+            helperText: 'State the academy, university, guru name, or family lineage where you received training.',
+            type: 'text',
+            required: false,
+            enabled: true,
+          },
+          {
+            id: 'courseDetails',
+            label: 'Certification / Title Details (Optional)',
+            placeholder: 'e.g. Jyotish Praveena, Jyotish Visharad, Acharya',
+            helperText: 'Mention your certification title, year of completion, or traditional title.',
+            type: 'text',
+            required: false,
+            enabled: true,
+          },
+          {
+            id: 'aadhaar',
+            label: 'Aadhaar Card',
+            placeholder: 'e.g. 5432 1098 7654',
+            helperText: 'Upload Aadhaar Document (Photo / PDF)',
+            badgeText: 'Optional',
+            type: 'aadhaar_kyc',
+            required: false,
+            enabled: true,
+          },
+          {
+            id: 'pan',
+            label: 'PAN Card',
+            placeholder: 'e.g. ABCDE1234F',
+            helperText: 'Upload PAN Card Document (Photo / PDF)',
+            badgeText: 'Optional',
+            type: 'pan_kyc',
+            required: false,
+            enabled: true,
+          },
+          {
+            id: 'otherDocuments',
+            label: 'Supporting Certificates & Experience Letters',
+            helperText: 'Upload any formal astrology certificates, diplomas, or Gurukul lineage documents.',
+            badgeText: 'Optional',
+            type: 'supporting_docs',
+            required: false,
+            enabled: true,
+          },
+        ],
+      },
+      {
+        id: 'practice_specialisations',
+        title: 'Practice & Specialisations',
+        subtitle: 'Areas of expertise, experience, and languages',
+        icon: 'compass',
+        enabled: true,
+        fields: [
+          {
+            id: 'specialisations',
+            label: 'Primary Specialisation',
+            placeholder: 'Select specialisation(s)...',
+            helperText: 'Select all astrological disciplines you practice',
+            type: 'multiselect',
+            required: false,
+            enabled: true,
+            optionsSource: 'specialisations',
+          },
+          {
+            id: 'strongestAreas',
+            label: 'Which is your strongest consultation area in Ashtadigbandhana?',
+            placeholder: 'Select Ashtadigbandhana Remedies...',
+            type: 'multiselect',
+            required: false,
+            enabled: true,
+            optionsSource: 'remedies_api',
+          },
+          {
+            id: 'experience',
+            label: 'Total Astrological Experience',
+            placeholder: 'e.g., 8',
+            type: 'text',
+            required: false,
+            enabled: true,
+          },
+          {
+            id: 'location',
+            label: 'City & State',
+            placeholder: 'e.g. New Delhi, Delhi',
+            type: 'text',
+            required: false,
+            enabled: true,
+          },
+          {
+            id: 'languages',
+            label: 'Languages Known for Consultations',
+            placeholder: 'Select Consultation Languages...',
+            type: 'multiselect',
+            required: false,
+            enabled: true,
+            optionsSource: 'languages',
+          },
+          {
+            id: 'bio',
+            label: 'Professional Bio & Consultation Philosophy',
+            placeholder: 'Briefly describe your consultation methodology, ethical approach, and how you guide seekers...',
+            type: 'textarea',
+            required: false,
+            enabled: true,
+          },
+        ],
+      },
+    ],
   },
 
   astrologerDashboard: {

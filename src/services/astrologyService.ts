@@ -573,6 +573,12 @@ export interface AIChatMessagePayload {
   content: string;
 }
 
+import type {
+  PersonalAstrologyProfile,
+  TimelineMilestone,
+  YearComparisonOutlook,
+} from './aiChatInsightsService';
+
 export interface AIChatResponse {
   reply: string;
   conclusion?: string;
@@ -583,6 +589,9 @@ export interface AIChatResponse {
   language?: string;
   deducted?: number;
   newBalance?: number;
+  profile?: PersonalAstrologyProfile | null;
+  yearComparison?: YearComparisonOutlook[];
+  timeline?: TimelineMilestone[];
 }
 
 export function stripTrailingAstrologerQuestions(text: string, language?: string): string {
@@ -774,6 +783,9 @@ export async function sendLiveAIChatMessage(params: {
           language: data.language || lang,
           deducted: data.deducted,
           newBalance: data.newBalance,
+          profile: data.profile || null,
+          yearComparison: Array.isArray(data.yearComparison) ? data.yearComparison : undefined,
+          timeline: Array.isArray(data.timeline) ? data.timeline : undefined,
         };
       }
     }
