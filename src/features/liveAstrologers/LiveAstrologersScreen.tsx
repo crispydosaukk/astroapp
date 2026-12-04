@@ -11,7 +11,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, FlatList, Platform, Pressable, RefreshControl, ScrollView, View } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import Animated, { Easing, useAnimatedStyle, useSharedValue, withDelay, withTiming } from 'react-native-reanimated';
-import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AnimatedPressable } from '@/components/AnimatedBox';
 import { AppIcon } from '@/components/AppIcon';
 import { AppImage } from '@/components/AppImage';
@@ -45,11 +45,27 @@ function SearchHeader({
   onFilterTap: () => void;
 }) {
   const colors = useThemeColors();
+  const insets = useSafeAreaInsets();
   const cms = useAppScreensCmsStore((s) => s.config.liveAstrologers);
   const isReal = astrologerType === 'real';
 
   return (
-    <View style={{ paddingHorizontal: 20, paddingTop: 16, paddingBottom: 12, backgroundColor: colors.surface, borderBottomWidth: 1, borderBottomColor: colors.cardBorder }}>
+    <View
+      style={{
+        paddingHorizontal: 20,
+        paddingTop: insets.top + 10,
+        paddingBottom: 12,
+        backgroundColor: colors.surface,
+        borderBottomWidth: 1,
+        borderBottomColor: colors.cardBorder,
+        shadowColor: '#000',
+        shadowOffset: { width: 0, height: 2 },
+        shadowOpacity: colors.isLight ? 0.05 : 0.2,
+        shadowRadius: 6,
+        elevation: 3,
+        zIndex: 20,
+      }}
+    >
       <View style={{ flexDirection: 'row', alignItems: 'center' }}>
         <View style={{ flex: 1 }}>
           <Text style={{ color: colors.textPrimary, fontSize: 20, fontWeight: '800' }}>
@@ -1070,7 +1086,7 @@ export default function LiveAstrologersScreen() {
   const cms = useAppScreensCmsStore((s) => s.config.liveAstrologers);
 
   return (
-    <SafeAreaView edges={['top']} style={{ flex: 1, backgroundColor: colors.background }} testID="liveAstrologers.screen">
+    <View style={{ flex: 1, backgroundColor: colors.background }} testID="liveAstrologers.screen">
       <SearchHeader
         onlineCount={onlineCount}
         astrologerType={astrologerType}
@@ -1078,8 +1094,10 @@ export default function LiveAstrologersScreen() {
         onFilterTap={() => setSheetOpen(true)}
       />
 
-      {/* Two Prominent Top Tabs: Real Astrologers vs AI Astrologers */}
-      <View style={{ paddingHorizontal: 20, paddingTop: 10, paddingBottom: 4 }}>
+      {/* Sticky Tabs + Category Filter Strip */}
+      <View style={{ backgroundColor: colors.background, borderBottomWidth: 1, borderBottomColor: colors.cardBorder, zIndex: 10 }}>
+        {/* Two Prominent Top Tabs: Real Astrologers vs AI Astrologers */}
+        <View style={{ paddingHorizontal: 20, paddingTop: 10, paddingBottom: 4 }}>
         <View
           style={{
             flexDirection: 'row',
@@ -1146,9 +1164,10 @@ export default function LiveAstrologersScreen() {
             </View>
           </Pressable>
         </View>
-      </View>
+        </View>
 
-      <CategoryChips selected={selectedCategory} onSelect={setSelectedCategory} />
+        <CategoryChips selected={selectedCategory} onSelect={setSelectedCategory} />
+      </View>
       <View style={{ flex: 1 }}>
         {loading && filtered.length === 0 ? (
           <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', paddingVertical: 60 }}>
@@ -1191,6 +1210,6 @@ export default function LiveAstrologersScreen() {
           onClose={() => setSheetOpen(false)}
         />
       </BottomSheet>
-    </SafeAreaView>
+    </View>
   );
 }

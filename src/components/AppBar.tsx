@@ -30,19 +30,36 @@ export function IconButton({ icon, onPress, testID, color, size = 24 }: AppBarAc
 export function AppBar({
   title, titleNode, onBack, backIcon = 'arrow_back_ios_new_rounded', backColor, backSize = 20,
   actions, backgroundColor, safeTop = true, style, testIDPrefix = 'appBar', titleSize = 18,
-  centerTitle = false, bottom, leading,
+  centerTitle = false, bottom, leading, showDivider = true,
 }: {
   title?: string; titleNode?: React.ReactNode; onBack?: () => void; backIcon?: string; backColor?: string; backSize?: number;
   actions?: Array<AppBarAction | React.ReactElement>; backgroundColor?: string; safeTop?: boolean; style?: StyleProp<ViewStyle>;
   testIDPrefix?: string; titleSize?: number; centerTitle?: boolean; bottom?: React.ReactNode; leading?: React.ReactNode;
+  showDivider?: boolean;
 }) {
   const insets = useSafeAreaInsets();
   const theme = useThemeColors();
-  const bg = backgroundColor ?? theme.background;
+  const bg = !backgroundColor || backgroundColor === theme.background ? theme.surface : backgroundColor;
   const tc = backColor ?? theme.textPrimary;
 
   return (
-    <View style={[{ backgroundColor: bg, paddingTop: safeTop ? insets.top : 0, zIndex: 10 }, style]}>
+    <View
+      style={[
+        {
+          backgroundColor: bg,
+          paddingTop: safeTop ? insets.top : 0,
+          zIndex: 20,
+          borderBottomWidth: showDivider ? 1 : 0,
+          borderBottomColor: theme.cardBorder,
+          shadowColor: '#000',
+          shadowOffset: { width: 0, height: 2 },
+          shadowOpacity: theme.isLight ? 0.05 : 0.2,
+          shadowRadius: 6,
+          elevation: 3,
+        },
+        style,
+      ]}
+    >
       <View style={{ height: 56, flexDirection: 'row', alignItems: 'center' }}>
         {leading ? (
           <View style={{ width: 56, height: 56 }}>{leading}</View>

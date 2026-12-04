@@ -8,7 +8,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, AppState, FlatList, Modal, Pressable, RefreshControl, ScrollView, View } from 'react-native';
 import Animated from 'react-native-reanimated';
-import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AnimatedPressable, switcherEntering } from '@/components/AnimatedBox';
 import { AppIcon } from '@/components/AppIcon';
 import { AppImage } from '@/components/AppImage';
@@ -65,6 +65,7 @@ const APP_HEADER_LANGUAGES: Array<{
 
 function HomeHeader() {
   const colors = useThemeColors();
+  const insets = useSafeAreaInsets();
   const homeCms = useAppScreensCmsStore((s) => s.config.home);
   const user = useAuthStore((s) => s.user);
   const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
@@ -123,11 +124,20 @@ function HomeHeader() {
       <View
         style={{
           paddingHorizontal: 16,
-          paddingTop: 12,
-          paddingBottom: 4,
+          paddingTop: insets.top + 8,
+          paddingBottom: 10,
           flexDirection: 'row',
           alignItems: 'center',
           justifyContent: 'space-between',
+          backgroundColor: colors.surface,
+          borderBottomWidth: 1,
+          borderBottomColor: colors.cardBorder,
+          shadowColor: '#000',
+          shadowOffset: { width: 0, height: 2 },
+          shadowOpacity: colors.isLight ? 0.05 : 0.2,
+          shadowRadius: 6,
+          elevation: 3,
+          zIndex: 20,
         }}
       >
         {/* User profile (Avatar + Name & Relationship pill + Greeting) */}
@@ -292,7 +302,7 @@ function HomeHeader() {
                   paddingHorizontal: 3.5,
                   backgroundColor: '#CF4444',
                   borderWidth: 1.5,
-                  borderColor: colors.background,
+                  borderColor: colors.surface,
                   alignItems: 'center',
                   justifyContent: 'center',
                 }}
@@ -2379,15 +2389,16 @@ export default function HomeDashboardScreen() {
   };
 
   return (
-    <SafeAreaView edges={['top']} style={{ flex: 1, backgroundColor: colors.background }} testID="home.screen">
+    <View style={{ flex: 1, backgroundColor: colors.background }} testID="home.screen">
+      <HomeHeader />
       <ScrollView
+        style={{ flex: 1 }}
+        contentContainerStyle={{ paddingTop: 14 }}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.goldAccent} colors={[colors.goldAccent]} progressBackgroundColor={colors.surface} />}
         showsVerticalScrollIndicator={false}
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="on-drag"
       >
-        <HomeHeader />
-        <View style={{ height: 16 }} />
         <CosmicInsightsCarousel refreshKey={refreshKey} />
         <PromotionsOffersSection refreshKey={refreshKey} />
         <QuickActionsGrid refreshKey={refreshKey} />
@@ -2408,6 +2419,6 @@ export default function HomeDashboardScreen() {
 
       {/* Sticky CTAs fixed at bottom above navigation */}
       <StickyHomeCTAs />
-    </SafeAreaView>
+    </View>
   );
 }

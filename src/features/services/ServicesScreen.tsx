@@ -878,37 +878,31 @@ export default function ServicesScreen() {
         ]}
       />
 
-      <ScrollView
-        showsVerticalScrollIndicator={false}
-        refreshControl={
-          <RefreshControl
-            refreshing={refreshing}
-            onRefresh={onRefresh}
-            tintColor={colors.goldAccent}
-            colors={[colors.goldAccent]}
-          />
-        }
-        contentContainerStyle={{
-          paddingBottom: insets.bottom + 88,
-        }}
-      >
-        {/* Interactive Search Bar when toggled */}
-        {isSearchOpen && (
+      {/* Sticky Interactive Search Bar when toggled */}
+      {isSearchOpen && (
+        <View
+          style={{
+            paddingHorizontal: 20,
+            paddingTop: 10,
+            paddingBottom: 12,
+            backgroundColor: colors.surface,
+            borderBottomWidth: 1,
+            borderBottomColor: colors.cardBorder,
+            zIndex: 15,
+          }}
+        >
           <View
             style={{
-              marginHorizontal: 20,
-              marginTop: 4,
-              marginBottom: 12,
               flexDirection: 'row',
               alignItems: 'center',
-              backgroundColor: colors.surface,
+              backgroundColor: colors.background,
               borderRadius: 14,
               borderWidth: 1.2,
               borderColor: colors.goldAccent,
               paddingHorizontal: 12,
               height: 44,
               shadowColor: colors.goldAccent,
-              shadowOpacity: 0.15,
+              shadowOpacity: 0.12,
               shadowRadius: 6,
               elevation: 2,
             }}
@@ -934,7 +928,23 @@ export default function ServicesScreen() {
               </Pressable>
             )}
           </View>
-        )}
+        </View>
+      )}
+
+      <ScrollView
+        showsVerticalScrollIndicator={false}
+        refreshControl={
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={onRefresh}
+            tintColor={colors.goldAccent}
+            colors={[colors.goldAccent]}
+          />
+        }
+        contentContainerStyle={{
+          paddingBottom: insets.bottom + 88,
+        }}
+      >
 
         <View style={{ paddingHorizontal: screenPadH, paddingTop: 10 }}>
           {searchQuery.trim().length > 0 ? (

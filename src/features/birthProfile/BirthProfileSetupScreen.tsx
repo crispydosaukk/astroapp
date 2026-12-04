@@ -10,7 +10,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 import React, { useEffect, useState } from 'react';
 import { Keyboard, LayoutAnimation, Platform, Pressable, ScrollView, useWindowDimensions, View } from 'react-native';
 import Animated, { Easing, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
-import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AnimatedBox, AnimatedPressable, switcherEntering } from '@/components/AnimatedBox';
 import { AppIcon } from '@/components/AppIcon';
 import { ElevatedButton } from '@/components/common';
@@ -479,31 +479,46 @@ export default function BirthProfileSetupScreen() {
   const prevStep = () => (currentStep > 0 ? setCurrentStep(currentStep - 1) : go(AppRoutes.signInScreen));
 
   return (
-    <SafeAreaView edges={['top']} style={{ flex: 1, backgroundColor: colors.background }} testID="birthProfile.screen">
-      <View style={{ flexDirection: 'row', alignItems: 'center', paddingHorizontal: 20, paddingTop: 16, paddingBottom: 8 }}>
-        <Pressable
-          testID="birthProfile.back"
-          onPress={prevStep}
-          style={{ width: 40, height: 40, borderRadius: 12, backgroundColor: colors.surfaceVariant, borderWidth: 1, borderColor: colors.cardBorder, alignItems: 'center', justifyContent: 'center' }}
-        >
-          <AppIcon name="arrow_back_ios_new_rounded" color={colors.textPrimary} size={18} />
-        </Pressable>
-        <View style={{ marginLeft: 16, flex: 1 }}>
-          <Text style={{ color: colors.textPrimary, fontSize: 20, fontWeight: '700' }}>{cms.headerTitle}</Text>
-          <Text style={{ color: colors.textMuted, fontSize: 12 }}>
-            {fillCmsTemplate(cms.stepSubtitleTemplate, { step: currentStep + 1 })}
-          </Text>
+    <View style={{ flex: 1, backgroundColor: colors.background }} testID="birthProfile.screen">
+      <View
+        style={{
+          backgroundColor: colors.surface,
+          paddingTop: insets.top + 8,
+          borderBottomWidth: 1,
+          borderBottomColor: colors.cardBorder,
+          shadowColor: '#000',
+          shadowOffset: { width: 0, height: 2 },
+          shadowOpacity: colors.isLight ? 0.05 : 0.2,
+          shadowRadius: 6,
+          elevation: 3,
+          zIndex: 20,
+        }}
+      >
+        <View style={{ flexDirection: 'row', alignItems: 'center', paddingHorizontal: 20, paddingTop: 6, paddingBottom: 8 }}>
+          <Pressable
+            testID="birthProfile.back"
+            onPress={prevStep}
+            style={{ width: 40, height: 40, borderRadius: 12, backgroundColor: colors.surfaceVariant, borderWidth: 1, borderColor: colors.cardBorder, alignItems: 'center', justifyContent: 'center' }}
+          >
+            <AppIcon name="arrow_back_ios_new_rounded" color={colors.textPrimary} size={18} />
+          </Pressable>
+          <View style={{ marginLeft: 16, flex: 1 }}>
+            <Text style={{ color: colors.textPrimary, fontSize: 20, fontWeight: '700' }}>{cms.headerTitle}</Text>
+            <Text style={{ color: colors.textMuted, fontSize: 12 }}>
+              {fillCmsTemplate(cms.stepSubtitleTemplate, { step: currentStep + 1 })}
+            </Text>
+          </View>
+          <View style={{ width: 40 }} />
         </View>
-        <View style={{ width: 40 }} />
+
+        <View style={{ paddingHorizontal: 20, paddingTop: 6, paddingBottom: 14 }}>
+          <View style={{ height: 4, borderRadius: 100, backgroundColor: colors.isLight ? '#E5E7EB' : '#1A2640', overflow: 'hidden' }}>
+            <Animated.View style={[{ height: 4, backgroundColor: colors.goldAccent, borderRadius: 100 }, barStyle]} />
+          </View>
+        </View>
       </View>
 
-      <View style={{ paddingHorizontal: 20, paddingTop: 8, paddingBottom: 24 }}>
-        <View style={{ height: 4, borderRadius: 100, backgroundColor: colors.isLight ? '#E5E7EB' : '#1A2640', overflow: 'hidden' }}>
-          <Animated.View style={[{ height: 4, backgroundColor: colors.goldAccent, borderRadius: 100 }, barStyle]} />
-        </View>
-      </View>
-
-      <View style={{ flex: 1 }}>
+      <View style={{ flex: 1, paddingTop: 10 }}>
         <Animated.View key={`step${currentStep}`} style={{ flex: 1 }} entering={switcherEntering(width * 0.05, 350)}>
           {currentStep === 0 ? (
             <ProfileTypeSelector selectedType={profileType} onTypeSelected={setProfileType} />
@@ -545,6 +560,6 @@ export default function BirthProfileSetupScreen() {
           fontWeight="700"
         />
       </View>
-    </SafeAreaView>
+    </View>
   );
 }

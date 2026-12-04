@@ -924,18 +924,42 @@ export default function AstrologerDetailScreen() {
           right: 0,
           height: toolbarH,
           paddingTop: insets.top,
+          paddingHorizontal: 4,
           flexDirection: 'row',
+          alignItems: 'center',
+          zIndex: 20,
         }}
         pointerEvents="box-none"
       >
         <Animated.View
           pointerEvents="none"
-          style={[{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: colors.background }, toolbarBg]}
+          style={[
+            {
+              position: 'absolute',
+              top: 0,
+              left: 0,
+              right: 0,
+              bottom: 0,
+              backgroundColor: colors.surface,
+              borderBottomWidth: 1,
+              borderBottomColor: colors.cardBorder,
+              shadowColor: '#000',
+              shadowOffset: { width: 0, height: 2 },
+              shadowOpacity: colors.isLight ? 0.06 : 0.22,
+              shadowRadius: 6,
+              elevation: 4,
+            },
+            toolbarBg,
+          ]}
         />
         <Pressable testID="astrologerDetail.back" onPress={pop} style={[{ width: 40, height: 40 }, glassBtn]}>
           <AppIcon name="arrow_back_ios_new_rounded" color={colors.textPrimary} size={18} />
         </Pressable>
-        <View style={{ flex: 1 }} />
+        <Animated.View pointerEvents="none" style={[{ flex: 1, marginHorizontal: 4 }, toolbarBg]}>
+          <Text numberOfLines={1} style={{ color: colors.textPrimary, fontSize: 16, fontWeight: '800' }}>
+            {data.name}
+          </Text>
+        </Animated.View>
         <Pressable
           testID="astrologerDetail.bookmark"
           onPress={handleToggleBookmark}

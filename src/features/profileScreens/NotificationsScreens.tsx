@@ -361,8 +361,16 @@ export function NotificationsScreen() {
         ]}
       />
 
-      {/* Filter Pills */}
-      <View style={{ paddingVertical: 10 }}>
+      {/* Sticky Filter Pills */}
+      <View
+        style={{
+          paddingVertical: 10,
+          backgroundColor: colors.background,
+          borderBottomWidth: 1,
+          borderBottomColor: colors.cardBorder,
+          zIndex: 10,
+        }}
+      >
         <ScrollView
           horizontal
           showsHorizontalScrollIndicator={false}

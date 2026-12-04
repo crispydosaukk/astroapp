@@ -8,7 +8,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 import React, { useEffect, useRef, useState } from 'react';
 import { Pressable, ScrollView, View } from 'react-native';
 import Animated, { Easing, runOnJS, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
-import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AnimatedPressable, AnimatedText } from '@/components/AnimatedBox';
 import { AppIcon } from '@/components/AppIcon';
 import { LinearProgress, RadialGlow } from '@/components/common';
@@ -193,8 +193,25 @@ export default function HoroscopeScreen() {
   const formattedDate = `${d.getDate()} ${MONTHS[d.getMonth()]} ${d.getFullYear()}`;
 
   return (
-    <SafeAreaView edges={['top']} style={{ flex: 1, backgroundColor: colors.background }} testID="horoscope.screen">
-      <View style={{ flexDirection: 'row', alignItems: 'center', paddingHorizontal: 20, paddingTop: 16, paddingBottom: 12, backgroundColor: colors.surface, borderBottomWidth: 1, borderBottomColor: colors.cardBorder }}>
+    <View style={{ flex: 1, backgroundColor: colors.background }} testID="horoscope.screen">
+      <View
+        style={{
+          flexDirection: 'row',
+          alignItems: 'center',
+          paddingHorizontal: 20,
+          paddingTop: insets.top + 10,
+          paddingBottom: 12,
+          backgroundColor: colors.surface,
+          borderBottomWidth: 1,
+          borderBottomColor: colors.cardBorder,
+          shadowColor: '#000',
+          shadowOffset: { width: 0, height: 2 },
+          shadowOpacity: colors.isLight ? 0.05 : 0.2,
+          shadowRadius: 6,
+          elevation: 3,
+          zIndex: 20,
+        }}
+      >
         <Pressable
           testID="horoscope.back"
           onPress={pop}
@@ -226,7 +243,7 @@ export default function HoroscopeScreen() {
       </View>
 
       <Animated.View style={[{ flex: 1 }, fadeStyle]}>
-        <ScrollView contentContainerStyle={{ paddingHorizontal: 20, paddingBottom: Math.max(160, insets.bottom + 110) }}>
+        <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: 20, paddingTop: 4, paddingBottom: Math.max(160, insets.bottom + 110) }}>
           <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ height: 80, marginTop: 12 }} contentContainerStyle={{ gap: 10 }}>
             {zodiacList.map((z) => {
               const sel = zodiac === z.sign;
@@ -465,6 +482,6 @@ export default function HoroscopeScreen() {
           </LinearGradient>
         </ScrollView>
       </Animated.View>
-    </SafeAreaView>
+    </View>
   );
 }
