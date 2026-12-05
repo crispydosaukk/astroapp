@@ -474,6 +474,48 @@ export async function saveUserReport(
 }
 
 /**
+ * Fetch authoritative report content directly from /api/generate-report when not already provided by wallet checkout.
+ */
+async function fetchLiveServerReport(params: {
+  type: string;
+  details: Record<string, any>;
+}): Promise<any | null> {
+  try {
+    const authUser = useAuthStore.getState().user;
+    const uid = authUser?.uid || authUser?.phone || '';
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 25000);
+    const res = await fetch(`${LIVE_BASE_URL}/api/generate-report`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      signal: controller.signal,
+      body: JSON.stringify({
+        userId: uid || undefined,
+        userEmail: authUser?.email || '',
+        type: params.type,
+        details: params.details,
+      }),
+    });
+    clearTimeout(timer);
+    if (!res.ok) return null;
+    const data = await res.json();
+    if (data?.success && data?.reportData) {
+      return data.reportData;
+    }
+    if (data?.success && typeof data?.reportContent === 'string') {
+      try {
+        return JSON.parse(data.reportContent);
+      } catch {
+        return { astrologicalAnalysis: data.reportContent };
+      }
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+/**
  * Generate a personalized report for any of the 8 Vedic Remedies (matches Website ServiceReportForm + reportGenerator.ts).
  */
 export async function generateRemedyReport(params: {
@@ -498,10 +540,32 @@ export async function generateRemedyReport(params: {
   const dateStr = new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
 
   let parsedServerData: any = null;
+  let fetchedFromServer = false;
   if (params.serverReportContent) {
     try {
       parsedServerData = JSON.parse(params.serverReportContent);
     } catch {}
+  }
+  if (!parsedServerData) {
+    const serverData = await fetchLiveServerReport({
+      type: params.remedyName,
+      details: {
+        name: userName,
+        dob,
+        time: tob,
+        tob,
+        place: pob,
+        pob,
+        gender: params.birthDetails?.gender || authUser?.gender || 'Male',
+        primaryConcern: concern,
+        language: lang,
+        remedyName: params.remedyName,
+      },
+    });
+    if (serverData) {
+      parsedServerData = serverData;
+      fetchedFromServer = true;
+    }
   }
 
   const rName = params.remedyName;
@@ -661,6 +725,22 @@ export async function generateRemedyReport(params: {
     ];
   }
 
+  if (parsedServerData) {
+    deity = parsedServerData.deity || deity;
+    mantra = parsedServerData.prescribedMantra || parsedServerData.prescribedMantras?.[0]?.sanskrit || mantra;
+    transliteration = parsedServerData.prescribedMantras?.[0]?.transliteration || transliteration;
+    const gemInfo = parsedServerData.primaryGemstone || parsedServerData.canonicalGemstone?.primary;
+    if ((rLower.includes('gemstone') || rLower.includes('ratna')) && gemInfo?.name) {
+      title = `${gemInfo.name} — Vedic Ratna Prescription Report`;
+      materialsRequired = [
+        `Lab-Certified Natural ${gemInfo.name} (${gemInfo.weight || '5.25 Ratti'})`,
+        `Open-Back ${gemInfo.metal || 'Gold / Silver'} Ring (${gemInfo.finger || 'Ring Finger'})`,
+        'Raw Cow Milk, Gangajal & Tulsi Leaves',
+        `Wear Day: ${gemInfo.wearDay || 'Auspicious Shukla Paksha Morning'}`,
+      ];
+    }
+  }
+
   const astrologicalAnalysis =
     parsedServerData?.astrologicalAnalysis ||
     `Authoritative Nirayana Vedic Ephemeris Analysis for ${userName}:
@@ -720,7 +800,7 @@ ${primaryProcedure}`;
     },
   };
 
-  await saveUserReport(newReport, undefined, params.skipBackendSync);
+  await saveUserReport(newReport, undefined, Boolean(params.skipBackendSync || fetchedFromServer));
   return newReport;
 }
 
@@ -744,6 +824,7 @@ export async function generateVastuReport(params: {
   const dateStr = new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
 
   let parsedServerData: any = null;
+  let fetchedFromServer = false;
   if (params.serverReportContent) {
     try {
       parsedServerData = JSON.parse(params.serverReportContent);
@@ -757,6 +838,32 @@ export async function generateVastuReport(params: {
   const masterBed = v.masterBedroomDir || 'South-West (Ideal)';
   const pujaRoom = v.pujaRoomDir || 'North-East (Ideal)';
   const toilet = v.toiletDir || 'North-West (Ideal)';
+
+  if (!parsedServerData) {
+    const serverData = await fetchLiveServerReport({
+      type: 'Vastu Shastra',
+      details: {
+        name: userName,
+        dob,
+        time: tob,
+        tob,
+        place: pob,
+        pob,
+        propertyType: propType,
+        entranceDirection: entrance,
+        primaryConcern: concern,
+        kitchenDir: kitchen,
+        masterBedroomDir: masterBed,
+        pujaRoomDir: pujaRoom,
+        toiletDir: toilet,
+        language: lang,
+      },
+    });
+    if (serverData) {
+      parsedServerData = serverData;
+      fetchedFromServer = true;
+    }
+  }
 
   const roomAudits = [
     {
@@ -835,9 +942,14 @@ export async function generateVastuReport(params: {
     category: 'remedies',
     price: params.price ?? 149,
     language: lang,
-    summary: `Comprehensive 8-Directional & 16-Zone Vastu Shastra architectural audit for ${userName}'s ${propType} (${entrance} entrance) with zero-demolition Vedic remedies.`,
+    summary:
+      parsedServerData?.summary ||
+      `Comprehensive 8-Directional & 16-Zone Vastu Shastra architectural audit for ${userName}'s ${propType} (${entrance} entrance) with zero-demolition Vedic remedies.`,
     astrologicalAnalysis: analysis,
-    remediesPrescribed: prescribedRemedies,
+    remediesPrescribed:
+      Array.isArray(parsedServerData?.remediesPrescribed) && parsedServerData.remediesPrescribed.length > 0
+        ? parsedServerData.remediesPrescribed
+        : prescribedRemedies,
     reportData: parsedServerData || {
       propertyType: propType,
       entranceDirection: entrance,
@@ -864,7 +976,7 @@ export async function generateVastuReport(params: {
     },
   };
 
-  await saveUserReport(newReport, undefined, params.skipBackendSync);
+  await saveUserReport(newReport, undefined, Boolean(params.skipBackendSync || fetchedFromServer));
   return newReport;
 }
 
@@ -893,7 +1005,7 @@ export async function generateCompletePariharaPlan(params: {
   // 1. Try calling the live website endpoint /api/parihara-plan/generate
   try {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 8000);
+    const timer = setTimeout(() => controller.abort(), 25000);
     const res = await fetch(`${LIVE_BASE_URL}/api/parihara-plan/generate`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -901,6 +1013,7 @@ export async function generateCompletePariharaPlan(params: {
       body: JSON.stringify({
         userId: uid,
         userEmail: authUser?.email || '',
+        name: userName,
         fullName: userName,
         gender,
         dob,
@@ -913,14 +1026,30 @@ export async function generateCompletePariharaPlan(params: {
     clearTimeout(timer);
     if (res.ok) {
       const data = await res.json();
-      if (data.success && data.plan) {
-        apiPlan = data.plan;
+      const serverPlan = data.pariharaPlan || data.plan;
+      if (data.success && serverPlan) {
+        apiPlan = serverPlan;
         serverSaved = true;
       }
     }
   } catch {}
 
-  const eightFoldRemedies = apiPlan?.remedies || [
+  const serverEightFold = Array.isArray(apiPlan?.eightSacredRemedies)
+    ? apiPlan.eightSacredRemedies.map((item: any) => ({
+        direction: item.direction || '',
+        title: item.title || '',
+        deity: item.deity || '',
+        mantra: item.sanskritMantra || item.mantra || '',
+        prescription:
+          item.specificPrescription ||
+          item.benefits ||
+          (item.gemstoneName
+            ? `Wear natural ${item.gemstoneName} (${item.remedyType || 'Ratna'}) as prescribed`
+            : item.remedyType || ''),
+      }))
+    : null;
+
+  const eightFoldRemedies = serverEightFold || apiPlan?.remedies || [
     {
       direction: 'North (Uttara)',
       title: '1. Mantra Sadhana (Sound Vibration)',
@@ -1251,6 +1380,7 @@ export async function generateServiceReport(params: {
   const dateStr = new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
 
   let parsedServerData: any = null;
+  let fetchedFromServer = false;
   if (params.serverReportContent) {
     try {
       parsedServerData = JSON.parse(params.serverReportContent);
@@ -1258,6 +1388,27 @@ export async function generateServiceReport(params: {
   }
 
   const title = params.title;
+  if (!parsedServerData) {
+    const serverData = await fetchLiveServerReport({
+      type: title,
+      details: {
+        ...(params.details || {}),
+        name: userName,
+        dob,
+        time: tob,
+        tob,
+        place: pob,
+        pob,
+        gender: params.birthDetails?.gender || authUser?.gender || 'Male',
+        primaryConcern: concern,
+        language: lang,
+      },
+    });
+    if (serverData) {
+      parsedServerData = serverData;
+      fetchedFromServer = true;
+    }
+  }
   const tLower = title.toLowerCase();
   let emoji = '📜';
   let color = '#9370DB';
@@ -1359,7 +1510,7 @@ export async function generateServiceReport(params: {
     },
   };
 
-  await saveUserReport(newReport, undefined, params.skipBackendSync);
+  await saveUserReport(newReport, undefined, Boolean(params.skipBackendSync || fetchedFromServer));
   return newReport;
 }
 

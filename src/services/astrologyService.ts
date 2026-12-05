@@ -157,8 +157,10 @@ export async function fetchCalculatedKundli(profile?: {
 
     const payload = {
       dob: effectiveProfile?.dob || '1995-10-15',
-      tob: effectiveProfile?.tob || '12:00 PM',
-      pob: effectiveProfile?.pob || 'New Delhi, India',
+      tob: effectiveProfile?.tob || (effectiveProfile as any)?.time || '12:00 PM',
+      pob: effectiveProfile?.pob || (effectiveProfile as any)?.place || 'New Delhi, India',
+      lat: (effectiveProfile as any)?.lat,
+      lon: (effectiveProfile as any)?.lon,
       name: effectiveProfile?.name || authUser?.name || 'Guest',
       gender: effectiveProfile?.gender || authUser?.gender || 'Male',
     };
@@ -244,12 +246,35 @@ export async function fetchCalculatedKundli(profile?: {
               currentAntardasha: c.dasha?.currentAntardasha || 'Saturn',
               asOfDate: c.dasha?.asOfDate,
             },
-            doshas: {
-              isManglik: Boolean(c.doshas?.manglik?.present),
-              manglikSeverity: c.doshas?.manglik?.severity || 'Low',
-              kaalSarpPresent: Boolean(c.doshas?.kaalSarp?.present),
-              sadeSatiStatus: c.doshas?.sadeSati?.status || 'Pre-Sade Sati phase (~8 months)',
-            },
+            doshas: (() => {
+              if (Array.isArray(c.doshas)) {
+                const mangalItem = c.doshas.find((d: any) => /mangal|manglik/i.test(String(d?.name || '')));
+                const kaalItem = c.doshas.find((d: any) => /kaal\s*sarp/i.test(String(d?.name || '')));
+                const manglikActive = mangalItem
+                  ? !mangalItem.cancelled && /active/i.test(String(mangalItem.status || ''))
+                  : false;
+                const kaalActive = kaalItem
+                  ? !kaalItem.cancelled && /active|partial/i.test(String(kaalItem.status || ''))
+                  : false;
+                return {
+                  isManglik: manglikActive,
+                  manglikSeverity: mangalItem?.status || (manglikActive ? 'Active' : 'Absent'),
+                  kaalSarpPresent: kaalActive,
+                  sadeSatiStatus:
+                    c.sadeSati?.summary ||
+                    'Not active — evaluated from natal Moon & current Saturn transit',
+                };
+              }
+              return {
+                isManglik: Boolean(c.doshas?.manglik?.present),
+                manglikSeverity: c.doshas?.manglik?.severity || 'Absent',
+                kaalSarpPresent: Boolean(c.doshas?.kaalSarp?.present),
+                sadeSatiStatus:
+                  c.sadeSati?.summary ||
+                  c.doshas?.sadeSati?.status ||
+                  'Not active — evaluated from natal Moon & current Saturn transit',
+              };
+            })(),
             yogas: c.yogas || [
               { name: 'Gajakesari Yoga', description: 'Jupiter and Moon form an auspicious angular quadrant bringing fame, high status, and enduring wealth.', benefic: true },
               { name: 'Budhaditya Yoga', description: 'Sun and Mercury conjunct in an auspicious house conferring sharp intellect, administrative mastery, and communication acumen.', benefic: true },
@@ -723,7 +748,7 @@ export async function sendLiveAIChatMessage(params: {
   const astroId = params.astrologerId || 'acharya-devavrat';
   const model = params.modelPreference || 'auto';
 
-  let effectiveUserInfo = params.userInfo;
+  let effectiveUserInfo = params.userInfo ? { ...params.userInfo } : null;
   if (!effectiveUserInfo?.dob) {
     try {
       const authUser = useAuthStore.getState().user;
@@ -744,15 +769,25 @@ export async function sendLiveAIChatMessage(params: {
       }
     } catch {}
   }
+  if (effectiveUserInfo) {
+    if (!effectiveUserInfo.tob && effectiveUserInfo.time) {
+      effectiveUserInfo.tob = effectiveUserInfo.time;
+    }
+    if (!effectiveUserInfo.pob && effectiveUserInfo.place) {
+      effectiveUserInfo.pob = effectiveUserInfo.place;
+    }
+  }
 
+  const authNow = useAuthStore.getState().user;
   const effectiveUserId =
     params.userId ||
-    useAuthStore.getState().user?.uid ||
+    authNow?.uid ||
+    authNow?.phone ||
     '';
 
   try {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 25000);
+    const timer = setTimeout(() => controller.abort(), 45000);
     const res = await fetch(`${API_BASE_URL}/ai-chat`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -793,18 +828,13 @@ export async function sendLiveAIChatMessage(params: {
     console.warn('Error calling live ai-chat API:', err);
   }
 
-  // Graceful multi-lingual fallback
-  const _latestQuery = params.messages[params.messages.length - 1]?.content || '';
-  const dasha = 'Jupiter';
-  const antardasha = 'Saturn';
-  const lagna = 'Scorpio';
-  const moon = 'Cancer';
-
+  // Graceful multi-lingual offline/network notice (never fabricate fake Scorpio/Cancer chart data)
   let fallbackReply = '';
   let fallbackRecs: string[] = [];
 
   if (lang === 'Telugu') {
-    fallbackReply = `**నమస్కారం మరియు దివ్య శుభాశీస్సులు!** 🙏\n\nమీ జన్మ కుండలి ప్రకారం, మీ లగ్నం **${lagna}** మరియు రాశి **${moon}**. ప్రస్తుతం మీ జాతకంలో **${dasha} మహాదశ - ${antardasha} అంతర్దశ** నడుస్తోంది.\n\n✦ **గోచార ప్రభావం**: గురు సంచారం మీ కేంద్ర స్థానాలను బలపరుస్తూ, అనుకూల మార్పులను సూచిస్తోంది.\n✦ **కాల నిర్ణయం**: రాబోయే 3 నుండి 6 నెలల వ్యవధిలో మీ ప్రయత్నాలకు మంచి ఫలితాలు లభిస్తాయి.\n✦ **వేద పరిహారం**: గురువారాల్లో దక్షిణామూర్తి లేదా లక్ష్మీ నారాయణుడికి నెయ్యి దీపం వెలిగించండి. "ఓం నమో భగవతే వాసుదేవాయ" జపం శుభప్రదం.`;
+    fallbackReply =
+      'నమస్కారం 🙏 ప్రస్తుతం సర్వర్‌తో కనెక్షన్ తాత్కాలికంగా అంతరాయం కలిగింది. ఖచ్చితమైన మీ జన్మ కుండలి మరియు రత్న పరిహార ఫలితాల కోసం దయచేసి కొద్ది క్షణాల్లో మళ్లీ ప్రయత్నించండి.';
     fallbackRecs = [
       '🔮 2026లో నా గ్రహ సంచారాల ఫలితాలు ఎలా ఉన్నాయి?',
       '❤️ నా జాతకంలో వివాహ యోగం ఎప్పుడు ఉంది?',
@@ -814,7 +844,8 @@ export async function sendLiveAIChatMessage(params: {
       '🙏 నా జాతక దోష నివారణకు ఎలాంటి పరిహారాలు లేదా దానం చేయాలి?',
     ];
   } else if (lang === 'Hindi') {
-    fallbackReply = `**नमस्ते एवं दिव्य आशीर्वाद!** 🙏\n\nआपकी जन्म पत्रिका के अनुसार, आपका लग्न **${lagna}** तथा चंद्र राशि **${moon}** है। वर्तमान में आपकी कुंडली में **${dasha} महादशा - ${antardasha} अंतर्दशा** का शुभ प्रभाव गतिमान है।\n\n✦ **ग्रह गोचर का प्रभाव**: देवगुरु बृहस्पति आपके भाग्य एवं कर्म भाव पर अपनी अमृत दृष्टि बनाए हुए हैं।\n✦ **शुभ कालखंड**: आगामी 3 से 6 महीने आपके महत्वपूर्ण कार्यों में सफलता के लिए अत्यंत प्रशस्त हैं।\n✦ **वैदिक उपाय**: प्रतिदिन सूर्य को तांबे के पात्र से जल अर्पित करें और गुरुवार को "ॐ ग्रां ग्रीं ग्रौं सः गुरवे नमः" का 108 बार जाप करें।`;
+    fallbackReply =
+      'नमस्ते 🙏 इस समय सर्वर से संपर्क अस्थायी रूप से बाधित है। आपकी वास्तविक जन्म कुंडली एवं सटीक रत्न/उपाय मार्गदर्शन के लिए कृपया कुछ क्षणों में पुनः प्रयास करें।';
     fallbackRecs = [
       '🔮 2026 में मेरे मुख्य ग्रह गोचर का क्या प्रभाव रहेगा?',
       '❤️ मेरे विवाह का शुभ योग कब बनेगा?',
@@ -824,7 +855,8 @@ export async function sendLiveAIChatMessage(params: {
       '🙏 ग्रह शांति के लिए मुझे कौन सा विशेष दान या उपाय करना चाहिए?',
     ];
   } else if (lang === 'Tamil') {
-    fallbackReply = `**வணக்கம் மற்றும் ஆசிகள்!** 🙏\n\nஉங்கள் ஜாதக அமைப்பின்படி, உங்கள் லக்னம் **${lagna}** மற்றும் ராசி **${moon}**. தற்பொழுது உங்களுக்கு **${dasha} மகாதிசை - ${antardasha} புத்தி** நடைபெறுகிறது.\n\n✦ **கிரக சஞ்சார பலன்**: குரு பகவானின் பார்வை உங்கள் காரிய தடைகளை நீக்கி சுப பலன்களை அருளுகிறது.\n✦ **சுப காலம்**: அடுத்த 3 முதல் 6 மாதங்களில் நல்ல முன்னேற்றம் ஏற்படும்.\n✦ **பரிகாரம்**: வியாழக்கிழமைகளில் தட்சிணாமூர்த்தி வழிபாடு செய்து நவதானிய தானம் செய்வது நன்மை தரும்.`;
+    fallbackReply =
+      'வணக்கம் 🙏 தற்போது சேவையக இணைப்பில் தற்காலிகத் தடை உள்ளது. உங்கள் உண்மையான ஜாதகக் கணிப்பு மற்றும் ரத்தினப் பலன்களைப் பெற சிறிது நேரத்தில் மீண்டும் முயற்சிக்கவும்.';
     fallbackRecs = [
       '🔮 2026-ல் எனது கிரக பெயர்ச்சி பலன்கள் எப்படி உள்ளன?',
       '❤️ எனது திருமண யோகம் மற்றும் வாழ்க்கை எப்போது அமையும்?',
@@ -834,7 +866,8 @@ export async function sendLiveAIChatMessage(params: {
       '🙏 கிரக தோஷ நிவர்த்திக்கு என்ன பரிகாரம் அல்லது தானம் செய்ய வேண்டும்?',
     ];
   } else if (lang === 'Kannada') {
-    fallbackReply = `**ನಮಸ್ಕಾರ ಮತ್ತು ಶುಭಾಶೀರ್ವಾದಗಳು!** 🙏\n\nನಿಮ್ಮ ಜನ್ಮ ಕುಂಡಲಿಯ ಪ್ರಕಾರ, ನಿಮ್ಮ ಲಗ್ನ **${lagna}** ಮತ್ತು ಚಂದ್ರ ರಾಶಿ **${moon}**. ಪ್ರಸ್ತುತ ನಿಮ್ಮ ಜಾತಕದಲ್ಲಿ **${dasha} ಮಹಾದಶೆ - ${antardasha} ಅಂತರ್ದಶೆ** ನಡೆಯುತ್ತಿದೆ.\n\n✦ **ಗ್ರಹ ಸಂಚಾರ ಪ್ರಭಾವ**: ಗುರು ಗ್ರಹದ ಶುಭ ದೃಷ್ಟಿಯಿಂದ ನಿಮ್ಮ ಪ್ರಯತ್ನಗಳಿಗೆ ತಕ್ಕ ಸತ್ಫಲಗಳು ಲಭಿಸಲಿವೆ.\n✦ **ಶುಭ ಕಾಲ**: ಮುಂದಿನ 3 ರಿಂದ 6 ತಿಂಗಳು ಹೊಸ ಆರಂಭಗಳಿಗೆ ಸೂಕ್ತವಾಗಿದೆ.\n✦ **ನಿತ್ಯ ಪರಿಹಾರ**: ಗುರುವಾರ ವಿಷ್ಣು ಸಹಸ್ರನಾಮ ಪಠಣ ಮತ್ತು ತುಳಸಿ ಪೂಜೆ ಮಾಡುವುದು ಶ್ರೇಯಸ್ಕರ.`;
+    fallbackReply =
+      'ನಮಸ್ಕಾರ 🙏 ಪ್ರಸ್ತುತ ಸರ್ವರ್ ಸಂಪರ್ಕದಲ್ಲಿ ತಾತ್ಕಾಲಿಕ ಅಡಚಣೆ ಉಂಟಾಗಿದೆ. ನಿಮ್ಮ ನಿಖರವಾದ ಜನ್ಮ ಕುಂಡಲಿ ಮತ್ತು ರತ್ನ ಸಲಹೆಗಾಗಿ ದಯವಿಟ್ಟು ಸ್ವಲ್ಪ ಸಮಯದ ನಂತರ ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ.';
     fallbackRecs = [
       '🔮 2026ರಲ್ಲಿ ನನ್ನ ಗ್ರಹ ಸಂಚಾರದ ಫಲಗಳು ಹೇಗಿವೆ?',
       '❤️ ನನ್ನ ವಿವಾಹ ಯೋಗ ಮತ್ತು ಹೊಂದಾಣಿಕೆ ಯಾವಾಗ ಬರುತ್ತದೆ?',
@@ -844,7 +877,8 @@ export async function sendLiveAIChatMessage(params: {
       '🙏 ಗ್ರಹ ಶಾಂತಿ ಮತ್ತು ದೋಷ ನಿವಾರಣೆಗೆ ಯಾವ ಪರಿಹಾರ ಮಾಡಬೇಕು?',
     ];
   } else if (lang === 'Malayalam') {
-    fallbackReply = `**നമസ്കാരം, ദിവ്യാനുഗ്രഹങ്ങൾ!** 🙏\n\nനിങ്ങളുടെ ജനന ജാതകമനുസരിച്ച്, ലഗ്നം **${lagna}**, ചന്ദ്ര രാശി **${moon}** ആണ്. നിലവിൽ നിങ്ങളുടെ ജാതകത്തിൽ **${dasha} മഹാദശ - ${antardasha} അപഹാരം** നടന്നുകൊണ്ടിരിക്കുന്നു.\n\n✦ **ഗ്രഹ സ്വാധീനം**: വ്യാഴത്തിന്റെ അനുകൂല ദൃഷ്ടി നിങ്ങളുടെ പ്രധാന ഭാവങ്ങളിൽ സമൃദ്ധിയും തടസ്സമില്ലായ്മയും നൽകുന്നു.\n✦ **ശുഭ സമയം**: വരാനിരിക്കുന്ന 3 മുതൽ 6 മാസം വരെയുള്ള കാലയളവ് പ്രധാന കാര്യങ്ങൾക്ക് വളരെ അനുകൂലമാണ്.\n✦ **വൈദിക പരിഹാരം**: വ്യാഴാഴ്ചകളിൽ നെയ്യ് വിളക്ക് കൊളുത്തുകയും വിഷ്ണു സഹസ്രനാമം ജപിക്കുകയും ചെയ്യുക.`;
+    fallbackReply =
+      'നമസ്കാരം 🙏 നിലവിൽ സെർവറുമായുള്ള ബന്ധത്തിൽ താൽക്കാലിക തടസ്സമുണ്ട്. നിങ്ങളുടെ കൃത്യമായ ജാതക ഫലങ്ങളും രത്ന നിർദ്ദേശങ്ങളും ലഭിക്കാൻ അല്പസമയത്തിന് ശേഷം വീണ്ടും ശ്രമിക്കുക.';
     fallbackRecs = [
       '🔮 2026-ൽ എന്റെ ഗ്രഹങ്ങളുടെ സ്വാധീനം എങ്ങനെയുണ്ട്?',
       '❤️ എന്റെ വിവാഹ യോഗം എപ്പോഴാണ്?',
@@ -854,7 +888,8 @@ export async function sendLiveAIChatMessage(params: {
       '🙏 ദോഷ പരിഹാരത്തിനായി എന്തെല്ലാം പൂജകളും ദാനങ്ങളും ചെയ്യണം?',
     ];
   } else {
-    fallbackReply = `**Namaste and Divine Blessings!** 🙏\n\nBased on your authentic Vedic birth chart, your Lagna is **${lagna}** and your Moon Rashi is **${moon}**. You are currently traversing the **${dasha} Mahadasha – ${antardasha} Antardasha** cycle.\n\n✦ **Cosmic Transit Alignment**: Jupiter is casting a protective aspect over your key quadrant houses, unlocking progressive growth and removing past obstacles.\n✦ **Timing Window**: The upcoming 3 to 6 months present an exceptionally auspicious window for your key aspirations.\n✦ **Sacred Pariharam**: Light a cow-ghee deepam on Thursdays and recite the Guru or Gayatri Mantra 108 times at dawn.`;
+    fallbackReply =
+      'Namaste 🙏 We are temporarily unable to reach the live AstroParihar Vedic consultation server. To keep your Kundli and gemstone guidance 100% authentic to your birth chart, please check your internet connection and tap send again in a moment.';
     fallbackRecs = [
       '🔮 What do planetary transits say for me in 2026?',
       '❤️ When will I meet my compatible life partner?',
@@ -865,30 +900,10 @@ export async function sendLiveAIChatMessage(params: {
     ];
   }
 
-  const timingByLang: Record<string, string> = {
-    Telugu: 'రాబోయే 3 నుండి 6 నెలలు (శుభ గోచార సమయం)',
-    Hindi: 'आगामी 3 से 6 महीने (शुभ गोचर कालखंड)',
-    Tamil: 'அடுத்த 3 முதல் 6 மாதங்கள் (சுப பெயர்ச்சி காலம்)',
-    Kannada: 'ಮುಂದಿನ 3 ರಿಂದ 6 ತಿಂಗಳು (ಶುಭ ಸಂಚಾರ ಕಾಲ)',
-    Malayalam: 'അടുത്ത 3 മുതൽ 6 മാസം വരെ (ശുഭ ഗ്രഹ സഞ്ചാര സമയം)',
-    English: 'Next 3 to 6 Months (Auspicious Transit Window)',
-  };
-
-  const conclusionByLang: Record<string, string> = {
-    Telugu: 'మీ జన్మ కుండలి గ్రహ బలం మరియు దశా కాలం వేద పరిహారాలతో శీఘ్ర ఫలితాలను ఇస్తాయి.',
-    Hindi: 'आपकी जन्म पत्रिका में ग्रह स्थिति एवं दशा काल वैदिक उपायों के साथ शीघ्र सफलता देने में समर्थ हैं।',
-    Tamil: 'உங்கள் ஜாதக கிரக அமைப்புகளும் தசா காலமும் பரிகாரங்களால் சுப பலன்களைத் தரும்.',
-    Kannada: 'ನಿಮ್ಮ ಜನ್ಮ ಕುಂಡಲಿಯ ಗ್ರಹ ಬಲ ಮತ್ತು ದಶಾ ಕಾಲವು ಪರಿಹಾರಗಳಿಂದ ಸತ್ಫಲಗಳನ್ನು ನೀಡುತ್ತವೆ.',
-    Malayalam: 'നിങ്ങളുടെ ജാതകത്തിലെ ഗ്രഹ നിലകളും ദശാ കാലവും പരിഹാരങ്ങളിലൂടെ ശുഭ ഫലങ്ങൾ നൽകും.',
-    English: 'Planetary alignments and active dasha cycles support timely progress with consecrated remedies.',
-  };
-
   return {
     reply: fallbackReply,
-    conclusion: conclusionByLang[lang] || conclusionByLang.English,
-    timingWindow: timingByLang[lang] || timingByLang.English,
     recommendations: fallbackRecs,
-    modelUsed: 'Vedic Ephemeris Engine',
+    modelUsed: 'Offline Notice',
     language: lang,
   };
 }
