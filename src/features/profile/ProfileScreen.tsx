@@ -776,7 +776,13 @@ export default function ProfileScreen() {
           time: updated.tob,
           place: updated.pob,
         });
-        if (updated.email !== profileData.email) {
+        const isSelfProfile =
+          !activeProfile.type ||
+          activeProfile.type === 'Myself' ||
+          activeProfile.id === 'self_profile';
+        if (isSelfProfile) {
+          await updateUserProfile(updated);
+        } else if (updated.email !== profileData.email) {
           await updateUserProfile({ email: updated.email });
         }
       } else {

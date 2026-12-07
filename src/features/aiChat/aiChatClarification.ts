@@ -134,15 +134,28 @@ export function analyzeQueryClarification(
     return null;
   }
 
-  // 2. Longer queries (4+ words or >= 25 chars) with natural conversational verbs usually represent valid consultation questions
+  // 2. Longer queries (3+ words or ending with '?' / containing year) with natural conversational verbs usually represent valid consultation questions
   const words = lower.split(/\s+/).filter(Boolean);
   const conversationalQuestions = [
-    'when', 'will', 'how', 'why', 'what', 'can', 'should', 'is', 'am', 'are', 'do', 'does',
-    'tell', 'predict', 'guide', 'future', 'my', 'me', 'i', 'please', 'help', 'upcoming', 'next year'
+    'when', 'will', 'how', 'why', 'what', 'which', 'who', 'where', 'can', 'could', 'would', 'should',
+    'is', 'am', 'are', 'do', 'does', 'did', 'has', 'have',
+    'tell', 'predict', 'guide', 'suggest', 'recommend', 'explain',
+    'future', 'my', 'me', 'i', 'please', 'help', 'upcoming', 'next year'
   ];
-  const hasQuestionVerb = words.some((w) => conversationalQuestions.includes(w));
-  if (words.length >= 4 && hasQuestionVerb) {
-    // Valid conversational user query (e.g. "Can you tell me about next year?")
+  const astrologyContextKeywords = [
+    'relocate', 'relocation', 'move', 'moving', 'travel', 'abroad', 'foreign', 'house', 'home', 'property',
+    'homa', 'homam', 'puja', 'pooja', 'mantra', 'gemstone', 'rudraksha', 'yantra', 'remedy', 'remedies', 'parihar',
+    'career', 'job', 'business', 'promotion', 'salary', 'marriage', 'wedding', 'spouse', 'partner', 'love',
+    'wealth', 'money', 'finance', 'health', 'study', 'exam', 'luck', 'success', 'good', 'bad',
+    'kundli', 'chart', 'dasha', 'mahadasha', 'antardasha', 'dosha', 'manglik', 'sade', 'sati', 'rahu', 'ketu', 'saturn', 'jupiter'
+  ];
+  const hasQuestionVerb = words.some((w) => conversationalQuestions.includes(w.replace(/[?.,!]+$/, '')));
+  const hasAstroContext = words.some((w) => astrologyContextKeywords.includes(w.replace(/[?.,!]+$/, ''))) || /\b(19|20)\d{2}\b/.test(lower);
+  if (hasAstroContext && (words.length >= 2 || trimmed.endsWith('?'))) {
+    return null;
+  }
+  if (hasQuestionVerb && (words.length >= 3 || trimmed.endsWith('?') || /\b(19|20)\d{2}\b/.test(lower))) {
+    // Valid conversational user query (e.g. "Should I relocate?", "Is 2026 good?", "Can you tell me about next year?")
     return null;
   }
 

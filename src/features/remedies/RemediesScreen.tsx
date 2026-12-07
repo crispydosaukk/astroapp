@@ -23,6 +23,7 @@ import { API_ENDPOINTS } from '@/config/api';
 import { REMEDIES, Remedy } from '@/data/remedies';
 import { AppRoutes, push } from '@/navigation/routes';
 import { useAuthStore } from '@/features/auth/authStore';
+import { useBirthProfileStore } from '@/services/birthProfileStore';
 import { AppColors, withAlpha } from '@/theme/colors';
 import { useThemeColors } from '@/theme/themeStore';
 import { fetchLiveRemedies } from '@/services/astrologyService';
@@ -38,6 +39,7 @@ export default function RemediesScreen() {
   const colors = useThemeColors();
   const cms = useAppScreensCmsStore((s) => s.config.remedies);
   const authUser = useAuthStore((s) => s.user);
+  const activeProfile = useBirthProfileStore((s) => s.activeProfile);
   const pulse = useSharedValue(0.95);
   const [w, setW] = useState(Dimensions.get('window').width - 40);
   const [remediesList, setRemediesList] = useState<Remedy[]>(REMEDIES);
@@ -182,15 +184,17 @@ export default function RemediesScreen() {
 
   const onDiscoverRemedies = async () => {
     try {
-      const authUser = useAuthStore.getState().user;
-      const userUid = authUser?.uid || (authUser?.phone ? authUser.phone.replace(/\D/g, '') : null);
-      let profile: any = authUser;
+      const authUserNow = useAuthStore.getState().user;
+      const latestActive = useBirthProfileStore.getState().activeProfile;
+      const userUid = authUserNow?.uid || (authUserNow?.phone ? authUserNow.phone.replace(/\D/g, '') : null);
+      let profile: any = latestActive || authUserNow;
       if (!profile?.dob) {
         const stored = await AsyncStorage.getItem(userUid ? `astroparihar_user_birth_details_${userUid}` : 'astroparihar_user_birth_details');
         if (stored) profile = JSON.parse(stored);
       }
-      const name = profile?.name || authUser?.name || 'Seeker';
-      const dobStr = (profile?.dob || authUser?.dob) ? ` (Born: ${profile?.dob || authUser?.dob})` : '';
+      const name = (latestActive?.name || profile?.name || authUserNow?.name || 'Seeker').trim();
+      const dob = latestActive?.dob || profile?.dob || authUserNow?.dob;
+      const dobStr = dob ? ` (Born: ${dob})` : '';
       push(AppRoutes.aiChatScreen, {
         astrologerId: 'vedika',
         initialPrompt: `Namaste, please analyze my birth chart for ${name}${dobStr} and prescribe sacred Vedic remedies according to the Ashta-Digbandhana (8 sacred directions), including my Ishta Devata, planetary mantras, and homam rituals.`
@@ -265,11 +269,11 @@ export default function RemediesScreen() {
           <View style={{ flex: 1, marginRight: 8 }}>
             <View style={{ flexDirection: 'row', alignItems: 'center' }}>
               <Text style={{ color: colors.goldAccent, fontSize: 10.5, fontWeight: '800', letterSpacing: 0.5, textTransform: 'uppercase' }}>
-                {authUser?.name ? `${cms.topPersonalisedPrefix} ${authUser.name}` : cms.topBadgeDefault}
+                {(activeProfile?.name || authUser?.name) ? `${cms.topPersonalisedPrefix} ${activeProfile?.name || authUser?.name}` : cms.topBadgeDefault}
               </Text>
-              {authUser?.zodiac ? (
+              {(activeProfile?.zodiac || activeProfile?.moonSign || authUser?.zodiac) ? (
                 <Text style={{ color: colors.textMuted, fontSize: 10.5, fontWeight: '600', marginLeft: 4 }}>
-                  • {authUser.zodiac}
+                  • {activeProfile?.zodiac || activeProfile?.moonSign || authUser?.zodiac}
                 </Text>
               ) : null}
             </View>

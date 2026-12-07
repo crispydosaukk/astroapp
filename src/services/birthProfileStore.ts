@@ -1,7 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { create } from 'zustand';
 import { useAuthStore, UserProfile } from '@/features/auth/authStore';
-import { fetchCalculatedKundli } from '@/services/astrologyService';
+import { clearKundliMemoryCache, fetchCalculatedKundli } from '@/services/astrologyService';
 
 export interface BirthProfile {
   id: string;
@@ -194,7 +194,8 @@ export const useBirthProfileStore = create<BirthProfileState>((set, get) => ({
         nakshatra: activatedProfile.nakshatra,
       });
 
-      // Clear cached chart so fresh calculations run for this active profile
+      // Clear cached chart (memory + AsyncStorage) so fresh calculations run for this active profile
+      clearKundliMemoryCache();
       await AsyncStorage.removeItem('astroparihar_cached_kundli');
       if (authUser?.uid) {
         await AsyncStorage.removeItem(`astroparihar_cached_kundli_${authUser.uid}`);
@@ -282,6 +283,7 @@ export const useBirthProfileStore = create<BirthProfileState>((set, get) => ({
           nakshatra: newProfile.nakshatra,
         });
         await AsyncStorage.removeItem('astroparihar_cached_kundli');
+        clearKundliMemoryCache();
       }
     } catch (e: any) {
       console.warn('Error saving added birth profile:', e?.message);
@@ -372,6 +374,7 @@ export const useBirthProfileStore = create<BirthProfileState>((set, get) => ({
           nakshatra: updatedProfile.nakshatra,
         });
         await AsyncStorage.removeItem('astroparihar_cached_kundli');
+        clearKundliMemoryCache();
       }
     } catch (e: any) {
       console.warn('Error updating birth profile:', e?.message);
@@ -415,6 +418,7 @@ export const useBirthProfileStore = create<BirthProfileState>((set, get) => ({
           nakshatra: nextActive.nakshatra,
         });
         await AsyncStorage.removeItem('astroparihar_cached_kundli');
+        clearKundliMemoryCache();
       }
     } catch (e: any) {
       console.warn('Error deleting birth profile:', e?.message);

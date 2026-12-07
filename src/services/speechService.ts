@@ -32,9 +32,19 @@ export interface AstrologerSpeechOptions {
   onError?: (error: any) => void;
 }
 
-// Global speech token to ensure only the latest active speech queue executes
+// Global speech token & abort controller to guarantee rapid taps never overlap or leave ghost audio
 let activeSpeechId = 0;
+let activeFetchController: AbortController | null = null;
 let cachedVoices: Speech.Voice[] | null = null;
+
+function cancelInFlightFetch() {
+  if (activeFetchController) {
+    try {
+      activeFetchController.abort();
+    } catch {}
+    activeFetchController = null;
+  }
+}
 
 // Universal regex to strip all emojis and pictorial symbols
 const EMOJI_REGEX =
@@ -427,8 +437,11 @@ async function fetchSmoothNeuralAudioChunk(params: {
   voiceId?: string;
   astrologerId?: string;
   astrologerName?: string;
+  speechToken: number;
 }): Promise<SmoothNeuralAudioResult | null> {
+  if (params.speechToken !== activeSpeechId) return null;
   const controller = new AbortController();
+  activeFetchController = controller;
   const timeout = setTimeout(() => controller.abort(), 9000);
   try {
     const res = await fetch(API_ENDPOINTS.tts, {
@@ -446,6 +459,8 @@ async function fetchSmoothNeuralAudioChunk(params: {
       signal: controller.signal,
     });
     clearTimeout(timeout);
+    if (activeFetchController === controller) activeFetchController = null;
+    if (params.speechToken !== activeSpeechId) return null;
     if (!res.ok) return null;
     const data = await res.json();
     const voiceUsed = String(data?.voiceUsed || '').toLowerCase();
@@ -469,6 +484,7 @@ async function fetchSmoothNeuralAudioChunk(params: {
     return null;
   } catch {
     clearTimeout(timeout);
+    if (activeFetchController === controller) activeFetchController = null;
     return null;
   }
 }
@@ -556,15 +572,8 @@ async function speakWithDeviceFallback(
         }
       },
       onStopped: () => {
-        if (currentToken === activeSpeechId) {
-          chunkIndex += 1;
-          hasRetriedCurrentChunk = false;
-          if (chunkIndex < chunks.length) {
-            speakNext();
-          } else {
-            options.onDone?.();
-          }
-        }
+        // Only treat stopped event as non-terminal if our token is still active (otherwise stop was intentional)
+        if (currentToken !== activeSpeechId) return;
       },
     });
   };
@@ -588,17 +597,15 @@ export async function speakAstrologerText(
     return;
   }
 
-  // Invalidate any ongoing or queued speech
+  // Invalidate any ongoing or queued speech and abort pending TTS fetches immediately
   activeSpeechId += 1;
   const currentToken = activeSpeechId;
+  cancelInFlightFetch();
 
   // Immediately silence both neural audio and native device speech
   stopNeuralAudio();
   try {
-    const isSpeaking = await Speech.isSpeakingAsync().catch(() => false);
-    if (isSpeaking) {
-      await Speech.stop().catch(() => { });
-    }
+    await Speech.stop().catch(() => { });
   } catch { }
 
   if (currentToken !== activeSpeechId) return;
@@ -621,6 +628,7 @@ export async function speakAstrologerText(
         voiceId: options.voiceId,
         astrologerId: options.astrologerId,
         astrologerName: options.astrologerName,
+        speechToken: currentToken,
       });
 
       for (let i = 0; i < neuralChunks.length; i++) {
@@ -638,12 +646,14 @@ export async function speakAstrologerText(
             voiceId: options.voiceId,
             astrologerId: options.astrologerId,
             astrologerName: options.astrologerName,
+            speechToken: currentToken,
           });
         } else {
           nextFetchPromise = null;
         }
 
         if (!chunkResult) {
+          if (currentToken !== activeSpeechId) return;
           // Smoothly finish remaining text using device fallback so speech never cuts off
           const remaining = neuralChunks.slice(i).join(' ');
           await speakWithDeviceFallback(
@@ -657,9 +667,6 @@ export async function speakAstrologerText(
           return;
         }
 
-        // When server uses fallback TTS (Google TTS), it is natively female for Indic languages.
-        // For authentic male astrologers (Acharya Devavrat, Guru Brihaspati, etc.), apply acoustic
-        // baritone pitch modulation (0.87) to produce a calm, rich, mature Pandit baritone!
         const isMaleFallback = !isFemale && Boolean(chunkResult.voiceUsed && chunkResult.voiceUsed.startsWith('fallback:'));
         const pitchShift = isMaleFallback ? 0.87 : 1.0;
 
@@ -699,6 +706,7 @@ export async function speakAstrologerText(
     }
   }
 
+  if (currentToken !== activeSpeechId) return;
   // Fallback Path: On-device tuned TTS when NeuralAudioHost is not mounted or offline
   await speakWithDeviceFallback(clean, currentToken, meta, isFemale, options, false);
 }
@@ -708,6 +716,7 @@ export async function speakAstrologerText(
  */
 export async function stopAstrologerSpeech(): Promise<void> {
   activeSpeechId += 1; // Invalidate current speech queue
+  cancelInFlightFetch();
   stopNeuralAudio();
   try {
     await Speech.stop();

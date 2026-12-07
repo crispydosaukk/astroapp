@@ -16,6 +16,7 @@ interface ActivePlayback {
   id: number;
   callbacks: NeuralAudioCallbacks;
   settled: boolean;
+  resolvePromise: (ok: boolean) => void;
   startTimer?: ReturnType<typeof setTimeout>;
 }
 
@@ -35,7 +36,14 @@ function clearActiveTimers() {
 export function stopNeuralAudio(): void {
   playbackSeq += 1;
   clearActiveTimers();
-  activePlayback = null;
+  if (activePlayback) {
+    const prev = activePlayback;
+    activePlayback = null;
+    if (!prev.settled) {
+      prev.settled = true;
+      prev.resolvePromise(false);
+    }
+  }
 
   if (Platform.OS === 'web') {
     try {
@@ -80,15 +88,19 @@ export function playNeuralAudioBase64(
 
     stopNeuralAudio();
     const myId = ++playbackSeq;
+    let settledLocal = false;
 
-    const finish = (ok: boolean, err?: any) => {
+    const finish = (ok: boolean, err?: any, silentCancel = false) => {
+      if (settledLocal) return;
+      settledLocal = true;
       if (activePlayback && activePlayback.id === myId) {
-        if (activePlayback.settled) return;
         activePlayback.settled = true;
         clearActiveTimers();
         activePlayback = null;
       }
-      if (ok) {
+      if (silentCancel) {
+        resolve(false);
+      } else if (ok) {
         callbacks.onDone?.();
         resolve(true);
       } else {
@@ -105,6 +117,7 @@ export function playNeuralAudioBase64(
         onError: (e) => finish(false, e),
       },
       settled: false,
+      resolvePromise: (ok: boolean) => finish(ok, undefined, true),
     };
 
     // Web platform: use native HTML5 Audio directly
@@ -145,12 +158,12 @@ export function playNeuralAudioBase64(
       return;
     }
 
-    // Safety guard: if audio hasn't started within 3.5 seconds, trigger graceful fallback
+    // Safety guard: if audio hasn't started within 5.5 seconds, trigger graceful fallback
     activePlayback.startTimer = setTimeout(() => {
       if (activePlayback && activePlayback.id === myId && !activePlayback.settled) {
         finish(false, 'Audio start timeout');
       }
-    }, 3500);
+    }, 5500);
 
     try {
       const payload = JSON.stringify({
@@ -211,7 +224,14 @@ const NEURAL_AUDIO_HTML = `
 
       window.__apPlayAudio = function(payload) {
         try {
-          window.__apStopAudio();
+          // Clean any prior audio atomically in-place before starting new chunk
+          try {
+            audioEl.onplay = null;
+            audioEl.onended = null;
+            audioEl.onerror = null;
+            audioEl.pause();
+          } catch (e) {}
+          cleanupUrl();
           var id = payload && payload.id ? payload.id : 0;
           var b64 = payload && payload.b64 ? payload.b64 : '';
           currentId = id;
@@ -268,9 +288,11 @@ const NEURAL_AUDIO_HTML = `
           var playPromise = audioEl.play();
           if (playPromise && typeof playPromise.catch === 'function') {
             playPromise.catch(function(err) {
-              if (currentId === id) {
+              var msg = String(err && err.message ? err.message : err);
+              var isAbort = err && (err.name === 'AbortError' || msg.indexOf('interrupted') !== -1);
+              if (currentId === id && !isAbort) {
                 cleanupUrl();
-                post({ type: 'ERROR', id: id, msg: String(err && err.message ? err.message : err) });
+                post({ type: 'ERROR', id: id, msg: msg });
               }
             });
           }

@@ -1,5 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { create } from 'zustand';
+import { API_ENDPOINTS } from '@/config/api';
 
 export interface UserProfile {
   uid: string;
@@ -137,6 +138,10 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     const updated = { ...current, ...partial };
     set({ user: updated });
     try {
+      const { clearKundliMemoryCache } = await import('@/services/astrologyService');
+      clearKundliMemoryCache();
+    } catch {}
+    try {
       await AsyncStorage.setItem(STORAGE_USER_KEY, JSON.stringify(updated));
       const userKey = `astroparihar_user_birth_details_${updated.uid}`;
       const phoneKey = updated.phone ? `astroparihar_user_birth_details_${updated.phone.replace(/\D/g, '')}` : null;
@@ -147,6 +152,23 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       await AsyncStorage.removeItem('astroparihar_cached_kundli');
       await AsyncStorage.removeItem(`astroparihar_cached_kundli_${updated.uid}`);
     } catch {}
+    // Sync updated Name/DOB/TOB/POB to Firestore backend so server-side AI Chat & Remedies immediately use new profile
+    if (updated.uid) {
+      fetch(API_ENDPOINTS.saveProfile, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          uid: updated.uid,
+          phone: updated.phone,
+          name: updated.name,
+          gender: updated.gender,
+          dob: updated.dob,
+          tob: updated.tob,
+          pob: updated.pob,
+          profileType: updated.profileType || 'Myself',
+        }),
+      }).catch(() => {});
+    }
   },
 
   setPendingAuth: (pending) => {

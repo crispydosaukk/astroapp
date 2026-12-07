@@ -8,6 +8,22 @@ export const API_BASE_URL = API_ENDPOINTS.appDynamic;
 const inFlightRequests = new Map<string, Promise<any>>();
 const memoryTtlCache = new Map<string, { data: any; expiry: number }>();
 
+/**
+ * Purges in-memory Kundli/horoscope cache whenever user edits or switches birth profiles.
+ */
+export function clearKundliMemoryCache(): void {
+  for (const key of Array.from(memoryTtlCache.keys())) {
+    if (key.includes('kundli')) {
+      memoryTtlCache.delete(key);
+    }
+  }
+}
+
+function sanitizeBirthField(val?: string | null): string {
+  const s = typeof val === 'string' ? val.trim() : '';
+  return !s || /not\s+specified|sign\s+in/i.test(s) ? '' : s;
+}
+
 export interface CalculatedPlanet {
   name: string;
   symbol: string;
@@ -125,15 +141,32 @@ export async function fetchCalculatedKundli(profile?: {
   const userUid = authUser?.uid || (authUser?.phone ? authUser.phone.replace(/\D/g, '') : null);
   let effectiveProfile = profile;
   try {
-    // Check saved user birth profile from authUser or user-scoped storage if not explicitly passed
-    if (!effectiveProfile?.dob) {
-      if (authUser?.dob) {
+    // Prefer active birth profile if available and caller didn't pass an explicit valid DOB
+    if (!sanitizeBirthField(effectiveProfile?.dob)) {
+      try {
+        const { useBirthProfileStore } = await import('@/services/birthProfileStore');
+        const activeBp = useBirthProfileStore.getState().activeProfile;
+        if (activeBp && sanitizeBirthField(activeBp.dob)) {
+          effectiveProfile = {
+            dob: activeBp.dob,
+            tob: activeBp.time || '12:00 PM',
+            pob: activeBp.place || 'New Delhi, India',
+            name: activeBp.name || authUser?.name || 'Seeker',
+            gender: activeBp.gender || authUser?.gender || 'Male',
+          };
+        }
+      } catch {}
+    }
+
+    // Check saved user birth profile from authUser or user-scoped storage if still missing
+    if (!sanitizeBirthField(effectiveProfile?.dob)) {
+      if (sanitizeBirthField(authUser?.dob)) {
         effectiveProfile = {
-          dob: authUser.dob,
-          tob: authUser.tob || '12:00 PM',
-          pob: authUser.pob || 'New Delhi, India',
-          name: authUser.name || 'Seeker',
-          gender: authUser.gender || 'Male',
+          dob: authUser!.dob,
+          tob: sanitizeBirthField(authUser?.tob) || '12:00 PM',
+          pob: sanitizeBirthField(authUser?.pob) || 'New Delhi, India',
+          name: sanitizeBirthField(authUser?.name) || 'Seeker',
+          gender: sanitizeBirthField(authUser?.gender) || 'Male',
         };
       } else {
         const userScopedKey = userUid ? `astroparihar_user_birth_details_${userUid}` : 'astroparihar_user_birth_details';
@@ -144,9 +177,13 @@ export async function fetchCalculatedKundli(profile?: {
       }
     }
 
-    const profileKey = effectiveProfile?.dob
-      ? `_${(effectiveProfile?.name || '').replace(/\s+/g, '_')}_${effectiveProfile.dob}`
-      : '';
+    const sigDob = sanitizeBirthField(effectiveProfile?.dob) || '1995-10-15';
+    const sigTob = sanitizeBirthField(effectiveProfile?.tob || (effectiveProfile as any)?.time) || '12:00 PM';
+    const sigPob = sanitizeBirthField(effectiveProfile?.pob || (effectiveProfile as any)?.place) || 'New Delhi, India';
+    const sigGender = sanitizeBirthField(effectiveProfile?.gender || authUser?.gender) || 'Male';
+    const sigName = sanitizeBirthField(effectiveProfile?.name || authUser?.name) || 'Guest';
+
+    const profileKey = `_${sigName}_${sigDob}_${sigTob}_${sigPob}_${sigGender}`.replace(/\s+/g, '_');
     const cacheKey = userUid ? `astroparihar_cached_kundli_${userUid}${profileKey}` : `astroparihar_cached_kundli${profileKey}`;
 
     // 0. High-concurrency memory cache check (5 min TTL)
@@ -749,22 +786,45 @@ export async function sendLiveAIChatMessage(params: {
   const model = params.modelPreference || 'auto';
 
   let effectiveUserInfo = params.userInfo ? { ...params.userInfo } : null;
+  if (effectiveUserInfo && !sanitizeBirthField(effectiveUserInfo.dob)) {
+    effectiveUserInfo.dob = undefined;
+  }
+  if (!effectiveUserInfo?.dob) {
+    try {
+      const { useBirthProfileStore } = await import('@/services/birthProfileStore');
+      const activeBp = useBirthProfileStore.getState().activeProfile;
+      if (activeBp && sanitizeBirthField(activeBp.dob)) {
+        effectiveUserInfo = {
+          name: activeBp.name || 'Seeker',
+          dob: activeBp.dob,
+          tob: activeBp.time || '12:00 PM',
+          pob: activeBp.place || 'New Delhi, India',
+          gender: activeBp.gender || 'Male',
+          zodiac: activeBp.zodiac,
+          moonSign: activeBp.moonSign,
+          nakshatra: activeBp.nakshatra,
+        };
+      }
+    } catch {}
+  }
   if (!effectiveUserInfo?.dob) {
     try {
       const authUser = useAuthStore.getState().user;
-      if (authUser?.dob) {
+      if (sanitizeBirthField(authUser?.dob)) {
         effectiveUserInfo = {
-          name: authUser.name || 'Seeker',
-          dob: authUser.dob,
-          tob: authUser.tob || '12:00 PM',
-          pob: authUser.pob || 'New Delhi, India',
-          gender: authUser.gender || 'Male',
-          zodiac: authUser.zodiac,
-          moonSign: authUser.moonSign,
-          nakshatra: authUser.nakshatra,
+          name: sanitizeBirthField(authUser?.name) || 'Seeker',
+          dob: authUser!.dob,
+          tob: sanitizeBirthField(authUser?.tob) || '12:00 PM',
+          pob: sanitizeBirthField(authUser?.pob) || 'New Delhi, India',
+          gender: sanitizeBirthField(authUser?.gender) || 'Male',
+          zodiac: authUser?.zodiac,
+          moonSign: authUser?.moonSign,
+          nakshatra: authUser?.nakshatra,
         };
       } else {
-        const stored = await AsyncStorage.getItem('astroparihar_user_birth_details');
+        const userUid = authUser?.uid || (authUser?.phone ? authUser.phone.replace(/\D/g, '') : null);
+        const scopedKey = userUid ? `astroparihar_user_birth_details_${userUid}` : 'astroparihar_user_birth_details';
+        const stored = await AsyncStorage.getItem(scopedKey);
         if (stored) effectiveUserInfo = JSON.parse(stored);
       }
     } catch {}

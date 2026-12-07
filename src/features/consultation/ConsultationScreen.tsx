@@ -10,10 +10,11 @@
  */
 
 import { LinearGradient } from 'expo-linear-gradient';
-import { router } from 'expo-router';
-import React, { useEffect, useRef, useState } from 'react';
+import { router, useFocusEffect } from 'expo-router';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  AppState,
   BackHandler,
   Dimensions,
   FlatList,
@@ -38,6 +39,7 @@ import { AppImage } from '@/components/AppImage';
 import { Dialog, showSnackBar } from '@/components/overlays';
 import { formatDobToDDMMYYYY } from '@/components/pickers';
 import { Text, TextInput } from '@/components/Text';
+import { MarkdownText } from '@/components/MarkdownText';
 import { useAuthStore } from '@/features/auth/authStore';
 import { useBirthProfileStore } from '@/services/birthProfileStore';
 import { AppRoutes, go, push, useExtra } from '@/navigation/routes';
@@ -555,6 +557,9 @@ export default function ConsultationScreen() {
   const [connecting, setConnecting] = useState(true);
   const [seconds, setSeconds] = useState(0);
   const [balance, setBalance] = useState(0);
+  const [walletLoading, setWalletLoading] = useState(true);
+  const [speakingMsgIdx, setSpeakingMsgIdx] = useState<number | null>(null);
+  const voiceToggleSeqRef = useRef(0);
   const [totalCharged, setTotalCharged] = useState(0);
   const [messages, setMessages] = useState<Msg[]>([]);
   const messagesRef = useRef<Msg[]>([]);
@@ -599,6 +604,9 @@ export default function ConsultationScreen() {
   const [speechError, setSpeechError] = useState<string | null>(null);
   const speechWebViewRef = useRef<any>(null);
   const [keyboardHeight, setKeyboardHeight] = useState(0);
+  const [isKbShown, setIsKbShown] = useState(false);
+  const [rootHeight, setRootHeight] = useState(0);
+  const maxRootHeightRef = useRef(0);
   const [isVoiceInputFocused, setIsVoiceInputFocused] = useState(false);
   const [isChatInputFocused, setIsChatInputFocused] = useState(false);
   const [isAiAnalyzing, setIsAiAnalyzing] = useState(false);
@@ -607,22 +615,29 @@ export default function ConsultationScreen() {
   const holdStartTimeRef = useRef(0);
   const spokenTranscriptRef = useRef('');
   const voiceScrollRef = useRef<ScrollView>(null);
-  const isKeypadActive = keyboardHeight > 0;
-  const isChatKeypadOpen = keyboardHeight > 0;
+  const isKbVisibleNow = isKbShown && keyboardHeight > 0;
+  const isKeypadActive = isKbVisibleNow;
+  const isChatKeypadOpen = isKbVisibleNow;
   const { height: windowH } = useWindowDimensions();
   const screenH = Dimensions.get('screen').height;
   const initialWindowH = useRef(Dimensions.get('window').height).current;
-  const isWindowResized = Platform.OS === 'android' && windowH < initialWindowH - 150;
-  const androidBottomPad = Platform.OS === 'android'
-    ? (isWindowResized ? 0 : keyboardHeight + (keyboardHeight > 0 ? Math.max(insets.bottom, 0) + 8 : 0))
+  const osShrunk = maxRootHeightRef.current > 0 && rootHeight > 0
+    ? Math.max(0, maxRootHeightRef.current - rootHeight)
+    : (Platform.OS === 'android' && windowH < initialWindowH - 120 ? Math.max(0, initialWindowH - windowH) : 0);
+  const androidBottomPad = Platform.OS === 'android' && isKbVisibleNow
+    ? Math.max(0, keyboardHeight + Math.max(insets.bottom, 0) + 6 - osShrunk)
     : 0;
 
   useEffect(() => {
     const onShow = (e: any) => {
       const h = e?.endCoordinates?.height || 0;
-      if (h > 0) setKeyboardHeight((prev) => (prev === h ? prev : h));
+      if (h > 0) {
+        setIsKbShown(true);
+        setKeyboardHeight((prev) => (prev === h ? prev : h));
+      }
     };
     const onHide = () => {
+      setIsKbShown(false);
       setKeyboardHeight((prev) => (prev === 0 ? prev : 0));
     };
 
@@ -630,14 +645,37 @@ export default function ConsultationScreen() {
     const s2 = Keyboard.addListener('keyboardDidShow', onShow);
     const s3 = Keyboard.addListener('keyboardWillHide', onHide);
     const s4 = Keyboard.addListener('keyboardDidHide', onHide);
+    const sApp = AppState.addEventListener('change', (state) => {
+      if (state !== 'active' || !Keyboard.isVisible()) {
+        setIsKbShown(false);
+        setKeyboardHeight(0);
+      }
+    });
 
     return () => {
       s1.remove();
       s2.remove();
       s3.remove();
       s4.remove();
+      sApp.remove();
     };
   }, []);
+
+  useFocusEffect(
+    useCallback(() => {
+      return () => {
+        voiceToggleSeqRef.current += 1;
+        stopAstrologerSpeech();
+        setIsAiSpeaking(false);
+        setSpeakingMsgIdx(null);
+        setIsKbShown(false);
+        setKeyboardHeight(0);
+        setIsChatInputFocused(false);
+        setIsVoiceInputFocused(false);
+        Keyboard.dismiss();
+      };
+    }, [])
+  );
 
   // Review states
   const [reviewRating, setReviewRating] = useState(5);
@@ -835,11 +873,19 @@ export default function ConsultationScreen() {
   // 1. Initial wallet subscription & real-time balance sync
   useEffect(() => {
     let isSubscribed = true;
-    getWalletBalance().then((b) => {
-      if (isSubscribed) setBalance(b);
-    });
+    setWalletLoading(true);
+    getWalletBalance()
+      .then((b) => {
+        if (isSubscribed) setBalance(b);
+      })
+      .finally(() => {
+        if (isSubscribed) setWalletLoading(false);
+      });
     const unsub = subscribeWallet((b) => {
-      if (isSubscribed) setBalance(b);
+      if (isSubscribed) {
+        setBalance(b);
+        setWalletLoading(false);
+      }
     });
     return () => {
       isSubscribed = false;
@@ -1179,19 +1225,17 @@ export default function ConsultationScreen() {
 
     Keyboard.dismiss();
     setIsChatInputFocused(false);
+    setKeyboardHeight(0);
     updateMessages((m) => [...m, { text, isSystem: false, isUser: true, time: fmt(secondsRef.current) }]);
     if (typeof customText !== 'string') setInput('');
     setIsListening(false);
     scrollChat();
 
-    setTimeout(() => {
-      isSendingMessageRef.current = false;
-    }, 600);
-
     if (isAi) {
       // ChatGPT-style intelligent clarification for unclear or single-letter queries (e.g. "A", "Vee see", "Dizi ZZ")
       const clarification = analyzeQueryClarification(text, selectedLanguage, astro.name);
       if (clarification && clarification.needsClarification) {
+        isSendingMessageRef.current = false;
         setIsAiAnalyzing(false);
         updateMessages((m) => [...m, { text: clarification.message, isSystem: false, isUser: false, time: fmt(secondsRef.current) }]);
         scrollChat();
@@ -1224,10 +1268,38 @@ export default function ConsultationScreen() {
                   : `🔮 Analyzing your Janam Kundli & planetary transits...`
       );
       try {
+        const latestActive = useBirthProfileStore.getState().activeProfile;
+        const latestAuth = useAuthStore.getState().user;
+        const rawDob = latestActive?.dob || latestAuth?.dob || '';
+        const cleanDob = rawDob ? (formatDobToDDMMYYYY(rawDob) || rawDob) : '';
+        const freshUserInfo = {
+          name: latestActive?.name?.trim() || latestAuth?.name?.trim() || devoteeName,
+          dob: cleanDob,
+          tob: latestActive?.time || latestAuth?.tob || devoteeTob,
+          time: latestActive?.time || latestAuth?.tob || devoteeTob,
+          pob: latestActive?.place || latestAuth?.pob || devoteePob,
+          place: latestActive?.place || latestAuth?.pob || devoteePob,
+          gender: latestActive?.gender || latestAuth?.gender || 'Male',
+          moonSign: latestActive?.moonSign || latestAuth?.moonSign || devoteeRashi,
+          nakshatra: latestActive?.nakshatra || latestAuth?.nakshatra || devoteeNakshatra,
+        };
+        const historyPayload = messagesRef.current
+          .filter((m) => !m.isSystem && m.text)
+          .slice(-8)
+          .map((m) => ({
+            role: m.isUser ? ('user' as const) : ('assistant' as const),
+            content: m.text,
+          }));
+        if (historyPayload.length === 0 || historyPayload[historyPayload.length - 1].content !== text) {
+          historyPayload.push({ role: 'user', content: text });
+        }
+
         const res = await sendLiveAIChatMessage({
-          messages: [{ role: 'user', content: text }],
+          messages: historyPayload,
           language: selectedLanguage,
           astrologerId: String((astro as any).id || 'acharya-devavrat'),
+          userInfo: freshUserInfo,
+          userId: latestAuth?.uid || authUser?.uid,
         });
         if (callEndedRef.current) return;
         if (res.reply) {
@@ -1250,7 +1322,12 @@ export default function ConsultationScreen() {
       } catch { }
       finally {
         setIsAiAnalyzing(false);
+        isSendingMessageRef.current = false;
       }
+    } else {
+      setTimeout(() => {
+        isSendingMessageRef.current = false;
+      }, 600);
     }
 
     setTimeout(() => {
@@ -1453,7 +1530,17 @@ export default function ConsultationScreen() {
     : DEFAULT_KUNDLI_PLANETS;
 
   return (
-    <View style={{ flex: 1, backgroundColor: '#080D1A' }} testID="consultation.screen">
+    <View
+      style={{ flex: 1, backgroundColor: '#080D1A' }}
+      onLayout={(e) => {
+        const h = e.nativeEvent.layout.height;
+        setRootHeight(h);
+        if (h > maxRootHeightRef.current) {
+          maxRootHeightRef.current = h;
+        }
+      }}
+      testID="consultation.screen"
+    >
       {/* Sacred Vedic Cosmic Background */}
       <LinearGradient
         colors={['#080D1A', '#0D1527', '#111A30']}
@@ -1512,9 +1599,9 @@ export default function ConsultationScreen() {
               <Avatar uri={astro.imageUrl} size={32} border={1.5} />
               <View style={{ marginLeft: 6, flex: 1, minWidth: 0, justifyContent: 'center' }}>
                 <Text
-                  numberOfLines={1}
+                  numberOfLines={2}
                   ellipsizeMode="tail"
-                  style={{ color: '#FFFFFF', fontSize: 12.5, fontWeight: '700' }}
+                  style={{ color: '#FFFFFF', fontSize: 12, lineHeight: 15, fontWeight: '700' }}
                 >
                   {astro.name}
                 </Text>
@@ -1597,12 +1684,12 @@ export default function ConsultationScreen() {
                   borderRadius: 10,
                   backgroundColor: 'rgba(0,0,0,0.5)',
                   borderWidth: 1,
-                  borderColor: balance < 50 ? 'rgba(239,68,68,0.6)' : 'rgba(201,168,76,0.4)',
+                  borderColor: !walletLoading && balance < 50 ? 'rgba(239,68,68,0.6)' : 'rgba(201,168,76,0.4)',
                 }}
               >
-                <AppIcon name="account_balance_wallet_outlined" color={balance < 50 ? '#EF4444' : '#FFD700'} size={11} />
-                <Text testID="consultation.balance" style={{ marginLeft: 2.5, color: balance < 50 ? '#EF4444' : '#FFD700', fontSize: 10.5, fontWeight: '800' }}>
-                  {formatPrice(balance)}
+                <AppIcon name="account_balance_wallet_outlined" color={!walletLoading && balance < 50 ? '#EF4444' : '#FFD700'} size={11} />
+                <Text testID="consultation.balance" style={{ marginLeft: 2.5, color: !walletLoading && balance < 50 ? '#EF4444' : '#FFD700', fontSize: 10.5, fontWeight: '800' }}>
+                  {walletLoading ? 'Loading...' : formatPrice(balance)}
                 </Text>
               </View>
             </View>
@@ -1859,8 +1946,8 @@ export default function ConsultationScreen() {
                         <Avatar uri={astro.imageUrl} size={28} border={1.5} />
                         <View style={{ marginLeft: 8, flex: 1, minWidth: 0 }}>
                           <Text
-                            style={{ color: '#FFFFFF', fontSize: 13, fontWeight: '800' }}
-                            numberOfLines={1}
+                            style={{ color: '#FFFFFF', fontSize: 13, lineHeight: 17, fontWeight: '800' }}
+                            numberOfLines={2}
                             ellipsizeMode="tail"
                           >
                             {astro.name}
@@ -1928,7 +2015,7 @@ export default function ConsultationScreen() {
                       ref={listRef}
                       data={messages.filter((m) => !m.isSystem)}
                       keyExtractor={(_, i) => String(i)}
-                      showsVerticalScrollIndicator={true}
+                      showsVerticalScrollIndicator={false}
                       contentContainerStyle={{ paddingVertical: 4, flexGrow: 1 }}
                       ListEmptyComponent={
                         <View style={{ padding: 10, borderRadius: 12, backgroundColor: 'rgba(201, 168, 76, 0.12)', borderWidth: 1, borderColor: 'rgba(201, 168, 76, 0.25)' }}>
@@ -1944,7 +2031,9 @@ export default function ConsultationScreen() {
                           </Text>
                         </View>
                       }
-                      renderItem={({ item: m }) => (
+                      renderItem={({ item: m, index: msgIdx }) => {
+                        const isMsgSpeaking = speakingMsgIdx === msgIdx;
+                        return (
                         <View
                           style={{
                             marginBottom: 8,
@@ -1963,36 +2052,76 @@ export default function ConsultationScreen() {
                             }}
                           >
                             <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 2 }}>
-                              <Text style={{ color: m.isUser ? '#0A0E1A' : '#FFD700', fontSize: 9.5, fontWeight: '800' }}>
+                              <Text style={{ color: m.isUser ? '#0A0E1A' : '#FFD700', fontSize: 9.5, fontWeight: '800', flex: 1 }}>
                                 {m.isUser ? 'You' : astro.name} • {m.time}
                               </Text>
                               {!m.isUser ? (
                                 <Pressable
-                                  onPress={() => {
+                                  onPress={async () => {
                                     if (callEndedRef.current) return;
+                                    const seq = ++voiceToggleSeqRef.current;
+                                    if (isMsgSpeaking) {
+                                      await stopAstrologerSpeech();
+                                      if (mounted.current && seq === voiceToggleSeqRef.current) {
+                                        setIsAiSpeaking(false);
+                                        setSpeakingMsgIdx(null);
+                                      }
+                                      return;
+                                    }
+                                    await stopAstrologerSpeech();
+                                    if (!mounted.current || seq !== voiceToggleSeqRef.current || callEndedRef.current) return;
+                                    setSpeakingMsgIdx(msgIdx);
                                     speakAstrologerText(m.text, {
                                       astrologerName: astro.name,
                                       astrologerId: astroIdStr || undefined,
                                       gender: astroGenderRef.current,
                                       voiceId: astroVoiceIdRef.current,
                                       language: selectedLanguage,
-                                      onStart: () => { if (!callEndedRef.current) setIsAiSpeaking(true); },
-                                      onDone: () => setIsAiSpeaking(false),
+                                      onStart: () => {
+                                        if (!callEndedRef.current && mounted.current && seq === voiceToggleSeqRef.current) {
+                                          setIsAiSpeaking(true);
+                                          setSpeakingMsgIdx(msgIdx);
+                                        }
+                                      },
+                                      onDone: () => {
+                                        if (mounted.current && seq === voiceToggleSeqRef.current) {
+                                          setIsAiSpeaking(false);
+                                          setSpeakingMsgIdx(null);
+                                        }
+                                      },
+                                      onError: () => {
+                                        if (mounted.current && seq === voiceToggleSeqRef.current) {
+                                          setIsAiSpeaking(false);
+                                          setSpeakingMsgIdx(null);
+                                        }
+                                      },
                                     });
                                   }}
                                   hitSlop={8}
                                   style={{ flexDirection: 'row', alignItems: 'center', marginLeft: 8 }}
                                 >
-                                  <AppIcon name="volume_up_rounded" size={12} color="#FFD700" />
+                                  <AppIcon name={isMsgSpeaking ? 'stop_circle_outlined' : 'volume_up_rounded'} size={12} color="#FFD700" />
                                   <Text style={{ color: '#FFD700', fontSize: 9, fontWeight: '700', marginLeft: 2 }}>
-                                    {cms.uiLabels?.listenLabel || (selectedLanguage === 'Telugu' ? 'వినండి' : 'Listen')}
+                                    {isMsgSpeaking
+                                      ? (cms.uiLabels?.stopLabel || (selectedLanguage === 'Telugu' ? 'ఆపు' : 'Stop'))
+                                      : (cms.uiLabels?.listenLabel || (selectedLanguage === 'Telugu' ? 'వినండి' : 'Listen'))}
                                   </Text>
                                 </Pressable>
                               ) : null}
                             </View>
-                            <Text style={{ color: m.isUser ? '#0A0E1A' : '#F8FAFC', fontSize: 11.5, lineHeight: 16, fontWeight: m.isUser ? '700' : '500' }}>
-                              {m.text}
-                            </Text>
+                            {m.isUser ? (
+                              <Text style={{ color: '#0A0E1A', fontSize: 12, lineHeight: 17, fontWeight: '700' }}>
+                                {m.text}
+                              </Text>
+                            ) : (
+                              <MarkdownText
+                                content={m.text}
+                                baseStyle={{ color: '#F8FAFC', fontSize: 12, lineHeight: 17, fontWeight: '500' }}
+                                boldColor="#FFEBB3"
+                                headingColor="#FFD700"
+                                bulletColor="#FFD700"
+                              />
+                            )}
 
                             {/* Response Tooltip Badge */}
                             {!m.isUser ? (
@@ -2008,7 +2137,8 @@ export default function ConsultationScreen() {
                             ) : null}
                           </View>
                         </View>
-                      )}
+                        );
+                      }}
                       ListFooterComponent={
                         isAiAnalyzing ? (
                           <View
@@ -2101,7 +2231,13 @@ export default function ConsultationScreen() {
                           setIsChatInputFocused(true);
                           setTimeout(() => listRef.current?.scrollToEnd({ animated: true }), 150);
                         }}
-                        onBlur={() => setIsChatInputFocused(false)}
+                        onBlur={() => {
+                          setIsChatInputFocused(false);
+                          if (!Keyboard.isVisible()) {
+                            setIsKbShown(false);
+                            setKeyboardHeight(0);
+                          }
+                        }}
                         onSubmitEditing={() => sendMessage()}
                         placeholder={
                           selectedLanguage === 'Telugu'
@@ -2346,7 +2482,7 @@ export default function ConsultationScreen() {
                 <View style={{ flexDirection: 'row', alignItems: 'center', flex: 1, marginRight: 8 }}>
                   <Avatar uri={astro.imageUrl} size={isKeypadActive ? 34 : 44} border={2} />
                   <View style={{ marginLeft: 10, flex: 1 }}>
-                    <Text numberOfLines={1} style={{ color: '#FFFFFF', fontSize: isKeypadActive ? 14 : 16, fontWeight: '800' }}>
+                    <Text numberOfLines={2} style={{ color: '#FFFFFF', fontSize: isKeypadActive ? 14 : 16, lineHeight: 20, fontWeight: '800' }}>
                       {astro.name}
                     </Text>
                     <View style={{ flexDirection: 'row', alignItems: 'center', marginTop: 2 }}>

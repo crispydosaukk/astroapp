@@ -7,7 +7,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Image } from 'expo-image';
 import { StatusBar } from 'expo-status-bar';
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Keyboard,
   KeyboardAvoidingView,
@@ -16,6 +16,7 @@ import {
   Pressable,
   ScrollView,
   StyleSheet,
+  TextInput as RNTextInput,
   useWindowDimensions,
   View,
 } from 'react-native';
@@ -29,6 +30,7 @@ import { useAuthStore } from '@/features/auth/authStore';
 import { AppRoutes, go, pop, push } from '@/navigation/routes';
 import { isPhoneNumberDeleted, recordDeletedPhoneNumberLocally } from '@/services/accountDeletionService';
 import { useAppScreensCmsStore } from '@/services/appScreensCmsStore';
+import { useOtpAutoFetch } from '@/services/otpAutoFillService';
 import { argb } from '@/theme/colors';
 import { useThemeColors } from '@/theme/themeStore';
 
@@ -118,6 +120,24 @@ export default function SignInScreen() {
   const [countdown, setCountdown] = useState(30);
   const [canResend, setCanResend] = useState(false);
   const [keyboardHeight, setKeyboardHeight] = useState(0);
+  const [otpAutoFetchKey, setOtpAutoFetchKey] = useState(0);
+  const otpInputRef = useRef<RNTextInput>(null);
+
+  const cleanOtp = otp.replace(/\D/g, '').slice(0, 6);
+  const otpBoxCount = cleanOtp.length > 4 ? 6 : 4;
+  const isOtpReady = cleanOtp.length >= 4;
+
+  const { isListening: isOtpListening, autoFilled: isOtpAutoFilled } = useOtpAutoFetch({
+    enabled: step === 2,
+    resetKey: otpAutoFetchKey,
+    onOtpReceived: (code) => {
+      const digits = code.replace(/\D/g, '').slice(0, 6);
+      if (digits.length >= 4) {
+        setOtp(digits);
+        Keyboard.dismiss();
+      }
+    },
+  });
 
   useEffect(() => {
     const showEvent = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
@@ -197,6 +217,10 @@ export default function SignInScreen() {
       }
 
       if (res.ok && data.success) {
+        if (step === 2) {
+          setOtp('');
+          setOtpAutoFetchKey((k) => k + 1);
+        }
         setStep(2);
         showSnackBar(data.isTest ? 'OTP sent (Dev OTP: 1234)' : signInCms.otpSentToast);
       } else {
@@ -205,6 +229,10 @@ export default function SignInScreen() {
     } catch (err: any) {
       // Fallback in case of local network error
       console.warn('Send OTP network error:', err.message);
+      if (step === 2) {
+        setOtp('');
+        setOtpAutoFetchKey((k) => k + 1);
+      }
       setStep(2);
       showSnackBar('Entered offline verification mode (Dev OTP: 1234)');
     } finally {
@@ -604,20 +632,77 @@ export default function SignInScreen() {
                   </View>
                 </View>
 
-                {/* OTP Input Field */}
-                <View style={[styles.otpBox, { backgroundColor: colors.surfaceVariant, borderColor: colors.goldAccent }]}>
+                {/* OTP Digit Boxes + OS/SMS Auto-Fetch Support */}
+                <Pressable
+                  onPress={() => otpInputRef.current?.focus()}
+                  style={styles.otpBoxesWrapper}
+                >
+                  <View pointerEvents="none" style={styles.otpBoxesRow}>
+                    {Array.from({ length: otpBoxCount }).map((_, idx) => {
+                      const char = cleanOtp[idx] || '';
+                      const isActiveSlot = idx === Math.min(cleanOtp.length, otpBoxCount - 1);
+                      return (
+                        <View
+                          key={idx}
+                          style={[
+                            styles.otpDigitBox,
+                            otpBoxCount === 6 && styles.otpDigitBoxCompact,
+                            {
+                              backgroundColor: colors.surfaceVariant,
+                              borderColor: char || isActiveSlot ? colors.goldAccent : colors.cardBorder,
+                            },
+                          ]}
+                        >
+                          <Text
+                            style={[
+                              styles.otpDigitText,
+                              { color: char ? colors.textPrimary : colors.textMuted },
+                            ]}
+                          >
+                            {char || '•'}
+                          </Text>
+                        </View>
+                      );
+                    })}
+                  </View>
+
                   <TextInput
+                    ref={otpInputRef}
                     testID="signIn.otpInput"
-                    value={otp}
-                    onChangeText={setOtp}
+                    value={cleanOtp}
+                    onChangeText={(val) => setOtp(val.replace(/\D/g, '').slice(0, 6))}
                     placeholder={signInCms.otpPlaceholder}
-                    placeholderTextColor={colors.textMuted}
+                    placeholderTextColor="transparent"
                     keyboardType="number-pad"
+                    autoComplete="sms-otp"
+                    importantForAutofill="yes"
+                    textContentType="oneTimeCode"
                     maxLength={6}
                     autoFocus
-                    style={[styles.otpInput, { color: colors.textPrimary }]}
+                    caretHidden
+                    style={styles.otpHiddenOverlay}
                   />
-                </View>
+                </Pressable>
+
+                {(isOtpAutoFilled || isOtpListening) && (
+                  <View style={styles.otpAutoStatusRow}>
+                    <AppIcon
+                      name={isOtpAutoFilled ? 'check_circle' : 'sms'}
+                      size={14}
+                      color={isOtpAutoFilled ? '#16A34A' : colors.goldAccent}
+                    />
+                    <Text
+                      style={{
+                        color: isOtpAutoFilled ? '#16A34A' : colors.textSecondary,
+                        fontSize: 12,
+                        fontWeight: '600',
+                        marginLeft: 6,
+                      }}
+                    >
+                      {isOtpAutoFilled ? 'OTP auto-filled from SMS' : 'Auto-detecting SMS OTP...'}
+                    </Text>
+                  </View>
+                )}
 
                 {/* Resend Controls */}
                 <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginTop: 14 }}>
@@ -637,7 +722,7 @@ export default function SignInScreen() {
                   testID="signIn.verifyOtpButton"
                   label={loading ? signInCms.verifyingLabel : signInCms.verifyButtonLabel}
                   onPress={handleVerifyOTP}
-                  disabled={loading}
+                  disabled={loading || !isOtpReady}
                   style={{ marginTop: 22 }}
                   paddingV={16}
                   fontSize={15}
@@ -740,19 +825,46 @@ const styles = StyleSheet.create({
     borderBottomWidth: 1,
     borderBottomColor: argb('14FFFFFF'),
   },
-  otpBox: {
-    backgroundColor: argb('14000000'),
-    borderRadius: 16,
-    borderWidth: 1.5,
-    borderColor: '#C9A84C',
-    paddingVertical: 8,
+  otpBoxesWrapper: {
+    position: 'relative',
+    justifyContent: 'center',
   },
-  otpInput: {
-    color: '#F0EAD6',
-    fontSize: 26,
+  otpBoxesRow: {
+    flexDirection: 'row',
+    justifyContent: 'center',
+    alignItems: 'center',
+    gap: 10,
+  },
+  otpDigitBox: {
+    width: 56,
+    height: 60,
+    borderRadius: 14,
+    borderWidth: 1.6,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  otpDigitBoxCompact: {
+    width: 44,
+    height: 54,
+  },
+  otpDigitText: {
+    fontSize: 24,
     fontWeight: '800',
     textAlign: 'center',
-    letterSpacing: 10,
-    paddingVertical: 10,
+  },
+  otpHiddenOverlay: {
+    ...StyleSheet.absoluteFillObject,
+    opacity: 0.02,
+    fontSize: 20,
+    color: 'transparent',
+    backgroundColor: 'transparent',
+    textAlign: 'center',
+    zIndex: 2,
+  },
+  otpAutoStatusRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginTop: 10,
   },
 });

@@ -65,7 +65,7 @@ function formatTransactionAmount(
   let num = 0;
   const str = String(rawAmount);
 
-  const match = str.match(/(\d+(\.\d+)?)/);
+  const match = str.replace(/,/g, '').match(/(\d+(\.\d+)?)/);
   if (match) {
     num = parseFloat(match[0]);
   }
@@ -77,19 +77,26 @@ function formatTransactionAmount(
 
   if (currencyCode === 'USD') {
     let finalUSD = num;
-    if (hadRupee && num >= 5) {
+    if (hadRupee || (!hadDollar && num >= 5)) {
       finalUSD = Number((num * 0.012).toFixed(2));
     }
     finalUSD = Number(finalUSD.toFixed(2));
-    const formatted = finalUSD % 1 === 0 ? finalUSD.toFixed(0) : finalUSD.toFixed(2);
+    const formatted = finalUSD.toLocaleString('en-US', {
+      minimumFractionDigits: finalUSD % 1 === 0 ? 0 : 2,
+      maximumFractionDigits: 2,
+    });
     return `${sign}$${formatted}`;
   } else {
     let finalINR = num;
-    if (hadDollar || num < 2) {
+    // Only convert USD->INR when explicitly denominated in '$'; small INR amounts (e.g. ₹1) stay INR
+    if (hadDollar && !hadRupee) {
       finalINR = Number((num / 0.012).toFixed(2));
     }
     finalINR = Number(finalINR.toFixed(2));
-    const formatted = finalINR % 1 === 0 ? finalINR.toFixed(0) : finalINR.toFixed(2);
+    const formatted = finalINR.toLocaleString('en-IN', {
+      minimumFractionDigits: finalINR % 1 === 0 ? 0 : 2,
+      maximumFractionDigits: 2,
+    });
     return `${sign}₹${formatted}`;
   }
 }
@@ -127,7 +134,7 @@ export default function WalletScreen() {
     .filter((tx) => tx.type === 'debit')
     .reduce((sum, tx) => {
       const amtStr = formatTransactionAmount(tx.amount, 'debit', currencyCode, currencySymbol);
-      const match = amtStr.match(/(\d+(\.\d+)?)/);
+      const match = amtStr.replace(/,/g, '').match(/(\d+(\.\d+)?)/);
       const val = match ? parseFloat(match[0]) : 0;
       return sum + (isNaN(val) ? 0 : val);
     }, 0);
@@ -137,14 +144,18 @@ export default function WalletScreen() {
     .filter((tx) => tx.type === 'credit')
     .reduce((sum, tx) => {
       const amtStr = formatTransactionAmount(tx.amount, 'credit', currencyCode, currencySymbol);
-      const match = amtStr.match(/(\d+(\.\d+)?)/);
+      const match = amtStr.replace(/,/g, '').match(/(\d+(\.\d+)?)/);
       const val = match ? parseFloat(match[0]) : 0;
       return sum + (isNaN(val) ? 0 : val);
     }, 0);
 
   const formatStatValue = (val: number) => {
     if (isNaN(val) || val <= 0) return `${currencySymbol}0`;
-    const formatted = val % 1 === 0 ? val.toFixed(0) : val.toFixed(2);
+    const locale = currencyCode === 'INR' ? 'en-IN' : 'en-US';
+    const formatted = val.toLocaleString(locale, {
+      minimumFractionDigits: val % 1 === 0 ? 0 : 2,
+      maximumFractionDigits: 2,
+    });
     return `${currencySymbol}${formatted}`;
   };
 
@@ -551,7 +562,7 @@ export default function WalletScreen() {
               <AppIcon name="chevron_right_rounded" color={colors.goldAccent} size={18} />
             </Pressable>
           ))}
-          <View style={{ height: 16 }} />
+          <View style={{ height: Math.max(16, insets.bottom + 8) }} />
         </View>
       </BottomSheet>
     </View>

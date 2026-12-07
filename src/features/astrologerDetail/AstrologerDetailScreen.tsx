@@ -186,6 +186,7 @@ export default function AstrologerDetailScreen() {
   }));
 
   const [walletBalance, setWalletBalance] = useState(0);
+  const [walletLoading, setWalletLoading] = useState(true);
   const [isRecharging, setIsRecharging] = useState(false);
   const [rechargeMsg, setRechargeMsg] = useState('');
   const [reviewsList, setReviewsList] = useState<DynamicReview[]>([]);
@@ -342,11 +343,19 @@ export default function AstrologerDetailScreen() {
   // 2. Wallet & Live Reviews API Sync (strictly filtered to this astrologer ID)
   useEffect(() => {
     let isMounted = true;
-    getWalletBalance().then((b) => {
-      if (isMounted) setWalletBalance(b);
-    });
+    setWalletLoading(true);
+    getWalletBalance()
+      .then((b) => {
+        if (isMounted) setWalletBalance(b);
+      })
+      .finally(() => {
+        if (isMounted) setWalletLoading(false);
+      });
     const unsub = subscribeWallet((b) => {
-      if (isMounted) setWalletBalance(b);
+      if (isMounted) {
+        setWalletBalance(b);
+        setWalletLoading(false);
+      }
     });
     if (data.id) {
       getAstrologerReviews(String(data.id)).then((live) => {
@@ -1205,8 +1214,8 @@ export default function AstrologerDetailScreen() {
                 </View>
                 <View style={{ width: 1, height: 28, backgroundColor: colors.divider }} />
                 <View style={{ alignItems: 'center' }}>
-                  <Text style={{ color: isSufficient ? '#3DCB7A' : '#CF4444', fontSize: 14, fontWeight: '800' }}>
-                    {formatPrice(walletBalance)}
+                  <Text style={{ color: walletLoading ? colors.textMuted : (isSufficient ? '#3DCB7A' : '#CF4444'), fontSize: 14, fontWeight: '800' }}>
+                    {walletLoading ? 'Loading...' : formatPrice(walletBalance)}
                   </Text>
                   <Text style={{ color: colors.textMuted, fontSize: 10.5 }}>{cms.sheet.walletLabel}</Text>
                 </View>
@@ -1228,7 +1237,24 @@ export default function AstrologerDetailScreen() {
                 </View>
               ) : null}
 
-              {isSufficient ? (
+              {walletLoading ? (
+                <View
+                  style={{
+                    marginTop: 14,
+                    alignSelf: 'stretch',
+                    padding: 10,
+                    borderRadius: 10,
+                    backgroundColor: colors.surfaceVariant,
+                    borderWidth: 1,
+                    borderColor: colors.cardBorder,
+                    alignItems: 'center',
+                  }}
+                >
+                  <Text style={{ color: colors.textMuted, fontSize: 12, fontWeight: '600' }}>
+                    Balance loading...
+                  </Text>
+                </View>
+              ) : isSufficient ? (
                 <View
                   style={{
                     marginTop: 14,

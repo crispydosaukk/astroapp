@@ -1283,45 +1283,43 @@ export default function AstrologerDashboardScreen() {
                 ]}
               />
 
-              <View style={{ flexDirection: 'row', gap: 10 }}>
-                <View style={{ flex: 1 }}>
-                  <Text style={[styles.fieldLabel, { color: colors.textSecondary }]}>
-                    {cms.specialisationsFieldLabel || 'Specialisations'}
-                  </Text>
-                  <TextInput
-                    value={specialties}
-                    onChangeText={setSpecialties}
-                    placeholder="Vedic Jyotish, Kundali"
-                    placeholderTextColor={colors.textMuted}
-                    style={[
-                      styles.input,
-                      {
-                        backgroundColor: colors.surfaceVariant,
-                        borderColor: colors.cardBorder,
-                        color: colors.textPrimary,
-                      },
-                    ]}
-                  />
-                </View>
-                <View style={{ flex: 1 }}>
-                  <Text style={[styles.fieldLabel, { color: colors.textSecondary }]}>
-                    {cms.languagesFieldLabel || 'Languages Spoken'}
-                  </Text>
-                  <TextInput
-                    value={languagesText}
-                    onChangeText={setLanguagesText}
-                    placeholder="Hindi, English"
-                    placeholderTextColor={colors.textMuted}
-                    style={[
-                      styles.input,
-                      {
-                        backgroundColor: colors.surfaceVariant,
-                        borderColor: colors.cardBorder,
-                        color: colors.textPrimary,
-                      },
-                    ]}
-                  />
-                </View>
+              <View>
+                <Text style={[styles.fieldLabel, { color: colors.textSecondary }]}>
+                  {cms.specialisationsFieldLabel || 'Specialisations'}
+                </Text>
+                <TextInput
+                  value={specialties}
+                  onChangeText={setSpecialties}
+                  placeholder="Vedic Jyotish, Kundali"
+                  placeholderTextColor={colors.textMuted}
+                  style={[
+                    styles.input,
+                    {
+                      backgroundColor: colors.surfaceVariant,
+                      borderColor: colors.cardBorder,
+                      color: colors.textPrimary,
+                    },
+                  ]}
+                />
+              </View>
+              <View>
+                <Text style={[styles.fieldLabel, { color: colors.textSecondary }]}>
+                  {cms.languagesFieldLabel || 'Languages Spoken'}
+                </Text>
+                <TextInput
+                  value={languagesText}
+                  onChangeText={setLanguagesText}
+                  placeholder="Hindi, English"
+                  placeholderTextColor={colors.textMuted}
+                  style={[
+                    styles.input,
+                    {
+                      backgroundColor: colors.surfaceVariant,
+                      borderColor: colors.cardBorder,
+                      color: colors.textPrimary,
+                    },
+                  ]}
+                />
               </View>
 
               <View style={{ flexDirection: 'row', gap: 10 }}>
@@ -1374,7 +1372,7 @@ export default function AstrologerDashboardScreen() {
                 fontSize={13.5}
               />
 
-              {/* Customer Card Live Preview (Wrapped header prevents clipping on mobile) */}
+              {/* Customer Card Live Preview (Clean stacked status avoids clipping on narrow viewports) */}
               <View
                 style={[
                   styles.previewCard,
@@ -1384,15 +1382,7 @@ export default function AstrologerDashboardScreen() {
                   },
                 ]}
               >
-                <View
-                  style={{
-                    flexDirection: 'row',
-                    justifyContent: 'space-between',
-                    alignItems: 'center',
-                    flexWrap: 'wrap',
-                    gap: 6,
-                  }}
-                >
+                <View style={{ gap: 6 }}>
                   <Text
                     style={{
                       color: colors.goldAccent,
@@ -1400,23 +1390,33 @@ export default function AstrologerDashboardScreen() {
                       fontWeight: '800',
                       textTransform: 'uppercase',
                       letterSpacing: 0.7,
-                      flexShrink: 1,
                     }}
                   >
                     {`👁️ ${cms.previewHeaderTitle || 'Customer Card Live Preview'}`}
                   </Text>
-                  <Text
+                  <View
                     style={{
-                      color: showOnWebsite ? AppColors.success : colors.textMuted,
-                      fontSize: 10.5,
-                      fontWeight: '700',
-                      flexShrink: 1,
+                      alignSelf: 'flex-start',
+                      paddingHorizontal: 8,
+                      paddingVertical: 3,
+                      borderRadius: 100,
+                      backgroundColor: showOnWebsite
+                        ? 'rgba(45, 158, 107, 0.14)'
+                        : colors.surface,
                     }}
                   >
-                    {showOnWebsite
-                      ? (cms.directoryVisibleLabel || 'Visible on Customer Directory')
-                      : (cms.directoryHiddenLabel || 'Hidden from Directory')}
-                  </Text>
+                    <Text
+                      style={{
+                        color: showOnWebsite ? AppColors.success : colors.textMuted,
+                        fontSize: 10.5,
+                        fontWeight: '700',
+                      }}
+                    >
+                      {showOnWebsite
+                        ? `● ${cms.directoryVisibleLabel || 'Visible on Customer Directory'}`
+                        : `○ ${cms.directoryHiddenLabel || 'Hidden from Directory'}`}
+                    </Text>
+                  </View>
                 </View>
 
                 <View
@@ -1814,12 +1814,12 @@ export default function AstrologerDashboardScreen() {
            ================================================================================= */}
         {activeTab === 'earnings' ? (
           <View style={{ gap: 14 }}>
-            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-              <View style={{ flex: 1, marginRight: 10 }}>
+            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
+              <View style={{ flex: 1, minWidth: 0 }}>
                 <Text style={{ color: colors.textPrimary, fontSize: 18, fontWeight: '800' }}>
                   {cms.earningsSectionTitle || 'Earnings & Payouts'}
                 </Text>
-                <Text style={{ color: colors.textSecondary, fontSize: 12 }}>
+                <Text style={{ color: colors.textSecondary, fontSize: 12, marginTop: 2 }}>
                   {cms.earningsSectionSubtitle || 'Track your consultation revenue and manage withdrawals'}
                 </Text>
               </View>
@@ -1828,6 +1828,7 @@ export default function AstrologerDashboardScreen() {
                 style={{
                   flexDirection: 'row',
                   alignItems: 'center',
+                  flexShrink: 0,
                   paddingHorizontal: 12,
                   paddingVertical: 8,
                   borderRadius: 10,

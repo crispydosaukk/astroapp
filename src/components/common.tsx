@@ -108,40 +108,46 @@ export function ElevatedButton({
 }) {
   const isDisabled = Boolean(disabled || loading || !onPress);
   const [pressed, setPressed] = React.useState(false);
-  // Keep backgroundColor on a plain style array (not a Pressable style callback) so RN Fabric always repaints when disabled changes
-  const effectiveBg = isDisabled ? (disabledBg ?? withAlpha(bg, 115)) : bg;
+  const effectiveBg = isDisabled ? (disabledBg ?? withAlpha(bg, 105)) : bg;
   return (
-    <Pressable
-      testID={testID}
-      disabled={isDisabled}
-      onPress={isDisabled ? undefined : onPress}
-      onPressIn={() => { if (!isDisabled) setPressed(true); }}
-      onPressOut={() => setPressed(false)}
-      android_ripple={isDisabled ? undefined : { color: 'rgba(255,255,255,0.14)' }}
+    <View
+      key={isDisabled ? 'elevated-disabled' : 'elevated-enabled'}
       style={[
         {
           backgroundColor: effectiveBg,
           borderRadius: radius,
+          overflow: 'hidden',
+          opacity: pressed && Platform.OS === 'ios' ? 0.85 : 1,
+          ...(!isDisabled && Platform.OS === 'android' ? { elevation: 3 } : {}),
+        },
+        style,
+      ]}
+    >
+      <Pressable
+        testID={testID}
+        disabled={isDisabled}
+        onPress={isDisabled ? undefined : onPress}
+        onPressIn={() => { if (!isDisabled) setPressed(true); }}
+        onPressOut={() => setPressed(false)}
+        android_ripple={isDisabled ? undefined : { color: 'rgba(255,255,255,0.16)' }}
+        style={{
           paddingVertical: paddingV,
           paddingHorizontal: paddingH,
           flexDirection: 'row',
           alignItems: 'center',
           justifyContent: 'center',
-          overflow: 'hidden',
-          opacity: pressed && Platform.OS === 'ios' ? 0.85 : 1,
-        },
-        style,
-      ]}
-    >
-      {loading ? (
-        <ActivityIndicator size="small" color={fg} />
-      ) : (
-        <>
-          {icon ? <AppIcon name={icon} size={fontSize + 3} color={fg} style={{ marginRight: 8 }} /> : null}
-          <Text style={{ color: fg, fontSize, fontWeight, letterSpacing }}>{label}</Text>
-        </>
-      )}
-    </Pressable>
+        }}
+      >
+        {loading ? (
+          <ActivityIndicator size="small" color={fg} />
+        ) : (
+          <>
+            {icon ? <AppIcon name={icon} size={fontSize + 3} color={fg} style={{ marginRight: 8 }} /> : null}
+            <Text style={{ color: fg, fontSize, fontWeight, letterSpacing }}>{label}</Text>
+          </>
+        )}
+      </Pressable>
+    </View>
   );
 }
 

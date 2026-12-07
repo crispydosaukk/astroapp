@@ -1,8 +1,9 @@
 import { LinearGradient } from 'expo-linear-gradient';
-import { router, useLocalSearchParams } from 'expo-router';
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert,
+  AppState,
   Dimensions,
   FlatList,
   Keyboard,
@@ -24,6 +25,7 @@ import { AnimatedPressable } from '@/components/AnimatedBox';
 import { AppIcon } from '@/components/AppIcon';
 import { AppImage } from '@/components/AppImage';
 import { lh, Text, TextInput } from '@/components/Text';
+import { MarkdownText } from '@/components/MarkdownText';
 import { AppRoutes, go, push } from '@/navigation/routes';
 import { useAuthStore } from '@/features/auth/authStore';
 import { useBirthProfileStore } from '@/services/birthProfileStore';
@@ -86,6 +88,7 @@ export interface ChatMessage {
     };
     whyAstroPariharSaysThis?: string[];
     confidence?: string;
+    confidenceRationale?: string;
     pariharProtocol?: any;
   };
   modelUsed?: string;
@@ -763,23 +766,59 @@ function StructuredAnalysisCard({ structured, language }: { structured: ChatMess
   const timingWindowText = structured.timingWindow ? localizeAstrologicalString(structured.timingWindow, normLang) : null;
   const conclusionText = structured.conclusion ? localizeAstrologicalString(structured.conclusion, normLang) : null;
   const activeDashaText = structured.diagnosis?.activeDasha ? localizeAstrologicalString(structured.diagnosis.activeDasha, normLang) : null;
+  const confidenceText = structured.confidence ? String(structured.confidence).trim() : '';
+  const confidenceRationale = structured.confidenceRationale
+    ? localizeAstrologicalString(structured.confidenceRationale, normLang)
+    : '';
+  const confColor = /strong|high/i.test(confidenceText)
+    ? '#1B5E20'
+    : /mixed|caut/i.test(confidenceText)
+    ? '#B45309'
+    : '#8B5A00';
+  const confBg = /strong|high/i.test(confidenceText)
+    ? 'rgba(46,125,50,0.12)'
+    : /mixed|caut/i.test(confidenceText)
+    ? 'rgba(217,119,6,0.12)'
+    : 'rgba(201,168,76,0.15)';
 
   return (
     <View style={{ marginTop: 8, borderRadius: 12, backgroundColor: '#FAF7F2', borderWidth: 1, borderColor: '#C9A84C', padding: 10 }}>
-      {timingWindowText ? (
-        <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 6 }}>
-          <Text style={{ fontSize: 13 }}>📅</Text>
-          <Text style={{ marginLeft: 6, color: '#8B1A1A', fontSize: 12, fontWeight: '700' }}>
-            {timingWindowText}
-          </Text>
+      {(timingWindowText || confidenceText) ? (
+        <View style={{ marginBottom: 6 }}>
+          {timingWindowText ? (
+            <View style={{ flexDirection: 'row', alignItems: 'flex-start', marginBottom: confidenceText ? 5 : 0 }}>
+              <Text style={{ fontSize: 13 }}>📅</Text>
+              <Text style={{ flex: 1, marginLeft: 6, color: '#8B1A1A', fontSize: 12, fontWeight: '700', flexWrap: 'wrap' }}>
+                {timingWindowText}
+              </Text>
+            </View>
+          ) : null}
+          {confidenceText ? (
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 6, marginTop: 2 }}>
+              <View style={{ paddingHorizontal: 8, paddingVertical: 2, borderRadius: 10, backgroundColor: confBg, borderWidth: 1, borderColor: confColor }}>
+                <Text style={{ color: confColor, fontSize: 10, fontWeight: '800', textTransform: 'uppercase' }}>
+                  {confidenceText}
+                </Text>
+              </View>
+              {confidenceRationale ? (
+                <Text style={{ flex: 1, flexShrink: 1, color: '#5A4A35', fontSize: 11, lineHeight: 15, flexWrap: 'wrap' }}>
+                  {confidenceRationale}
+                </Text>
+              ) : null}
+            </View>
+          ) : null}
         </View>
       ) : null}
 
       {conclusionText ? (
         <View style={{ padding: 8, borderRadius: 8, backgroundColor: 'rgba(201,168,76,0.15)', marginBottom: 6 }}>
-          <Text style={{ color: '#5A3D0B', fontSize: 12, fontWeight: '600' }}>
-            {conclusionText}
-          </Text>
+          <MarkdownText
+            content={conclusionText}
+            baseStyle={{ color: '#5A3D0B', fontSize: 12, fontWeight: '600', lineHeight: 17 }}
+            boldColor="#3B2404"
+            headingColor="#3B2404"
+            bulletColor="#8B5A00"
+          />
         </View>
       ) : null}
 
@@ -798,9 +837,14 @@ function StructuredAnalysisCard({ structured, language }: { structured: ChatMess
       {expanded && structured.whyAstroPariharSaysThis?.length ? (
         <View style={{ marginTop: 8, paddingTop: 6, borderTopWidth: 1, borderTopColor: '#E2D9C8' }}>
           {structured.whyAstroPariharSaysThis.map((pt, i) => (
-            <Text key={i} style={{ color: '#4A5568', marginBottom: 3, ...lh(11, 1.4) }}>
-              • {localizeAstrologicalString(pt, normLang)}
-            </Text>
+            <MarkdownText
+              key={i}
+              content={`• ${localizeAstrologicalString(pt, normLang)}`}
+              baseStyle={{ color: '#4A5568', marginBottom: 3, ...lh(11, 1.4) }}
+              boldColor="#1A1A1A"
+              headingColor="#8B1A1A"
+              bulletColor="#8B1A1A"
+            />
           ))}
           {structured.pariharProtocol?.recommendedHomam ? (
             <View style={{ marginTop: 6, padding: 6, borderRadius: 6, backgroundColor: '#FFF2E0' }}>
@@ -944,7 +988,13 @@ function Bubble({
             </View>
           ) : null}
 
-          <Text style={{ color: '#111B21', ...lh(14, 1.48) }}>{displayedText}</Text>
+          <MarkdownText
+            content={displayedText}
+            baseStyle={{ color: '#111B21', ...lh(14, 1.48) }}
+            boldColor="#075E54"
+            headingColor="#075E54"
+            bulletColor="#008069"
+          />
 
           {msg.structured ? <StructuredAnalysisCard structured={msg.structured} language={language} /> : null}
 
@@ -1328,49 +1378,87 @@ export default function AiChatScreen() {
   const listRef = useRef<FlatList<ChatMessage | 'typing'>>(null);
   const mounted = useRef(true);
   const hasTriggeredInitial = useRef(false);
+  const autoSpeakTimerRef = useRef<any>(null);
+  const voicePressSeqRef = useRef(0);
+  const isSendingRef = useRef(false);
 
   const [speakingIndex, setSpeakingIndex] = useState<number | null>(null);
 
   const handleToggleVoice = async (text: string, idx: number) => {
+    const seq = ++voicePressSeqRef.current;
+    if (autoSpeakTimerRef.current) {
+      clearTimeout(autoSpeakTimerRef.current);
+      autoSpeakTimerRef.current = null;
+    }
+
     if (speakingIndex === idx) {
       await stopAstrologerSpeech();
-      if (mounted.current) setSpeakingIndex(null);
-    } else {
-      await stopAstrologerSpeech();
-      if (mounted.current) setSpeakingIndex(idx);
-      const resolvedGender: 'male' | 'female' =
-        selectedAstrologer.gender === 'female'
-          ? 'female'
-          : selectedAstrologer.gender === 'male'
-          ? 'male'
-          : isFemaleAstrologer(selectedAstrologer.name)
-          ? 'female'
-          : 'male';
-      speakAstrologerText(text, {
-        language: selectedLanguage,
-        astrologerName: selectedAstrologer.name,
-        astrologerId: selectedAstrologer.id,
-        gender: resolvedGender,
-        voiceId: selectedAstrologer.voiceId,
-        onStart: () => {
-          if (mounted.current) setSpeakingIndex(idx);
-        },
-        onDone: () => {
-          if (mounted.current) setSpeakingIndex(null);
-        },
-        onError: () => {
-          if (mounted.current) setSpeakingIndex(null);
-        },
-      });
+      if (mounted.current && seq === voicePressSeqRef.current) {
+        setSpeakingIndex(null);
+      }
+      return;
     }
+
+    await stopAstrologerSpeech();
+    if (!mounted.current || seq !== voicePressSeqRef.current) return;
+    setSpeakingIndex(idx);
+
+    const resolvedGender: 'male' | 'female' =
+      selectedAstrologer.gender === 'female'
+        ? 'female'
+        : selectedAstrologer.gender === 'male'
+        ? 'male'
+        : isFemaleAstrologer(selectedAstrologer.name)
+        ? 'female'
+        : 'male';
+
+    speakAstrologerText(text, {
+      language: selectedLanguage,
+      astrologerName: selectedAstrologer.name,
+      astrologerId: selectedAstrologer.id,
+      gender: resolvedGender,
+      voiceId: selectedAstrologer.voiceId,
+      onStart: () => {
+        if (mounted.current && seq === voicePressSeqRef.current) setSpeakingIndex(idx);
+      },
+      onDone: () => {
+        if (mounted.current && seq === voicePressSeqRef.current) setSpeakingIndex(null);
+      },
+      onError: () => {
+        if (mounted.current && seq === voicePressSeqRef.current) setSpeakingIndex(null);
+      },
+    });
   };
 
   useEffect(() => {
     return () => {
       mounted.current = false;
+      if (autoSpeakTimerRef.current) {
+        clearTimeout(autoSpeakTimerRef.current);
+        autoSpeakTimerRef.current = null;
+      }
       stopAstrologerSpeech();
     };
   }, []);
+
+  useFocusEffect(
+    useCallback(() => {
+      return () => {
+        // Stop AI audio immediately whenever user leaves or navigates onto another screen
+        if (autoSpeakTimerRef.current) {
+          clearTimeout(autoSpeakTimerRef.current);
+          autoSpeakTimerRef.current = null;
+        }
+        voicePressSeqRef.current += 1;
+        stopAstrologerSpeech();
+        setSpeakingIndex(null);
+        setKeyboardHeight(0);
+        setIsKbShown(false);
+        setIsInputFocused(false);
+        Keyboard.dismiss();
+      };
+    }, [])
+  );
 
   const handleResetChat = () => {
     Alert.alert(
@@ -1455,21 +1543,39 @@ export default function AiChatScreen() {
     }
   }, [isAuth]);
 
-  // Load saved birth profile as fallback only when authenticated
+  // Load saved birth profile as fallback only when authenticated (always re-sync on profile updates)
   useEffect(() => {
     if (!isAuth) {
       setUserProfile(null);
       return;
     }
-    AsyncStorage.getItem('astroparihar_user_birth_details').then((stored) => {
-      if (stored) {
-        try {
-          const parsed = JSON.parse(stored);
-          setUserProfile(parsed);
-        } catch {}
-      }
-    });
-  }, [isAuth]);
+    const cleanPhone = authUser?.phone ? authUser.phone.replace(/\D/g, '') : '';
+    const scopedKey = authUser?.uid
+      ? `astroparihar_user_birth_details_${authUser.uid}`
+      : cleanPhone
+      ? `astroparihar_user_birth_details_${cleanPhone}`
+      : 'astroparihar_user_birth_details';
+
+    (async () => {
+      try {
+        const storedScoped = await AsyncStorage.getItem(scopedKey);
+        const storedFallback = storedScoped || (await AsyncStorage.getItem('astroparihar_user_birth_details'));
+        if (storedFallback) {
+          setUserProfile(JSON.parse(storedFallback));
+        } else if (authUser?.name || authUser?.dob) {
+          setUserProfile({
+            name: authUser.name,
+            dob: authUser.dob,
+            time: authUser.tob,
+            tob: authUser.tob,
+            place: authUser.pob,
+            pob: authUser.pob,
+            gender: authUser.gender,
+          });
+        }
+      } catch {}
+    })();
+  }, [isAuth, authUser?.uid, authUser?.phone, authUser?.name, authUser?.dob, authUser?.tob, authUser?.pob]);
 
   const effectiveUserInfo = useMemo(() => {
     if (!isAuth) return null;
@@ -1488,8 +1594,27 @@ export default function AiChatScreen() {
         moonSign: activeProfile.moonSign,
       };
     }
+    if (authUser && (authUser.name || authUser.dob)) {
+      return {
+        name: authUser.name || userProfile?.name || 'Devotee',
+        dob: authUser.dob || userProfile?.dob || '',
+        time: authUser.tob || userProfile?.tob || userProfile?.time || '',
+        tob: authUser.tob || userProfile?.tob || userProfile?.time || '',
+        place: authUser.pob || userProfile?.pob || userProfile?.place || '',
+        pob: authUser.pob || userProfile?.pob || userProfile?.place || '',
+        gender: authUser.gender || userProfile?.gender || 'Male',
+        zodiac: authUser.zodiac || userProfile?.zodiac || '',
+      };
+    }
     return userProfile;
-  }, [isAuth, activeProfile, userProfile]);
+  }, [isAuth, activeProfile, authUser, userProfile]);
+
+  const activeProfileStorageTag = useMemo(() => {
+    const nm = String(effectiveUserInfo?.name || 'user').trim().toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 14);
+    const db = String(effectiveUserInfo?.dob || '').replace(/[^a-zA-Z0-9]/g, '');
+    const pid = activeProfile?.id ? String(activeProfile.id).replace(/[^a-zA-Z0-9_-]/g, '') : 'main';
+    return `${pid}_${nm}_${db}`;
+  }, [activeProfile?.id, effectiveUserInfo?.name, effectiveUserInfo?.dob]);
 
   useEffect(() => {
     if (!isAuth || !effectiveUserInfo?.dob) {
@@ -1536,38 +1661,56 @@ export default function AiChatScreen() {
   const activeRecharge = rechargeOptions[selectedRechargeIdx] || rechargeOptions[0];
 
   const [walletBalance, setWalletBalance] = useState(0);
+  const [walletLoading, setWalletLoading] = useState(true);
   const [showRechargeModal, setShowRechargeModal] = useState(false);
   const [rechargeAmount, setRechargeAmount] = useState(500);
   const [selectedPaymentMethod, setSelectedPaymentMethod] = useState('UPI');
   const [isRecharging, setIsRecharging] = useState(false);
 
   const [freeChatsRemaining, setFreeChatsRemaining] = useState(5);
+  const [freeChatsLoading, setFreeChatsLoading] = useState(true);
   const freeStorageKey = authUser?.uid ? `astroparihar_free_chats_${authUser.uid}` : 'astroparihar_free_chats_guest';
 
   useEffect(() => {
-    AsyncStorage.getItem(freeStorageKey).then((val) => {
-      if (val !== null) {
-        const num = parseInt(val, 10);
-        if (!isNaN(num)) setFreeChatsRemaining(num);
-      } else {
-        setFreeChatsRemaining(5);
-      }
-    });
+    let active = true;
+    setFreeChatsLoading(true);
+    AsyncStorage.getItem(freeStorageKey)
+      .then((val) => {
+        if (!active) return;
+        if (val !== null) {
+          const num = parseInt(val, 10);
+          if (!isNaN(num)) setFreeChatsRemaining(num);
+        } else {
+          setFreeChatsRemaining(5);
+        }
+      })
+      .finally(() => {
+        if (active) setFreeChatsLoading(false);
+      });
+    return () => { active = false; };
   }, [authUser?.uid, freeStorageKey]);
 
   useEffect(() => {
     let isMounted = true;
-    getWalletBalance().then((b) => {
-      if (isMounted) setWalletBalance(b);
-    });
+    setWalletLoading(true);
+    getWalletBalance()
+      .then((b) => {
+        if (isMounted) setWalletBalance(b);
+      })
+      .finally(() => {
+        if (isMounted) setWalletLoading(false);
+      });
     const unsub = subscribeWallet((b) => {
-      if (isMounted) setWalletBalance(b);
+      if (isMounted) {
+        setWalletBalance(b);
+        setWalletLoading(false);
+      }
     });
     return () => {
       isMounted = false;
       unsub();
     };
-  }, []);
+  }, [isAuth, authUser?.uid]);
 
   const handleExecuteRecharge = async () => {
     setIsRecharging(true);
@@ -1612,7 +1755,7 @@ export default function AiChatScreen() {
     }
 
     const userKey = authUser?.uid || authUser?.phone || 'user';
-    const storageKey = `astroparihar_chat_messages_${userKey}_${selectedAstrologer.id}`;
+    const storageKey = `astroparihar_chat_messages_${userKey}_${selectedAstrologer.id}_${activeProfileStorageTag}`;
 
     AsyncStorage.getItem(storageKey).then((saved) => {
       if (isCancelled) return;
@@ -1626,6 +1769,7 @@ export default function AiChatScreen() {
         } catch {}
       }
       const userName =
+        effectiveUserInfo?.name?.trim() ||
         activeProfile?.name?.trim() ||
         useBirthProfileStore.getState().activeProfile?.name?.trim() ||
         authUser?.name?.trim() ||
@@ -1642,9 +1786,10 @@ export default function AiChatScreen() {
         },
       ]);
 
-      // Automatically read greeting message
-      setTimeout(() => {
-        if (!mounted.current) return;
+      // Automatically read greeting message (tracked timer so leaving cancels immediately)
+      if (autoSpeakTimerRef.current) clearTimeout(autoSpeakTimerRef.current);
+      autoSpeakTimerRef.current = setTimeout(() => {
+        if (!mounted.current || isCancelled) return;
         setSpeakingIndex(0);
         const resolvedGender: 'male' | 'female' =
           selectedAstrologer.gender === 'female'
@@ -1660,7 +1805,7 @@ export default function AiChatScreen() {
           astrologerId: selectedAstrologer.id,
           gender: resolvedGender,
           voiceId: selectedAstrologer.voiceId,
-          onStart: () => { if (mounted.current) setSpeakingIndex(0); },
+          onStart: () => { if (mounted.current && !isCancelled) setSpeakingIndex(0); },
           onDone: () => { if (mounted.current) setSpeakingIndex(null); },
           onError: () => { if (mounted.current) setSpeakingIndex(null); },
         });
@@ -1669,18 +1814,22 @@ export default function AiChatScreen() {
 
     return () => {
       isCancelled = true;
+      if (autoSpeakTimerRef.current) {
+        clearTimeout(autoSpeakTimerRef.current);
+        autoSpeakTimerRef.current = null;
+      }
     };
-  }, [selectedLanguage, selectedAstrologer.id, isAuth, activeProfile?.name, userProfile?.name, authUser?.name]);
+  }, [selectedLanguage, selectedAstrologer.id, isAuth, activeProfileStorageTag, authUser?.name, activeProfile?.name, userProfile?.name]);
 
-  // Persist messages whenever a new message is sent or received
+  // Persist messages whenever a new message is sent or received (scoped to active birth profile)
   useEffect(() => {
     if (!isAuth) return;
     if (messages.length > 1 || messages.some((m) => m.isUser)) {
       const userKey = authUser?.uid || authUser?.phone || 'user';
-      const storageKey = `astroparihar_chat_messages_${userKey}_${selectedAstrologer.id}`;
+      const storageKey = `astroparihar_chat_messages_${userKey}_${selectedAstrologer.id}_${activeProfileStorageTag}`;
       AsyncStorage.setItem(storageKey, JSON.stringify(messages)).catch(() => {});
     }
-  }, [messages, selectedAstrologer.id, isAuth, authUser?.uid, authUser?.phone]);
+  }, [messages, selectedAstrologer.id, isAuth, authUser?.uid, authUser?.phone, activeProfileStorageTag]);
 
   const itemLayoutOffsets = useRef<{ [key: string]: number }>({});
   const lastUserQueryIndex = useRef<number>(-1);
@@ -1718,8 +1867,14 @@ export default function AiChatScreen() {
 
   const sendMessage = async (text: string) => {
     if (text.trim().length === 0) return;
+    if (isSendingRef.current) return;
 
-    // 0. Stop any ongoing voice speech immediately
+    // 0. Stop any ongoing voice speech and pending greeting timer immediately
+    if (autoSpeakTimerRef.current) {
+      clearTimeout(autoSpeakTimerRef.current);
+      autoSpeakTimerRef.current = null;
+    }
+    voicePressSeqRef.current += 1;
     stopAstrologerSpeech();
     setSpeakingIndex(null);
 
@@ -1730,16 +1885,16 @@ export default function AiChatScreen() {
     }
 
     const userMsgText = text.trim();
-    const newMsg: ChatMessage = { isUser: true, text: userMsgText, time: currentTime() };
+    const hasFreePrompt = !freeChatsLoading && freeChatsRemaining > 0;
 
-    lastUserQueryIndex.current = messages.length;
-    setMessages((prev) => [...prev, newMsg]);
-    setInput('');
-    scrollToBottom();
-
-    // ChatGPT-style intelligent clarification for unclear, single-letter, or unrelated queries (e.g. "A", "Vee see", "Dizi ZZ")
+    // Clarify unclear queries first without spending wallet or free prompt
     const clarification = analyzeQueryClarification(userMsgText, selectedLanguage, selectedAstrologer.name);
     if (clarification && clarification.needsClarification) {
+      const newMsg: ChatMessage = { isUser: true, text: userMsgText, time: currentTime() };
+      lastUserQueryIndex.current = messages.length;
+      setMessages((prev) => [...prev, newMsg]);
+      setInput('');
+      scrollToBottom();
       setIsTyping(true);
       setTimeout(() => {
         if (!mounted.current) return;
@@ -1761,7 +1916,6 @@ export default function AiChatScreen() {
           },
         ]);
         scrollToMessageStart();
-        // Speak clarification naturally in astrologer's authentic voice
         setSpeakingIndex(msgIdx);
         const resolvedGender: 'male' | 'female' =
           selectedAstrologer.gender === 'female'
@@ -1785,33 +1939,19 @@ export default function AiChatScreen() {
       return;
     }
 
-    const hasFreePrompt = freeChatsRemaining > 0;
-
-    // 1. Check wallet balance only if user has no free chats left
-    if (!hasFreePrompt && walletBalance < promptCost.costINR) {
+    // 1. Check wallet balance BEFORE adding message or calling AI if user has no free chats left
+    if (!hasFreePrompt && !walletLoading && walletBalance < promptCost.costINR) {
       setShowRechargeModal(true);
       return;
     }
 
+    isSendingRef.current = true;
+    const newMsg: ChatMessage = { isUser: true, text: userMsgText, time: currentTime() };
+    lastUserQueryIndex.current = messages.length;
+    setMessages((prev) => [...prev, newMsg]);
+    setInput('');
+    scrollToBottom();
     setIsTyping(true);
-
-    // 2. Real-time amount deduction: Deduct only if NOT a free prompt
-    if (!hasFreePrompt) {
-      try {
-        const deductRes = await deductWalletBalance(
-          promptCost.costINR,
-          `AI Astrologer Consultation: ${selectedAstrologer.name}`,
-          selectedAstrologer.name,
-          undefined,
-          { displayAmount: `-${promptCost.label}` }
-        );
-        if (deductRes.success) {
-          setWalletBalance(deductRes.newBalance);
-        }
-      } catch (e) {
-        console.warn('Wallet deduction note:', e);
-      }
-    }
 
     try {
       const chatHistory = [...messages, newMsg].map((m) => ({
@@ -1819,22 +1959,74 @@ export default function AiChatScreen() {
         content: m.text,
       }));
 
+      // Always read freshest active profile right before sending
+      const latestActive = useBirthProfileStore.getState().activeProfile;
+      const latestAuth = useAuthStore.getState().user;
+      const freshUserInfo = latestActive
+        ? {
+            name: latestActive.name,
+            relationship: latestActive.type,
+            dob: latestActive.dob,
+            time: latestActive.time,
+            tob: latestActive.time,
+            place: latestActive.place,
+            pob: latestActive.place,
+            gender: latestActive.gender,
+            nakshatra: latestActive.nakshatra,
+            sign: latestActive.sign || latestActive.zodiac,
+            moonSign: latestActive.moonSign,
+          }
+        : (effectiveUserInfo || (latestAuth ? {
+            name: latestAuth.name,
+            dob: latestAuth.dob,
+            time: latestAuth.tob,
+            tob: latestAuth.tob,
+            place: latestAuth.pob,
+            pob: latestAuth.pob,
+            gender: latestAuth.gender,
+          } : undefined));
+
       const res = await sendLiveAIChatMessage({
         messages: chatHistory,
         language: selectedLanguage,
         astrologerId: selectedAstrologer.id,
         modelPreference: selectedModel,
-        userInfo: effectiveUserInfo,
+        userInfo: freshUserInfo,
         userId: authUser?.uid,
       });
 
       if (!mounted.current) return;
       setIsTyping(false);
 
-      if (hasFreePrompt) {
-        const updated = Math.max(0, freeChatsRemaining - 1);
-        setFreeChatsRemaining(updated);
-        AsyncStorage.setItem(freeStorageKey, String(updated));
+      const isSuccessfulReply = Boolean(
+        res &&
+        res.reply &&
+        res.reply.trim().length > 0 &&
+        res.modelUsed !== 'Offline Notice'
+      );
+
+      // Deduct ONLY AFTER a verified non-offline AI reply arrives (prevents billing on failures/double-taps)
+      if (isSuccessfulReply) {
+        if (hasFreePrompt) {
+          const updated = Math.max(0, freeChatsRemaining - 1);
+          setFreeChatsRemaining(updated);
+          AsyncStorage.setItem(freeStorageKey, String(updated)).catch(() => {});
+        } else {
+          try {
+            const deductRes = await deductWalletBalance(
+              promptCost.costINR,
+              `AI Astrologer Consultation: ${selectedAstrologer.name}`,
+              selectedAstrologer.name,
+              undefined,
+              { displayAmount: `-${promptCost.label}` }
+            );
+            if (deductRes.success) {
+              setWalletBalance(deductRes.newBalance);
+            }
+          } catch (e) {
+            console.warn('Wallet deduction note:', e);
+          }
+        }
       }
 
       if (res.newBalance !== undefined) {
@@ -1896,12 +2088,12 @@ export default function AiChatScreen() {
           serviceType: 'AI Chat',
           durationText: '10 min',
           durationMinutes: 10,
-          amountCharged: 0,
-          devoteeName: effectiveUserInfo.name,
-          devoteeDob: effectiveUserInfo.dob,
-          devoteeTob: effectiveUserInfo.tob,
-          devoteePob: effectiveUserInfo.pob,
-          devoteeRashi: effectiveUserInfo.zodiac,
+          amountCharged: hasFreePrompt || !isSuccessfulReply ? 0 : promptCost.costINR,
+          devoteeName: freshUserInfo?.name || 'Devotee',
+          devoteeDob: freshUserInfo?.dob || '',
+          devoteeTob: freshUserInfo?.tob || '',
+          devoteePob: freshUserInfo?.pob || '',
+          devoteeRashi: freshUserInfo?.zodiac || freshUserInfo?.moonSign || '',
           chatSummary: `User: ${userMsgText}\n\n${selectedAstrologer.name}: ${res.reply}`,
           primaryConcern: userMsgText,
           language: selectedLanguage,
@@ -1925,7 +2117,7 @@ export default function AiChatScreen() {
           id: sessionConsultId,
           customerId: authUser?.uid || 'anonymous_user',
           customerPhone: authUser?.phone || '',
-          customerName: effectiveUserInfo.name,
+          customerName: freshUserInfo?.name || 'Devotee',
           astrologerName: selectedAstrologer.name,
           astrologer: selectedAstrologer.name,
           type: 'AI Chat',
@@ -1934,9 +2126,9 @@ export default function AiChatScreen() {
           createdAt: dateISO,
           duration: '10 min',
           durationMinutes: 10,
-          amount: 0,
-          price: 0,
-          rawAmount: 0,
+          amount: hasFreePrompt || !isSuccessfulReply ? 0 : promptCost.costINR,
+          price: hasFreePrompt || !isSuccessfulReply ? 0 : promptCost.costINR,
+          rawAmount: hasFreePrompt || !isSuccessfulReply ? 0 : promptCost.costINR,
           rating: 5,
           status: 'completed',
           source: 'ai',
@@ -1962,6 +2154,8 @@ export default function AiChatScreen() {
         },
       ]);
       scrollToMessageStart();
+    } finally {
+      isSendingRef.current = false;
     }
   };
 
@@ -1976,13 +2170,17 @@ export default function AiChatScreen() {
   }, [params.initialPrompt]);
 
   const [keyboardHeight, setKeyboardHeight] = useState(0);
+  const [isKbShown, setIsKbShown] = useState(false);
   const [isInputFocused, setIsInputFocused] = useState(false);
+  const [rootHeight, setRootHeight] = useState(0);
+  const maxRootHeightRef = useRef(0);
   const inputRef = useRef<any>(null);
 
   useEffect(() => {
     const onShow = (e: any) => {
       const h = e?.endCoordinates?.height || 0;
       if (h > 0) {
+        setIsKbShown(true);
         setKeyboardHeight((prev) => (prev === h ? prev : h));
         setTimeout(() => {
           listRef.current?.scrollToEnd({ animated: true });
@@ -1990,6 +2188,7 @@ export default function AiChatScreen() {
       }
     };
     const onHide = () => {
+      setIsKbShown(false);
       setKeyboardHeight((prev) => (prev === 0 ? prev : 0));
     };
 
@@ -1997,12 +2196,19 @@ export default function AiChatScreen() {
     const s2 = Keyboard.addListener('keyboardDidShow', onShow);
     const s3 = Keyboard.addListener('keyboardWillHide', onHide);
     const s4 = Keyboard.addListener('keyboardDidHide', onHide);
+    const sApp = AppState.addEventListener('change', (state) => {
+      if (state !== 'active' || !Keyboard.isVisible()) {
+        setIsKbShown(false);
+        setKeyboardHeight(0);
+      }
+    });
 
     return () => {
       s1.remove();
       s2.remove();
       s3.remove();
       s4.remove();
+      sApp.remove();
     };
   }, []);
 
@@ -2018,7 +2224,17 @@ export default function AiChatScreen() {
   const listData: (ChatMessage | 'typing')[] = isTyping ? [...messages, 'typing'] : messages;
 
   return (
-    <View style={{ flex: 1, backgroundColor: '#EFE7DC' }} testID="aiChat.screen">
+    <View
+      style={{ flex: 1, backgroundColor: '#EFE7DC' }}
+      onLayout={(e) => {
+        const h = e.nativeEvent.layout.height;
+        setRootHeight(h);
+        if (h > maxRootHeightRef.current) {
+          maxRootHeightRef.current = h;
+        }
+      }}
+      testID="aiChat.screen"
+    >
       <WhatsAppBackground />
       <KeyboardAvoidingView style={{ flex: 1, paddingTop: insets.top }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
         {/* Custom Rich Header with Language & Reset */}
@@ -2054,7 +2270,7 @@ export default function AiChatScreen() {
                 )}
               </View>
               <View style={{ marginLeft: 8, flex: 1, minWidth: 0 }}>
-                <Text numberOfLines={1} ellipsizeMode="tail" style={{ color: '#FFFFFF', fontSize: 14, fontWeight: '700' }}>
+                <Text numberOfLines={2} ellipsizeMode="tail" style={{ color: '#FFFFFF', fontSize: 13.5, lineHeight: 17, fontWeight: '700' }}>
                   {selectedAstrologer.name}
                 </Text>
                 <Text numberOfLines={1} ellipsizeMode="tail" style={{ color: '#B2DFDB', fontSize: 10 }}>
@@ -2146,17 +2362,19 @@ export default function AiChatScreen() {
             >
               <AppIcon name="account_balance_wallet" size={14} color="#8B1A1A" />
             </View>
-            <Text style={{ color: '#6B5E55', fontSize: 12, fontWeight: '500' }}>
-              {cms.balanceLabelByLang?.[selectedLanguage] || BALANCE_LABEL_BY_LANG[selectedLanguage] || 'Balance: '}
-            </Text>
+            {!walletLoading ? (
+              <Text style={{ color: '#6B5E55', fontSize: 12, fontWeight: '500' }}>
+                {cms.balanceLabelByLang?.[selectedLanguage] || BALANCE_LABEL_BY_LANG[selectedLanguage] || 'Balance: '}
+              </Text>
+            ) : null}
             <Text
               style={{
-                fontSize: 13,
+                fontSize: 12.5,
                 fontWeight: '800',
-                color: walletBalance < promptCost.costINR ? '#CF4444' : '#8B1A1A',
+                color: walletLoading ? '#6B5E55' : (walletBalance < promptCost.costINR ? '#CF4444' : '#8B1A1A'),
               }}
             >
-              {formatPrice(walletBalance)}
+              {walletLoading ? 'Balance loading...' : formatPrice(walletBalance)}
             </Text>
           </Pressable>
 
@@ -2172,8 +2390,10 @@ export default function AiChatScreen() {
                 marginRight: 8,
               }}
             >
-              <Text style={{ fontSize: 11, fontWeight: '700', color: freeChatsRemaining > 0 ? '#137333' : '#C9A84C' }}>
-                {freeChatsRemaining > 0
+              <Text style={{ fontSize: 11, fontWeight: '700', color: freeChatsLoading ? '#6B5E55' : (freeChatsRemaining > 0 ? '#137333' : '#C9A84C') }}>
+                {freeChatsLoading
+                  ? 'Loading...'
+                  : freeChatsRemaining > 0
                   ? (cms.freePromptsSuffixByLang?.[selectedLanguage]
                       ? `⚡ ${freeChatsRemaining} ${cms.freePromptsSuffixByLang[selectedLanguage]}`
                       : (FREE_PROMPTS_LABEL[selectedLanguage] ? FREE_PROMPTS_LABEL[selectedLanguage](freeChatsRemaining) : `⚡ ${freeChatsRemaining} Free Prompts`))
@@ -2312,6 +2532,7 @@ export default function AiChatScreen() {
             ref={listRef}
             data={listData}
             keyExtractor={(item, i) => (item === 'typing' ? 'typing' : String(i))}
+            showsVerticalScrollIndicator={false}
             contentContainerStyle={{ paddingHorizontal: 10, paddingVertical: 12, paddingBottom: 24 }}
             keyboardShouldPersistTaps="handled"
             keyboardDismissMode="on-drag"
@@ -2401,7 +2622,7 @@ export default function AiChatScreen() {
               </Text>
             </Pressable>
           </View>
-        ) : (freeChatsRemaining <= 0 && walletBalance < promptCost.costINR) && (
+        ) : (!walletLoading && !freeChatsLoading && freeChatsRemaining <= 0 && walletBalance < promptCost.costINR) && (
           <View
             style={{
               marginHorizontal: 10,
@@ -2445,17 +2666,16 @@ export default function AiChatScreen() {
 
         {/* Chat Input Widget - Responsive layout sitting cleanly above keyboard on all devices */}
         {(() => {
-          const isKeyboardUp = keyboardHeight > 0;
-          const isWindowResized = Platform.OS === 'android' && windowHeight < initialWindowH - 150;
+          const isKeyboardUp = isKbShown && keyboardHeight > 0;
+          const osShrunk = maxRootHeightRef.current > 0 && rootHeight > 0
+            ? Math.max(0, maxRootHeightRef.current - rootHeight)
+            : (Platform.OS === 'android' && windowHeight < initialWindowH - 120 ? Math.max(0, initialWindowH - windowHeight) : 0);
 
-          // On edge-to-edge Android, soft keyboard sits above the system navigation bar (insets.bottom).
-          // Therefore, the total offset from screen bottom to top of keyboard is keyboardHeight + insets.bottom + 8px cushion.
-          const androidKeyboardOffset = keyboardHeight + Math.max(insets.bottom, 0) + 8;
+          // Subtract whatever height the OS already removed from root View so we never leave a blank white gap
+          const neededAndroidOffset = Math.max(0, keyboardHeight + Math.max(insets.bottom, 0) + 6 - osShrunk);
 
           const keyboardSpacerHeight = Platform.OS === 'android'
-            ? (isKeyboardUp
-                ? (isWindowResized ? 8 : androidKeyboardOffset)
-                : Math.max(insets.bottom, 12))
+            ? (isKeyboardUp ? neededAndroidOffset : Math.max(insets.bottom, 12))
             : (isKeyboardUp ? 0 : Math.max(insets.bottom, 10));
 
           return (
@@ -2537,11 +2757,17 @@ export default function AiChatScreen() {
                     }}
                     onBlur={() => {
                       setIsInputFocused(false);
+                      if (!Keyboard.isVisible()) {
+                        setIsKbShown(false);
+                        setKeyboardHeight(0);
+                      }
                     }}
                     onSubmitEditing={() => {
                       if (!isAuth) {
                         setShowAuthModal(true);
-                      } else if (freeChatsRemaining <= 0 && walletBalance < promptCost.costINR) {
+                      } else if (isSendingRef.current || isTyping) {
+                        return;
+                      } else if (!walletLoading && !freeChatsLoading && freeChatsRemaining <= 0 && walletBalance < promptCost.costINR) {
                         setShowRechargeModal(true);
                       } else if (input.trim().length > 0) {
                         sendMessage(input);
@@ -2555,13 +2781,15 @@ export default function AiChatScreen() {
                   onPress={() => {
                     if (!isAuth) {
                       setShowAuthModal(true);
-                    } else if (freeChatsRemaining <= 0 && walletBalance < promptCost.costINR) {
+                    } else if (isSendingRef.current || isTyping) {
+                      return;
+                    } else if (!walletLoading && !freeChatsLoading && freeChatsRemaining <= 0 && walletBalance < promptCost.costINR) {
                       setShowRechargeModal(true);
                     } else if (input.trim().length > 0) {
                       sendMessage(input);
                     }
                   }}
-                  disabled={isAuth && input.trim().length === 0 && (freeChatsRemaining > 0 || walletBalance >= promptCost.costINR)}
+                  disabled={isSendingRef.current || isTyping || (isAuth && input.trim().length === 0 && (freeChatsRemaining > 0 || walletBalance >= promptCost.costINR))}
                   style={{
                     marginLeft: 8,
                     width: 44,

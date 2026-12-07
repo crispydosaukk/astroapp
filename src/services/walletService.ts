@@ -22,6 +22,17 @@ const FIRESTORE_BASE_URL = `https://firestore.googleapis.com/v1/projects/${FIREB
 
 const listeners = new Set<(balance: number) => void>();
 
+// Mutex serialization queue so rapid taps never cause overlapping concurrent deductions
+let walletMutexChain: Promise<any> = Promise.resolve();
+function withWalletLock<T>(task: () => Promise<T>): Promise<T> {
+  const next = walletMutexChain.then(task, task);
+  walletMutexChain = next.then(
+    () => undefined,
+    () => undefined
+  );
+  return next;
+}
+
 export function notifyBalance(newBalance: number) {
   listeners.forEach((listener) => {
     try {
@@ -127,15 +138,15 @@ export async function getWalletTransactions(): Promise<WalletTransaction[]> {
               const f = doc.fields || {};
               const isCredit = f.type?.stringValue === 'credit';
               const amtNum = f.amount?.doubleValue ?? f.amount?.integerValue ?? 0;
-              // Clean floating-point precision (e.g. 0.44999999999999996 -> 0.45)
-              const cleanNum = Number(amtNum.toFixed(2));
+              const txCurrency = String(f.currency?.stringValue || '').toUpperCase();
+              const cleanNum = Number(Number(amtNum).toFixed(2));
               let formattedAmt: string;
               if (isUSD) {
-                // If amount is small (<2) or has decimals, it was originally USD
-                const usdVal = cleanNum < 2 ? cleanNum : Number((cleanNum * 0.012).toFixed(2));
+                const usdVal = txCurrency === 'USD' ? cleanNum : Number((cleanNum * 0.012).toFixed(2));
                 formattedAmt = usdVal % 1 === 0 ? usdVal.toFixed(0) : usdVal.toFixed(2);
               } else {
-                formattedAmt = cleanNum % 1 === 0 ? cleanNum.toFixed(0) : cleanNum.toFixed(2);
+                const inrVal = txCurrency === 'USD' ? Math.round(cleanNum / 0.012) : Math.round(cleanNum);
+                formattedAmt = inrVal.toLocaleString('en-IN');
               }
               return {
                 id: doc.name?.split('/').pop() || String(Math.random()),
@@ -279,7 +290,28 @@ export async function rechargeWallet(
  * - If consultationId is passed: calls live /api/deduct-minute
  * - Otherwise: calls live /api/deduct-service-wallet or patches Firestore
  */
-export async function deductWalletBalance(
+export function deductWalletBalance(
+  amount: number,
+  description?: string,
+  astrologerName?: string,
+  consultationId?: string,
+  extraOptions?: {
+    serviceId?: string;
+    serviceType?: 'report' | 'guide' | 'consultation';
+    details?: any;
+    displayAmount?: string;
+  }
+): Promise<{
+  success: boolean;
+  newBalance: number;
+  reportContent?: string;
+  error?: string;
+  isDepleted?: boolean;
+}> {
+  return withWalletLock(() => executeDeductWalletBalance(amount, description, astrologerName, consultationId, extraOptions));
+}
+
+async function executeDeductWalletBalance(
   amount: number,
   description?: string,
   astrologerName?: string,
@@ -404,4 +436,60 @@ export async function deductWalletBalance(
   } catch (err: any) {
     return { success: false, newBalance: 0, error: err.message || 'Deduction failed' };
   }
+}
+
+/**
+ * Refunds a failed or aborted wallet deduction cleanly and notifies listeners.
+ */
+export function refundWalletBalance(
+  amount: number,
+  description: string = 'Consultation Refund (Failed Request)'
+): Promise<{ success: boolean; newBalance: number }> {
+  return withWalletLock(async () => {
+    try {
+      const curBal = await getWalletBalance();
+      const restoredBal = Number((curBal + Math.max(0, amount)).toFixed(2));
+      const storedAuth = await AsyncStorage.getItem('astroparihar_auth_user');
+      const parsedUser = storedAuth ? JSON.parse(storedAuth) : null;
+      const uid = parsedUser?.uid || parsedUser?.phone;
+
+      if (uid) {
+        await fetch(
+          `${FIRESTORE_BASE_URL}/users/${encodeURIComponent(uid)}?updateMask.fieldPaths=walletBalance&key=${FIREBASE_API_KEY}`,
+          {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              fields: {
+                walletBalance: { doubleValue: restoredBal },
+              },
+            }),
+          }
+        ).catch(() => {});
+
+        await fetch(
+          `${FIRESTORE_BASE_URL}/users/${encodeURIComponent(uid)}/wallet_transactions?key=${FIREBASE_API_KEY}`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              fields: {
+                amount: { doubleValue: amount },
+                type: { stringValue: 'credit' },
+                description: { stringValue: description },
+                status: { stringValue: 'refunded' },
+                date: { stringValue: new Date().toISOString() },
+              },
+            }),
+          }
+        ).catch(() => {});
+      }
+
+      await AsyncStorage.setItem(STORAGE_KEY_BALANCE, String(restoredBal));
+      notifyBalance(restoredBal);
+      return { success: true, newBalance: restoredBal };
+    } catch {
+      return { success: false, newBalance: 0 };
+    }
+  });
 }

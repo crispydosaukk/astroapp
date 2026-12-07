@@ -16,6 +16,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { StatusBar } from 'expo-status-bar';
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  Keyboard,
   KeyboardAvoidingView,
   Linking,
   Platform,
@@ -37,6 +38,7 @@ import { AppColors, withAlpha } from '@/theme/colors';
 import { AppLanguage, useLanguageStore } from '@/theme/languageStore';
 import { useThemeColors } from '@/theme/themeStore';
 import { useAppScreensCmsStore } from '@/services/appScreensCmsStore';
+import { useOtpAutoFetch } from '@/services/otpAutoFillService';
 
 const LANG_CODE_MAP: Record<AppLanguage, string> = {
   English: 'EN',
@@ -91,6 +93,7 @@ export default function AstrologerLoginScreen() {
   const [errorType, setErrorType] = useState<ErrorType>(null);
   const [applicationStatus, setApplicationStatus] = useState('');
   const [timer, setTimer] = useState(0);
+  const [otpAutoFetchKey, setOtpAutoFetchKey] = useState(0);
   const [showSuccessPopup, setShowSuccessPopup] = useState(false);
   const [astrologerName, setAstrologerName] = useState('Acharya');
   const [verifiedAstrologerId, setVerifiedAstrologerId] = useState<string | null>(null);
@@ -121,6 +124,21 @@ export default function AstrologerLoginScreen() {
   const otpDigits = otp.map((d) => d.replace(/\D/g, '')).join('');
   const isOtpReady = otpDigits.length === 4;
   const fullPhoneNumber = `${selectedCountry.code}${cleanDigits}`;
+
+  const { isListening: isOtpListening, autoFilled: isOtpAutoFilled } = useOtpAutoFetch({
+    enabled: step === 'otp',
+    preferredLength: 4,
+    resetKey: otpAutoFetchKey,
+    onOtpReceived: (code) => {
+      const chars = code.replace(/\D/g, '').slice(0, 4).split('');
+      if (chars.length === 4) {
+        setOtp([chars[0], chars[1], chars[2], chars[3]]);
+        setError('');
+        setErrorType(null);
+        Keyboard.dismiss();
+      }
+    },
+  });
 
   const checkLocalApplications = async (digits: string) => {
     try {
@@ -167,6 +185,9 @@ export default function AstrologerLoginScreen() {
         setStep('otp');
         setOtp(['', '', '', '']);
         setTimer(30);
+        if (isResend) {
+          setOtpAutoFetchKey((k) => k + 1);
+        }
         showSnackBar(
           data.isTest
             ? 'OTP sent to your registered mobile (Test OTP: 1234)'
@@ -1029,6 +1050,7 @@ export default function AstrologerLoginScreen() {
                       onKeyPress={({ nativeEvent }) => handleOtpKeyPress(i, nativeEvent.key)}
                       keyboardType="number-pad"
                       autoComplete="sms-otp"
+                      importantForAutofill="yes"
                       textContentType="oneTimeCode"
                       maxLength={4}
                       selectTextOnFocus
@@ -1043,6 +1065,33 @@ export default function AstrologerLoginScreen() {
                     />
                   ))}
                 </View>
+
+                {(isOtpAutoFilled || isOtpListening) && (
+                  <View
+                    style={{
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      marginTop: 10,
+                    }}
+                  >
+                    <AppIcon
+                      name={isOtpAutoFilled ? 'check_circle' : 'sms'}
+                      size={14}
+                      color={isOtpAutoFilled ? '#16A34A' : colors.goldAccent}
+                    />
+                    <Text
+                      style={{
+                        color: isOtpAutoFilled ? '#16A34A' : colors.textSecondary,
+                        fontSize: 12,
+                        fontWeight: '600',
+                        marginLeft: 6,
+                      }}
+                    >
+                      {isOtpAutoFilled ? 'OTP auto-filled from SMS' : 'Auto-detecting SMS OTP...'}
+                    </Text>
+                  </View>
+                )}
 
                 {error ? (
                   <View
