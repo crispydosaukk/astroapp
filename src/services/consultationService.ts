@@ -747,4 +747,143 @@ export async function fetchCustomerConsultations(
   return results;
 }
 
+/**
+ * 14. Fetch real customer reviews for an astrologer from Firestore (`astrologer_reviews` / `reviews`)
+ */
+export async function fetchAstrologerReviews(astrologerId: string): Promise<{
+  reviews: Array<{ id: string; userName: string; comment: string; rating: number; createdAt: string }>;
+  averageRating: number;
+  reviewsCount: number;
+}> {
+  if (!astrologerId) return { reviews: [], averageRating: 0, reviewsCount: 0 };
+  const collected: Array<{ id: string; userName: string; comment: string; rating: number; createdAt: string }> = [];
+  const seen = new Set<string>();
+
+  for (const collectionId of ['astrologer_reviews', 'reviews']) {
+    try {
+      const queryBody = {
+        structuredQuery: {
+          from: [{ collectionId }],
+          where: {
+            fieldFilter: {
+              field: { fieldPath: 'astrologerId' },
+              op: 'EQUAL',
+              value: { stringValue: astrologerId },
+            },
+          },
+          limit: 30,
+        },
+      };
+      const res = await fetch(`${FIRESTORE_BASE_URL}:runQuery?key=${FIREBASE_API_KEY}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(queryBody),
+      });
+      if (res.ok) {
+        const rows = await res.json();
+        if (Array.isArray(rows)) {
+          for (const r of rows) {
+            if (!r.document) continue;
+            const d = parseFirestoreDoc(r.document);
+            const id = String(d.id || r.document.name?.split('/').pop() || Math.random());
+            if (seen.has(id)) continue;
+            seen.add(id);
+            const comment = String(d.comment || d.review || d.feedback || d.message || '').trim();
+            const ratingVal = Number(d.rating || d.stars || 5);
+            if (comment || ratingVal > 0) {
+              collected.push({
+                id,
+                userName: String(d.userName || d.customerName || d.author || 'Seeker'),
+                comment,
+                rating: Math.max(1, Math.min(5, ratingVal)),
+                createdAt: String(d.createdAt || d.updatedAt || ''),
+              });
+            }
+          }
+        }
+      }
+    } catch {}
+  }
+
+  collected.sort((a, b) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime());
+  const reviewsCount = collected.length;
+  const averageRating =
+    reviewsCount > 0
+      ? Number((collected.reduce((acc, item) => acc + item.rating, 0) / reviewsCount).toFixed(1))
+      : 0;
+  return { reviews: collected, averageRating, reviewsCount };
+}
+
+/**
+ * 15. Fetch payout / withdrawal requests for an astrologer from Firestore (`payout_requests`)
+ */
+export async function fetchAstrologerPayouts(
+  astrologerId: string
+): Promise<Array<Record<string, any>>> {
+  if (!astrologerId) return [];
+  try {
+    const queryBody = {
+      structuredQuery: {
+        from: [{ collectionId: 'payout_requests' }],
+        where: {
+          fieldFilter: {
+            field: { fieldPath: 'astrologerId' },
+            op: 'EQUAL',
+            value: { stringValue: astrologerId },
+          },
+        },
+        limit: 40,
+      },
+    };
+    const res = await fetch(`${FIRESTORE_BASE_URL}:runQuery?key=${FIREBASE_API_KEY}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(queryBody),
+    });
+    if (!res.ok) return [];
+    const rows = await res.json();
+    if (!Array.isArray(rows)) return [];
+    const docs = rows.filter((r) => r.document).map((r) => parseFirestoreDoc(r.document));
+    docs.sort((a, b) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime());
+    return docs;
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * 16. Submit a real withdrawal request to Firestore (`payout_requests`)
+ */
+export async function createAstrologerWithdrawalRequest(params: {
+  astrologerId: string;
+  astrologerName: string;
+  amount: number;
+}): Promise<boolean> {
+  if (!params.astrologerId || params.amount <= 0) return false;
+  const docId = `payout_${params.astrologerId}_${Date.now()}`;
+  const createdAt = new Date().toISOString();
+  try {
+    const res = await fetch(
+      `${FIRESTORE_BASE_URL}/payout_requests?documentId=${encodeURIComponent(docId)}&key=${FIREBASE_API_KEY}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          fields: {
+            id: { stringValue: docId },
+            astrologerId: { stringValue: params.astrologerId },
+            astrologerName: { stringValue: params.astrologerName },
+            amount: { doubleValue: Number(params.amount) },
+            status: { stringValue: 'pending' },
+            createdAt: { stringValue: createdAt },
+          },
+        }),
+      }
+    );
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
 

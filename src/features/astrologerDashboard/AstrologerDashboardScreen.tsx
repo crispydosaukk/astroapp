@@ -18,6 +18,7 @@ import {
   Platform,
   Pressable,
   ScrollView,
+  Share,
   StyleSheet,
   View,
 } from 'react-native';
@@ -34,9 +35,12 @@ import { AppRoutes, go } from '@/navigation/routes';
 import {
   acceptConsultationCall,
   completeConsultationBooking,
+  createAstrologerWithdrawalRequest,
   declineConsultationCall,
   fetchAstrologerConsultations,
+  fetchAstrologerPayouts,
   fetchAstrologerProfileFromFirestore,
+  fetchAstrologerReviews,
   fetchCustomerProfileAndReports,
   saveAstrologerProfileToFirestore,
 } from '@/services/consultationService';
@@ -76,40 +80,43 @@ export default function AstrologerDashboardScreen() {
   const [activeTab, setActiveTab] = useState<MainTab>('overview');
   const [consultSubTab, setConsultSubTab] = useState<ConsultSubTab>('requests');
 
-  // Astrologer Session & Firestore Profile State
-  const [currentId, setCurrentId] = useState<string>('astro_verified');
-  const [astrologerName, setAstrologerName] = useState<string>('Acharya Vishwanath');
-  const [email, setEmail] = useState<string>('acharya@astroparihar.com');
-  const [phone, setPhone] = useState<string>('+91 9876543210');
+  // Astrologer Session & Firestore Profile State (hydrated strictly from real session + Firestore)
+  const [currentId, setCurrentId] = useState<string>('');
+  const [astrologerName, setAstrologerName] = useState<string>('Astrologer');
+  const [email, setEmail] = useState<string>('');
+  const [phone, setPhone] = useState<string>('');
   const [isOnline, setIsOnline] = useState<boolean>(false);
-  const [showOnWebsite, setShowOnWebsite] = useState<boolean>(true);
+  const [showOnWebsite, setShowOnWebsite] = useState<boolean>(false);
 
   // Probation & Full-Time Approval States
   const [astrologerStatus, setAstrologerStatus] = useState<'full_time' | 'probation' | 'active'>('probation');
   const [isFullTimeApproved, setIsFullTimeApproved] = useState<boolean>(false);
-  const [probationMonths, setProbationMonths] = useState<number>(3);
-  const [daysRemaining, setDaysRemaining] = useState<number>(18);
+  const [probationMonths, setProbationMonths] = useState<number>(Number(cms.defaultProbationMonths || 3));
+  const [daysRemaining, setDaysRemaining] = useState<number>(0);
   const [isProbationExpired, setIsProbationExpired] = useState<boolean>(false);
-  const [consultationsCompleted, setConsultationsCompleted] = useState<number>(18);
-  const [consultationTarget] = useState<number>(25);
-  const [rating, setRating] = useState<number>(4.9);
-  const [reviewsCount, setReviewsCount] = useState<number>(248);
+  const [consultationsCompleted, setConsultationsCompleted] = useState<number>(0);
+  const [consultationTarget, setConsultationTarget] = useState<number>(Number(cms.defaultProbationTarget || 25));
+  const [rating, setRating] = useState<number>(0);
+  const [reviewsCount, setReviewsCount] = useState<number>(0);
+  const [reviewsList, setReviewsList] = useState<
+    Array<{ id: string; userName: string; comment: string; rating: number; createdAt: string }>
+  >([]);
+  const [payoutsList, setPayoutsList] = useState<Array<Record<string, any>>>([]);
+  const [withdrawing, setWithdrawing] = useState<boolean>(false);
   const [requestSent, setRequestSent] = useState<boolean>(false);
 
   // Profile & Directory Fields
-  const [aboutBio, setAboutBio] = useState<string>(
-    'Experienced Vedic Jyotish practitioner offering authentic Kundali readings, Dasha analysis, and Sattvic Parihar remedies.'
-  );
-  const [specialties, setSpecialties] = useState<string>('Vedic Jyotish, Kundali Milan, Prashna');
-  const [languagesText, setLanguagesText] = useState<string>('Hindi, English, Sanskrit');
-  const [experienceText, setExperienceText] = useState<string>('12+ Years');
+  const [aboutBio, setAboutBio] = useState<string>('');
+  const [specialties, setSpecialties] = useState<string>('');
+  const [languagesText, setLanguagesText] = useState<string>('');
+  const [experienceText, setExperienceText] = useState<string>('');
   const [pricePerMin, setPricePerMin] = useState<number>(25);
   const [avatarUrl, setAvatarUrl] = useState<string>('');
-  const [city, setCity] = useState<string>('Varanasi, Uttar Pradesh, India');
+  const [city, setCity] = useState<string>('');
   const [phoneType, setPhoneType] = useState<string>('Android');
-  const [education, setEducation] = useState<string>('M.A. Jyotish Shastra, Banaras Hindu University');
-  const [certifications, setCertifications] = useState<string>('Jyotish Acharya, KP Astrology Certified');
-  const [dailyHours, setDailyHours] = useState<string>('6 Hours');
+  const [education, setEducation] = useState<string>('');
+  const [certifications, setCertifications] = useState<string>('');
+  const [dailyHours, setDailyHours] = useState<string>('');
   const [workingElsewhere, setWorkingElsewhere] = useState<string>('No');
   const [isSavingProfile, setIsSavingProfile] = useState<boolean>(false);
   const [showSkillPicker, setShowSkillPicker] = useState<boolean>(false);
@@ -183,41 +190,55 @@ export default function AstrologerDashboardScreen() {
         return;
       }
       const session = JSON.parse(raw);
-      const targetId = session.id || 'astro_verified';
+      const targetId = session.id || '';
+      if (!targetId) {
+        go(AppRoutes.astrologerLoginScreen);
+        return;
+      }
       setCurrentId(targetId);
-      setAstrologerName(session.name || 'Acharya');
+      setAstrologerName(session.name || 'Astrologer');
       setPhone(session.phone || '');
-      setEmail(session.email || 'acharya@astroparihar.com');
+      setEmail(session.email || '');
       if (session.specialisation) setSpecialties(session.specialisation);
       if (session.experience) setExperienceText(String(session.experience));
-      if (session.languages) {
+      if (session.languages && (!Array.isArray(session.languages) || session.languages.length > 0)) {
         setLanguagesText(
           Array.isArray(session.languages) ? session.languages.join(', ') : String(session.languages)
         );
       }
       if (session.bio) setAboutBio(session.bio);
+      if (session.city) setCity(session.city);
       if (typeof session.isOnline === 'boolean') setIsOnline(session.isOnline);
       if (typeof session.showOnWebsite === 'boolean') setShowOnWebsite(session.showOnWebsite);
 
-      // Fetch live profile from Firestore (`astrologers/{id}` or `candidates/{id}`)
-      const remoteData = await fetchAstrologerProfileFromFirestore(targetId);
+      // Fetch live profile, reviews, and payout requests concurrently from Firestore
+      const [remoteData, revResult, payouts] = await Promise.all([
+        fetchAstrologerProfileFromFirestore(targetId),
+        fetchAstrologerReviews(targetId),
+        fetchAstrologerPayouts(targetId),
+      ]);
+
+      setPayoutsList(payouts);
+      setReviewsList(revResult.reviews);
+
       if (remoteData) {
         const blocked = await evaluateRemoteRestriction(remoteData);
         if (blocked) return;
         if (remoteData.name) setAstrologerName(remoteData.name);
         if (remoteData.email) setEmail(remoteData.email);
+        if (remoteData.phone) setPhone(String(remoteData.phone));
         if (typeof remoteData.isOnline === 'boolean') setIsOnline(remoteData.isOnline);
         if (remoteData.showOnWebsite !== undefined || remoteData.isPublished !== undefined) {
           setShowOnWebsite(Boolean(remoteData.showOnWebsite || remoteData.isPublished));
         }
-        if (remoteData.about || remoteData.bio) {
-          setAboutBio(remoteData.about || remoteData.bio);
+        if (remoteData.about || remoteData.bio || remoteData.applicationData?.bio) {
+          setAboutBio(remoteData.about || remoteData.bio || remoteData.applicationData?.bio);
         }
         const skillsStr = Array.isArray(remoteData.skills)
           ? remoteData.skills.join(', ')
           : Array.isArray(remoteData.specialisations)
           ? remoteData.specialisations.join(', ')
-          : remoteData.skills || remoteData.speciality;
+          : remoteData.skills || remoteData.specialisation || remoteData.speciality;
         if (skillsStr) setSpecialties(skillsStr);
 
         const langsStr = Array.isArray(remoteData.languages)
@@ -230,24 +251,24 @@ export default function AstrologerDashboardScreen() {
         } else if (remoteData.experience) {
           setExperienceText(String(remoteData.experience));
         }
-        if (remoteData.amount || remoteData.pricePerMin) {
-          setPricePerMin(Number(remoteData.amount || remoteData.pricePerMin || 25));
+        if (remoteData.amount !== undefined || remoteData.pricePerMin !== undefined) {
+          setPricePerMin(Number(remoteData.amount ?? remoteData.pricePerMin ?? 25));
         }
         if (remoteData.profileImageUrl || remoteData.avatar) {
           setAvatarUrl(remoteData.profileImageUrl || remoteData.avatar);
         }
         if (remoteData.city) setCity(remoteData.city);
-        if (remoteData.education) setEducation(remoteData.education);
-        if (remoteData.certifications) {
-          setCertifications(
-            Array.isArray(remoteData.certifications)
-              ? remoteData.certifications.join(', ')
-              : String(remoteData.certifications)
-          );
+        if (remoteData.education || remoteData.learningBackground) {
+          setEducation(remoteData.education || remoteData.learningBackground);
         }
-        if (remoteData.dailyHours) setDailyHours(remoteData.dailyHours);
-        if (remoteData.workingElsewhere) setWorkingElsewhere(remoteData.workingElsewhere);
-        if (remoteData.phoneType) setPhoneType(remoteData.phoneType);
+        if (remoteData.certifications || remoteData.courseDetails) {
+          const certVal = remoteData.certifications || remoteData.courseDetails;
+          setCertifications(Array.isArray(certVal) ? certVal.join(', ') : String(certVal));
+        }
+        if (remoteData.dailyHours) setDailyHours(String(remoteData.dailyHours));
+        if (remoteData.workingElsewhere) setWorkingElsewhere(String(remoteData.workingElsewhere));
+        if (remoteData.phoneType) setPhoneType(String(remoteData.phoneType));
+        if (remoteData.fullTimeApprovalRequested) setRequestSent(true);
 
         const status = String(remoteData.status || remoteData.lifecycleStatus || 'probation').toLowerCase();
         const fullTime = Boolean(
@@ -255,26 +276,43 @@ export default function AstrologerDashboardScreen() {
         );
         setAstrologerStatus(fullTime ? 'full_time' : 'probation');
         setIsFullTimeApproved(fullTime);
-        if (remoteData.probationMonths) setProbationMonths(Number(remoteData.probationMonths));
 
-        if (remoteData.probationEndDate) {
-          const end = new Date(remoteData.probationEndDate);
-          const diff = Math.ceil((end.getTime() - Date.now()) / (1000 * 60 * 60 * 24));
-          setDaysRemaining(Math.max(0, Math.min(90, diff)));
-          if (diff <= 0 && !fullTime && status === 'probation') {
-            setIsProbationExpired(true);
-            setIsOnline(false);
-          }
+        const pMonths = Number(remoteData.probationMonths || cms.defaultProbationMonths || 3);
+        setProbationMonths(pMonths);
+        if (remoteData.probationTarget) {
+          setConsultationTarget(Number(remoteData.probationTarget));
         }
+
+        const startIso = remoteData.appliedAt || remoteData.createdAt || remoteData.updatedAt;
+        const startDate = startIso ? new Date(startIso) : new Date();
+        const endDate = remoteData.probationEndDate
+          ? new Date(remoteData.probationEndDate)
+          : new Date(startDate.getTime() + pMonths * 30 * 24 * 60 * 60 * 1000);
+        const diffDays = Math.ceil((endDate.getTime() - Date.now()) / (1000 * 60 * 60 * 24));
+        setDaysRemaining(Math.max(0, diffDays));
+        if (diffDays <= 0 && !fullTime && status === 'probation') {
+          setIsProbationExpired(true);
+          setIsOnline(false);
+        } else {
+          setIsProbationExpired(false);
+        }
+
         if (remoteData.consultationsCount !== undefined) {
           setConsultationsCompleted(Number(remoteData.consultationsCount));
+        } else if (remoteData.consultations !== undefined) {
+          setConsultationsCompleted(Number(remoteData.consultations));
         }
-        if (remoteData.rating !== undefined) {
-          setRating(Number(remoteData.rating));
+
+        if (revResult.reviewsCount > 0) {
+          setRating(revResult.averageRating);
+          setReviewsCount(revResult.reviewsCount);
+        } else {
+          setRating(Number(remoteData.rating || 0));
+          setReviewsCount(Number(remoteData.reviewsCount || remoteData.reviews || 0));
         }
-        if (remoteData.reviewsCount !== undefined) {
-          setReviewsCount(Number(remoteData.reviewsCount));
-        }
+      } else if (revResult.reviewsCount > 0) {
+        setRating(revResult.averageRating);
+        setReviewsCount(revResult.reviewsCount);
       }
     } catch (err) {
       console.warn('loadAstrologerData error:', err);
@@ -285,15 +323,7 @@ export default function AstrologerDashboardScreen() {
   const refreshConsultations = useCallback(async (idToQuery: string) => {
     if (!idToQuery) return;
     const docs = await fetchAstrologerConsultations(idToQuery);
-    setConsultations((prev) => {
-      // Preserve any locally simulated test calls alongside live Firestore docs
-      const localMocks = prev.filter((item) => item.isLocalSimulation);
-      const merged = [...docs];
-      localMocks.forEach((m) => {
-        if (!merged.some((d) => d.id === m.id)) merged.unshift(m);
-      });
-      return merged;
-    });
+    setConsultations(docs);
     setLoadingConsultations(false);
   }, []);
 
@@ -334,7 +364,7 @@ export default function AstrologerDashboardScreen() {
     return () => clearInterval(id);
   }, [activeCallSession]);
 
-  // Derived Consultation Lists (matching website `consultations/page.tsx`)
+  // Derived Consultation & Earnings Metrics (100% Real Computed Values)
   const incomingRequests = consultations.filter((c) => c.status === 'pending');
   const activeSessions = consultations.filter((c) => c.status === 'active');
   const historySessions = consultations.filter(
@@ -345,10 +375,33 @@ export default function AstrologerDashboardScreen() {
       c.status === 'cancelled'
   );
   const completedTransactions = consultations.filter((c) => c.status === 'completed');
+  const completedConsultationsCount = Math.max(consultationsCompleted, completedTransactions.length);
   const totalEarnings = completedTransactions.reduce(
-    (sum, item) => sum + (Number(item.price) || pricePerMin * 10),
+    (sum, item) => sum + (Number(item.price) || pricePerMin * (Number(item.duration) || 10)),
     0
   );
+  const todayStr = new Date().toDateString();
+  const todayCompleted = completedTransactions.filter((item) => {
+    const dt = item.completedAt || item.createdAt || item.date;
+    return dt ? new Date(dt).toDateString() === todayStr : false;
+  });
+  const todayEarnings = todayCompleted.reduce(
+    (sum, item) => sum + (Number(item.price) || pricePerMin * (Number(item.duration) || 10)),
+    0
+  );
+  const totalWithdrawnOrPending = payoutsList
+    .filter((p) => p.status !== 'rejected' && p.status !== 'failed')
+    .reduce((sum, p) => sum + (Number(p.amount) || 0), 0);
+  const availableBalance = Math.max(0, totalEarnings - totalWithdrawnOrPending);
+  const nextPayoutDateStr = (() => {
+    const now = new Date();
+    const firstNextMonth = new Date(now.getFullYear(), now.getMonth() + 1, 1);
+    return firstNextMonth.toLocaleDateString('en-GB', {
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric',
+    });
+  })();
 
   /* ==================== HANDLERS ==================== */
   const handleToggleOnline = async (nextVal: boolean) => {
@@ -413,7 +466,7 @@ export default function AstrologerDashboardScreen() {
         speciality: skillsArray[0] || 'Vedic Jyotish',
         languages: langsArray,
         experience: experienceText,
-        experienceYears: parseInt(experienceText.replace(/[^0-9]/g, ''), 10) || 12,
+        experienceYears: parseInt(experienceText.replace(/[^0-9]/g, ''), 10) || 0,
         amount: Number(pricePerMin) || 25,
         pricePerMin: Number(pricePerMin) || 25,
         profileImageUrl: avatarUrl,
@@ -561,60 +614,57 @@ export default function AstrologerDashboardScreen() {
         await fetchCustomerProfileAndReports(sessionItem.customerId);
       setCustomerDetails(
         cDet || {
-          name: sessionItem.customerName || 'Aarav Sharma',
-          dob: sessionItem.customerDob || '14 Aug 1994 • 09:42 AM',
-          phone: sessionItem.customerPhone || '+91 98450 11223',
-          email: 'seeker@astroparihar.com',
-          place: 'Bengaluru, Karnataka',
+          name: sessionItem.customerName || 'Customer',
+          dob: sessionItem.customerDob || 'Not provided',
+          phone: sessionItem.customerPhone || '',
+          email: '',
+          place: '',
         }
       );
-      setCustomerReports(
-        cReps.length > 0
-          ? cReps
-          : sessionItem.sampleReports || [
-              {
-                id: 'rep_101',
-                type: 'Brihat Parashari Kundli & Dasha Report',
-                details: { dob: '14 Aug 1994', time: '09:42 AM', place: 'Bengaluru' },
-                reportContent: JSON.stringify({
-                  recommendationTitle: 'Primary Parihar & Dasha Synthesis',
-                  recommendationName: 'Shani-Rahu Shanti & Neelam Trial Advisory',
-                  timing: 'Saturday Evening during Shani Hora (06:15 PM - 07:15 PM)',
-                  materials: 'Sesame oil Lamp (Til Taila Deepam), Blue Aparajita flowers, Hanford',
-                  astrologicalAnalysis:
-                    'Simha Lagna with Kumbha Rashi. Current Rahu Mahadasha and Shani Antardasha indicates 10th house career restructuring followed by strong elevation after November.',
-                  procedure:
-                    'Chant Dasharatha कृत Shani Stotram 11 times on Saturdays and offer Anna Daan to elderly seekers.',
-                }),
-              },
-            ]
-      );
+      setCustomerReports(cReps);
       setLoadingCustomerData(false);
     }
   };
 
-  // Simulate an incoming customer request so astrologer can test live call & report drawer anytime
-  const handleSimulateIncomingRequest = () => {
-    const simId = `sim_call_${Date.now()}`;
-    const simulatedReq = {
-      id: simId,
-      astrologerId: currentId,
-      astrologerName,
-      customerId: 'cust_demo_108',
-      customerName: 'Aarav Sharma',
-      customerPhone: '+91 98450 11223',
-      customerDob: '14 Aug 1994 • 09:42 AM • Bengaluru',
-      roomID: `room_${Math.floor(100000 + Math.random() * 900000)}`,
-      type: 'video',
-      duration: 15,
-      price: pricePerMin * 15,
-      status: 'pending',
-      createdAt: new Date().toISOString(),
-      isLocalSimulation: true,
-    };
-    setConsultations((prev) => [simulatedReq, ...prev]);
-    setConsultSubTab('requests');
-    showSnackBar('🔔 Incoming Video Consultation Request from Aarav Sharma!');
+  const handleExportStatement = async () => {
+    const header = `AstroParihar Earnings Statement — ${astrologerName}`;
+    const summary = `Available Balance: ₹${availableBalance.toLocaleString()} | Total Earned: ₹${totalEarnings.toLocaleString()} | Completed Calls: ${completedTransactions.length}`;
+    const lines = completedTransactions.slice(0, 25).map(
+      (txn) =>
+        `• ${String(txn.id || 'TXN').slice(0, 9).toUpperCase()} | ${txn.customerName || 'Customer'} | ₹${txn.price || 0} | ${txn.date || txn.createdAt || ''}`
+    );
+    const bodyText = [header, summary, '', ...(lines.length ? lines : ['No completed transactions recorded yet.'])].join('\n');
+    try {
+      await Share.share({ message: bodyText, title: header });
+    } catch {
+      showSnackBar('Unable to open statement share sheet.');
+    }
+  };
+
+  const handleConfirmWithdrawal = async () => {
+    if (availableBalance <= 0) {
+      setShowWithdrawModal(false);
+      showSnackBar('No available balance to withdraw yet.', AppColors.error);
+      return;
+    }
+    setWithdrawing(true);
+    try {
+      const ok = await createAstrologerWithdrawalRequest({
+        astrologerId: currentId,
+        astrologerName,
+        amount: availableBalance,
+      });
+      if (ok) {
+        const updatedPayouts = await fetchAstrologerPayouts(currentId);
+        setPayoutsList(updatedPayouts);
+        setShowWithdrawModal(false);
+        showSnackBar('Withdrawal request submitted to Accounts department!');
+      } else {
+        showSnackBar('Could not submit withdrawal request right now.', AppColors.error);
+      }
+    } finally {
+      setWithdrawing(false);
+    }
   };
 
   const confirmSignOut = async () => {
@@ -956,7 +1006,7 @@ export default function AstrologerDashboardScreen() {
                         fontWeight: '800',
                       }}
                     >
-                      Probation Period Concluded — Full-Time Approval Required
+                      {cms.probationExpiredTitle || 'Probation Period Concluded — Full-Time Approval Required'}
                     </Text>
                     <Text
                       style={{
@@ -965,16 +1015,26 @@ export default function AstrologerDashboardScreen() {
                         ...lh(12, 1.45),
                       }}
                     >
-                      Your {probationMonths}-month supervised probation period has concluded. Request Full-Time Approval from the Verification Committee to unlock live consultations.
+                      {(cms.probationExpiredDesc ||
+                        'Your {months}-month supervised probation period has concluded. Request Full-Time Approval from the Verification Committee to unlock live consultations.'
+                      ).replace(/\{months\}/g, String(probationMonths))}
                     </Text>
                   </View>
                 </View>
 
                 <ElevatedButton
-                  label={requestSent ? '✓ Approval Requested' : 'Request Full-Time Approval'}
+                  label={
+                    requestSent
+                      ? (cms.approvalRequestedBtn || '✓ Approval Requested')
+                      : (cms.requestApprovalBtn || 'Request Full-Time Approval')
+                  }
                   disabled={requestSent}
-                  onPress={() => {
+                  onPress={async () => {
                     setRequestSent(true);
+                    await saveAstrologerProfileToFirestore(currentId, {
+                      fullTimeApprovalRequested: true,
+                      fullTimeApprovalRequestedAt: new Date().toISOString(),
+                    });
                     showSnackBar(
                       'Full-Time Approval request dispatched to the Admin Verification Committee!'
                     );
@@ -1011,7 +1071,7 @@ export default function AstrologerDashboardScreen() {
                     <View style={{ marginLeft: 10, flex: 1 }}>
                       <View style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
                         <Text style={{ color: colors.textPrimary, fontSize: 13.5, fontWeight: '800' }}>
-                          {cms.probationBannerTitle || 'Supervised Probation Active'}
+                          {cms.probationBannerTitle || 'Probation Audit Track'}
                         </Text>
                         <View
                           style={{
@@ -1022,19 +1082,19 @@ export default function AstrologerDashboardScreen() {
                           }}
                         >
                           <Text style={{ color: colors.goldAccent, fontSize: 10, fontWeight: '800' }}>
-                            {daysRemaining} Days Left ({probationMonths}-Mo Trial)
+                            {`${daysRemaining} ${cms.probationDaysLeftSuffix || 'Days Left'} (${probationMonths}-Mo ${cms.probationTrialLabel || 'Trial'})`}
                           </Text>
                         </View>
                       </View>
                       <Text style={{ color: colors.textSecondary, fontSize: 11.5, marginTop: 2 }}>
-                        Trial Progress: {consultationsCompleted}/{consultationTarget} Consultations Completed
+                        {`${cms.probationProgressPrefix || 'Trial Progress:'} ${completedConsultationsCount}/${consultationTarget} ${cms.probationProgressSuffix || 'Consultations Completed'}`}
                       </Text>
                     </View>
                   </View>
                 </View>
                 <View style={{ marginTop: 10 }}>
                   <LinearProgress
-                    value={Math.min(1, consultationsCompleted / consultationTarget)}
+                    value={Math.min(1, completedConsultationsCount / Math.max(1, consultationTarget))}
                     height={6}
                     color={colors.goldAccent}
                     backgroundColor={colors.surfaceVariant}
@@ -1081,15 +1141,15 @@ export default function AstrologerDashboardScreen() {
                 <View style={{ flex: 1, marginRight: 12 }}>
                   <View style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
                     <Text style={{ color: '#F7EFE4', fontSize: 18, fontWeight: '800' }}>
-                      Welcome, {astrologerName}!
+                      {`${cms.welcomePrefix || 'Welcome,'} ${astrologerName}!`}
                     </Text>
                     <StatusBadge
                       status={isOnline ? 'online' : 'offline'}
-                      customLabel={isOnline ? (cms.onlineLabel || 'You are Online') : (cms.offlineLabel || 'You are Offline')}
+                      customLabel={isOnline ? (cms.onlineLabel || 'Online') : (cms.offlineLabel || 'Offline')}
                     />
                   </View>
                   <Text style={{ color: 'rgba(247,239,228,0.75)', fontSize: 12, marginTop: 4 }}>
-                    Toggle your live availability to receive audio & video calls from customers.
+                    {cms.welcomeSubtitle || 'Toggle your live availability to receive audio & video calls from customers.'}
                   </Text>
                 </View>
                 <Switch
@@ -1101,31 +1161,36 @@ export default function AstrologerDashboardScreen() {
               </View>
             </View>
 
-            {/* 3. 4-Card Performance Metrics Grid */}
+            {/* 3. 4-Card Performance Metrics Grid (100% Real Live Values) */}
             <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10 }}>
               {[
                 {
-                  label: "Today's Earnings",
-                  value: `₹${Math.max(1240, totalEarnings).toLocaleString()}`,
-                  trend: '+12% vs last week',
+                  label: cms.todayEarningsLabel || "Today's Earnings",
+                  value: `₹${todayEarnings.toLocaleString()}`,
+                  trend: `${todayCompleted.length} ${cms.todayCompletedSuffix || 'completed today'}`,
                   icon: 'currency_rupee',
                 },
                 {
-                  label: 'Active Queue',
+                  label: cms.activeQueueLabel || 'Active Queue',
                   value: String(incomingRequests.length + activeSessions.length),
-                  trend: isOnline ? 'Live & Listening' : 'Queue Paused',
+                  trend: isOnline
+                    ? (cms.queueListeningLabel || 'Live & Listening')
+                    : (cms.queuePausedLabel || 'Queue Paused'),
                   icon: 'forum',
                 },
                 {
-                  label: 'Total Consultations',
-                  value: String(Math.max(142, consultationsCompleted)),
-                  trend: '+18% this month',
+                  label: cms.totalConsultationsLabel || 'Total Consultations',
+                  value: String(completedConsultationsCount),
+                  trend: cms.allTimeCompletedLabel || 'All-time completed',
                   icon: 'people',
                 },
                 {
-                  label: 'Average Rating',
-                  value: `${rating} ★`,
-                  trend: `${reviewsCount} verified reviews`,
+                  label: cms.averageRatingLabel || 'Average Rating',
+                  value: reviewsCount > 0 && rating > 0 ? `${rating.toFixed(1)} ★` : '0.0 ★',
+                  trend:
+                    reviewsCount > 0
+                      ? `${reviewsCount} ${cms.verifiedReviewsSuffix || 'verified reviews'}`
+                      : (cms.noReviewsCountLabel || 'No reviews yet'),
                   icon: 'star',
                 },
               ].map((stat) => (
@@ -1170,15 +1235,20 @@ export default function AstrologerDashboardScreen() {
                 <View style={{ flex: 1, marginRight: 12 }}>
                   <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                     <Text style={{ color: colors.textPrimary, fontSize: 16, fontWeight: '800' }}>
-                      Website & App Directory Visibility
+                      {cms.directorySectionTitle || 'Website & App Directory Visibility'}
                     </Text>
                     <StatusBadge
                       status={showOnWebsite ? 'active' : 'offline'}
-                      customLabel={showOnWebsite ? '✓ Live on Directory' : 'Hidden'}
+                      customLabel={
+                        showOnWebsite
+                          ? (cms.directoryLiveBadge || '✓ Live on Directory')
+                          : (cms.directoryHiddenBadge || 'Hidden')
+                      }
                     />
                   </View>
                   <Text style={{ color: colors.textSecondary, marginTop: 4, ...lh(12, 1.4) }}>
-                    Control whether your profile is published to customers on the AstroParihar website & app directory.
+                    {cms.directorySectionSubtitle ||
+                      'Control whether your profile is published to customers on the AstroParihar website & app directory.'}
                   </Text>
                 </View>
                 <Switch
@@ -1191,14 +1261,17 @@ export default function AstrologerDashboardScreen() {
 
               {/* Quick Directory Bio & Attributes Editor */}
               <Text style={[styles.fieldLabel, { color: colors.textSecondary }]}>
-                About Me & Consultation Approach (Shown to Customers)
+                {cms.aboutFieldLabel || 'About Me & Consultation Approach (Shown to Customers)'}
               </Text>
               <TextInput
                 value={aboutBio}
                 onChangeText={setAboutBio}
                 multiline
                 numberOfLines={3}
-                placeholder="Share your astrological background, Vedic lineage, and how you guide clients..."
+                placeholder={
+                  cms.aboutFieldPlaceholder ||
+                  'Share your astrological background, Vedic lineage, and how you guide clients...'
+                }
                 placeholderTextColor={colors.textMuted}
                 style={[
                   styles.textArea,
@@ -1213,11 +1286,13 @@ export default function AstrologerDashboardScreen() {
               <View style={{ flexDirection: 'row', gap: 10 }}>
                 <View style={{ flex: 1 }}>
                   <Text style={[styles.fieldLabel, { color: colors.textSecondary }]}>
-                    Specialisations
+                    {cms.specialisationsFieldLabel || 'Specialisations'}
                   </Text>
                   <TextInput
                     value={specialties}
                     onChangeText={setSpecialties}
+                    placeholder="Vedic Jyotish, Kundali"
+                    placeholderTextColor={colors.textMuted}
                     style={[
                       styles.input,
                       {
@@ -1230,11 +1305,13 @@ export default function AstrologerDashboardScreen() {
                 </View>
                 <View style={{ flex: 1 }}>
                   <Text style={[styles.fieldLabel, { color: colors.textSecondary }]}>
-                    Languages Spoken
+                    {cms.languagesFieldLabel || 'Languages Spoken'}
                   </Text>
                   <TextInput
                     value={languagesText}
                     onChangeText={setLanguagesText}
+                    placeholder="Hindi, English"
+                    placeholderTextColor={colors.textMuted}
                     style={[
                       styles.input,
                       {
@@ -1250,11 +1327,13 @@ export default function AstrologerDashboardScreen() {
               <View style={{ flexDirection: 'row', gap: 10 }}>
                 <View style={{ flex: 1 }}>
                   <Text style={[styles.fieldLabel, { color: colors.textSecondary }]}>
-                    Experience Display
+                    {cms.experienceFieldLabel || 'Experience Display'}
                   </Text>
                   <TextInput
                     value={experienceText}
                     onChangeText={setExperienceText}
+                    placeholder="e.g. 5 Years"
+                    placeholderTextColor={colors.textMuted}
                     style={[
                       styles.input,
                       {
@@ -1267,7 +1346,7 @@ export default function AstrologerDashboardScreen() {
                 </View>
                 <View style={{ flex: 1 }}>
                   <Text style={[styles.fieldLabel, { color: colors.textSecondary }]}>
-                    Rate (₹ / min)
+                    {cms.rateFieldLabel || 'Rate (₹ / min)'}
                   </Text>
                   <TextInput
                     value={String(pricePerMin)}
@@ -1286,7 +1365,7 @@ export default function AstrologerDashboardScreen() {
               </View>
 
               <ElevatedButton
-                label={isSavingProfile ? (cms.savingProfileLabel || 'Saving Details...') : (cms.saveProfileButtonLabel || 'Save Profile & About Details')}
+                label={isSavingProfile ? (cms.savingProfileLabel || 'Saving Details...') : (cms.saveProfileButtonLabel || 'Save Profile & Directory Changes')}
                 loading={isSavingProfile}
                 icon="save"
                 onPress={handleSaveProfileDetails}
@@ -1295,7 +1374,7 @@ export default function AstrologerDashboardScreen() {
                 fontSize={13.5}
               />
 
-              {/* Customer Card Live Preview */}
+              {/* Customer Card Live Preview (Wrapped header prevents clipping on mobile) */}
               <View
                 style={[
                   styles.previewCard,
@@ -1305,7 +1384,15 @@ export default function AstrologerDashboardScreen() {
                   },
                 ]}
               >
-                <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+                <View
+                  style={{
+                    flexDirection: 'row',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    flexWrap: 'wrap',
+                    gap: 6,
+                  }}
+                >
                   <Text
                     style={{
                       color: colors.goldAccent,
@@ -1313,20 +1400,22 @@ export default function AstrologerDashboardScreen() {
                       fontWeight: '800',
                       textTransform: 'uppercase',
                       letterSpacing: 0.7,
+                      flexShrink: 1,
                     }}
                   >
-                    👁️ Customer Card Live Preview
+                    {`👁️ ${cms.previewHeaderTitle || 'Customer Card Live Preview'}`}
                   </Text>
                   <Text
                     style={{
                       color: showOnWebsite ? AppColors.success : colors.textMuted,
                       fontSize: 10.5,
                       fontWeight: '700',
+                      flexShrink: 1,
                     }}
                   >
                     {showOnWebsite
-                      ? (cms.directoryVisibleLabel || '● Active in customer directory')
-                      : (cms.directoryHiddenLabel || '○ Hidden from customers')}
+                      ? (cms.directoryVisibleLabel || 'Visible on Customer Directory')
+                      : (cms.directoryHiddenLabel || 'Hidden from Directory')}
                   </Text>
                 </View>
 
@@ -1414,7 +1503,7 @@ export default function AstrologerDashboardScreen() {
               </View>
             </View>
 
-            {/* 5. Recent Customer Reviews & Upcoming Sessions */}
+            {/* 5. Recent Customer Reviews (100% Real Firestore Reviews) */}
             <View
               style={[
                 styles.sectionCard,
@@ -1422,42 +1511,40 @@ export default function AstrologerDashboardScreen() {
               ]}
             >
               <Text style={{ color: colors.textPrimary, fontSize: 16, fontWeight: '800', marginBottom: 12 }}>
-                Recent Customer Reviews
+                {cms.reviewsSectionTitle || 'Recent Customer Reviews'}
               </Text>
-              {[
-                {
-                  user: 'Ananya Verma',
-                  comment:
-                    'Excellent consultation. Very accurate predictions on my Saturn Dasha and practical Sattvic remedies.',
-                },
-                {
-                  user: 'Rajeshwari Iyer',
-                  comment:
-                    'Detailed Ashtakoota and Navamsha marriage matching explanation. Brought immense peace of mind.',
-                },
-              ].map((rev, idx) => (
-                <View
-                  key={idx}
-                  style={{
-                    padding: 12,
-                    borderRadius: 12,
-                    backgroundColor: colors.surfaceVariant,
-                    marginBottom: idx === 0 ? 8 : 0,
-                  }}
-                >
-                  <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-                    <Text style={{ color: colors.textPrimary, fontSize: 13, fontWeight: '700' }}>
-                      {rev.user}
-                    </Text>
-                    <Text style={{ color: colors.goldAccent, fontSize: 12, fontWeight: '800' }}>
-                      ★★★★★
-                    </Text>
+              {reviewsList.length === 0 ? (
+                <Text style={{ color: colors.textMuted, fontSize: 12.5, lineHeight: 19 }}>
+                  {cms.noReviewsEmptyText ||
+                    'No customer reviews yet. Completed consultations with seeker feedback will appear here.'}
+                </Text>
+              ) : (
+                reviewsList.slice(0, 5).map((rev, idx) => (
+                  <View
+                    key={rev.id || idx}
+                    style={{
+                      padding: 12,
+                      borderRadius: 12,
+                      backgroundColor: colors.surfaceVariant,
+                      marginBottom: idx < Math.min(reviewsList.length, 5) - 1 ? 8 : 0,
+                    }}
+                  >
+                    <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+                      <Text style={{ color: colors.textPrimary, fontSize: 13, fontWeight: '700' }}>
+                        {rev.userName}
+                      </Text>
+                      <Text style={{ color: colors.goldAccent, fontSize: 12, fontWeight: '800' }}>
+                        {'★'.repeat(Math.max(1, Math.min(5, Math.round(rev.rating))))}
+                      </Text>
+                    </View>
+                    {rev.comment ? (
+                      <Text style={{ color: colors.textSecondary, fontSize: 12, marginTop: 4 }}>
+                        &ldquo;{rev.comment}&rdquo;
+                      </Text>
+                    ) : null}
                   </View>
-                  <Text style={{ color: colors.textSecondary, fontSize: 12, marginTop: 4 }}>
-                    &ldquo;{rev.comment}&rdquo;
-                  </Text>
-                </View>
-              ))}
+                ))
+              )}
             </View>
           </View>
         ) : null}
@@ -1467,41 +1554,13 @@ export default function AstrologerDashboardScreen() {
            ================================================================================= */}
         {activeTab === 'consultations' ? (
           <View style={{ gap: 14 }}>
-            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-              <View>
-                <Text style={{ color: colors.textPrimary, fontSize: 18, fontWeight: '800' }}>
-                  Live Customer Consultations
-                </Text>
-                <Text style={{ color: colors.textSecondary, fontSize: 12 }}>
-                  Synced with Firestore `consultations` collection
-                </Text>
-              </View>
-              <Pressable
-                testID="astrologerDashboard.simulateCallBtn"
-                onPress={handleSimulateIncomingRequest}
-                style={{
-                  flexDirection: 'row',
-                  alignItems: 'center',
-                  paddingHorizontal: 10,
-                  paddingVertical: 7,
-                  borderRadius: 10,
-                  backgroundColor: withAlpha(colors.goldAccent, 28),
-                  borderWidth: 1,
-                  borderColor: colors.goldAccent,
-                }}
-              >
-                <AppIcon name="ring_volume" size={14} color={colors.goldAccent} />
-                <Text
-                  style={{
-                    color: colors.isLight ? AppColors.primary : colors.goldAccent,
-                    fontSize: 11,
-                    fontWeight: '800',
-                    marginLeft: 5,
-                  }}
-                >
-                  Test Incoming Call
-                </Text>
-              </Pressable>
+            <View>
+              <Text style={{ color: colors.textPrimary, fontSize: 18, fontWeight: '800' }}>
+                {cms.consultsSectionTitle || 'Live Customer Consultations'}
+              </Text>
+              <Text style={{ color: colors.textSecondary, fontSize: 12 }}>
+                {cms.consultsSectionSubtitle || 'Synced in real time with customer bookings'}
+              </Text>
             </View>
 
             {/* Sub-Tabs: Incoming Requests | Active Sessions | History */}
@@ -1554,10 +1613,11 @@ export default function AstrologerDashboardScreen() {
                 >
                   <AppIcon name="schedule" size={38} color={colors.textMuted} />
                   <Text style={{ color: colors.textPrimary, fontSize: 15, fontWeight: '700', marginTop: 10 }}>
-                    No incoming requests at the moment
+                    {cms.noRequestsTitle || 'No incoming requests at the moment'}
                   </Text>
                   <Text style={{ color: colors.textSecondary, fontSize: 12.5, marginTop: 4, textAlign: 'center' }}>
-                    Stay online to receive live customer calls, or tap &ldquo;Test Incoming Call&rdquo; above to preview the live call & customer report room.
+                    {cms.noRequestsSubtitle ||
+                      'Stay online to receive live audio & video consultation requests from customers.'}
                   </Text>
                 </View>
               ) : (
@@ -1641,7 +1701,7 @@ export default function AstrologerDashboardScreen() {
                 >
                   <AppIcon name="forum" size={38} color={colors.textMuted} />
                   <Text style={{ color: colors.textPrimary, fontSize: 15, fontWeight: '700', marginTop: 10 }}>
-                    No active sessions currently
+                    {cms.noActiveSessionsTitle || 'No active sessions currently'}
                   </Text>
                 </View>
               ) : (
@@ -1701,7 +1761,7 @@ export default function AstrologerDashboardScreen() {
               >
                 <AppIcon name="history" size={38} color={colors.textMuted} />
                 <Text style={{ color: colors.textPrimary, fontSize: 15, fontWeight: '700', marginTop: 10 }}>
-                  Your consultation history will appear here
+                  {cms.noHistoryTitle || 'Your consultation history will appear here'}
                 </Text>
               </View>
             ) : (
@@ -1755,16 +1815,16 @@ export default function AstrologerDashboardScreen() {
         {activeTab === 'earnings' ? (
           <View style={{ gap: 14 }}>
             <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-              <View>
+              <View style={{ flex: 1, marginRight: 10 }}>
                 <Text style={{ color: colors.textPrimary, fontSize: 18, fontWeight: '800' }}>
-                  Earnings & Payouts
+                  {cms.earningsSectionTitle || 'Earnings & Payouts'}
                 </Text>
                 <Text style={{ color: colors.textSecondary, fontSize: 12 }}>
-                  Track your consultation revenue and manage withdrawals
+                  {cms.earningsSectionSubtitle || 'Track your consultation revenue and manage withdrawals'}
                 </Text>
               </View>
               <Pressable
-                onPress={() => showSnackBar('Statement PDF downloaded to device!')}
+                onPress={handleExportStatement}
                 style={{
                   flexDirection: 'row',
                   alignItems: 'center',
@@ -1774,14 +1834,14 @@ export default function AstrologerDashboardScreen() {
                   backgroundColor: colors.goldAccent,
                 }}
               >
-                <AppIcon name="download" size={15} color="#1A1A2E" />
+                <AppIcon name="share" size={15} color="#1A1A2E" />
                 <Text style={{ color: '#1A1A2E', fontSize: 11.5, fontWeight: '800', marginLeft: 5 }}>
-                  Statement
+                  {cms.statementBtnLabel || 'Statement'}
                 </Text>
               </Pressable>
             </View>
 
-            {/* 3 Summary Cards */}
+            {/* 3 Summary Cards (100% Real Balances & Dynamic Payout Date) */}
             <View
               style={[
                 styles.sectionCard,
@@ -1789,7 +1849,7 @@ export default function AstrologerDashboardScreen() {
               ]}
             >
               <Text style={{ color: colors.textSecondary, fontSize: 12, fontWeight: '700' }}>
-                Available Balance
+                {cms.availableBalanceLabel || 'Available Balance'}
               </Text>
               <Text
                 style={{
@@ -1799,11 +1859,12 @@ export default function AstrologerDashboardScreen() {
                   marginTop: 4,
                 }}
               >
-                ₹{totalEarnings.toLocaleString()}
+                ₹{availableBalance.toLocaleString()}
               </Text>
               <ElevatedButton
                 label={cms.withdrawButtonLabel || 'Withdraw Funds'}
                 icon="account_balance"
+                disabled={availableBalance <= 0}
                 onPress={() => setShowWithdrawModal(true)}
                 style={{ marginTop: 12 }}
                 paddingV={13}
@@ -1819,7 +1880,7 @@ export default function AstrologerDashboardScreen() {
                 ]}
               >
                 <Text style={{ color: colors.textSecondary, fontSize: 11.5, fontWeight: '700' }}>
-                  Total Earnings (All Time)
+                  {cms.allTimeEarningsLabel || 'Total Earnings (All Time)'}
                 </Text>
                 <Text
                   style={{
@@ -1832,7 +1893,7 @@ export default function AstrologerDashboardScreen() {
                   ₹{totalEarnings.toLocaleString()}
                 </Text>
                 <Text style={{ color: AppColors.success, fontSize: 10.5, fontWeight: '700', marginTop: 4 }}>
-                  ↗ Based on completed calls
+                  {`↗ ${cms.allTimeEarningsNote || 'Based on completed calls'}`}
                 </Text>
               </View>
 
@@ -1843,7 +1904,7 @@ export default function AstrologerDashboardScreen() {
                 ]}
               >
                 <Text style={{ color: colors.textSecondary, fontSize: 11.5, fontWeight: '700' }}>
-                  Next Payout Date
+                  {cms.nextPayoutLabel || 'Next Payout Date'}
                 </Text>
                 <Text
                   style={{
@@ -1853,10 +1914,10 @@ export default function AstrologerDashboardScreen() {
                     marginTop: 6,
                   }}
                 >
-                  📅 01 Nov 2026
+                  {`📅 ${nextPayoutDateStr}`}
                 </Text>
                 <Text style={{ color: colors.textMuted, fontSize: 10.5, marginTop: 4 }}>
-                  Auto-settled 1st of month
+                  {cms.nextPayoutNote || 'Auto-settled 1st of month'}
                 </Text>
               </View>
             </View>
@@ -1869,11 +1930,12 @@ export default function AstrologerDashboardScreen() {
               ]}
             >
               <Text style={{ color: colors.textPrimary, fontSize: 15.5, fontWeight: '800', marginBottom: 12 }}>
-                Recent Transactions ({completedTransactions.length})
+                {`${cms.recentTransactionsTitle || 'Recent Transactions'} (${completedTransactions.length})`}
               </Text>
               {completedTransactions.length === 0 ? (
                 <Text style={{ color: colors.textMuted, fontSize: 12.5, textAlign: 'center', paddingVertical: 18 }}>
-                  No completed consultations yet. Accept a call in the Consultations tab to record earnings.
+                  {cms.noTransactionsText ||
+                    'No completed consultations yet. Accept a call in Consults to record real earnings.'}
                 </Text>
               ) : (
                 completedTransactions.map((txn, idx) => (
@@ -1975,7 +2037,7 @@ export default function AstrologerDashboardScreen() {
                 {astrologerName}
               </Text>
               <Text style={{ color: colors.goldAccent, fontSize: 12.5, fontWeight: '700', marginTop: 2 }}>
-                {specialties}
+                {specialties || 'Vedic Jyotish'}
               </Text>
 
               <View style={{ flexDirection: 'row', gap: 12, marginTop: 14, width: '100%' }}>
@@ -1988,9 +2050,11 @@ export default function AstrologerDashboardScreen() {
                     alignItems: 'center',
                   }}
                 >
-                  <Text style={{ color: colors.textMuted, fontSize: 10.5 }}>Rating</Text>
+                  <Text style={{ color: colors.textMuted, fontSize: 10.5 }}>
+                    {cms.averageRatingLabel || 'Rating'}
+                  </Text>
                   <Text style={{ color: colors.goldAccent, fontSize: 14, fontWeight: '800', marginTop: 2 }}>
-                    ★ {rating} ({reviewsCount})
+                    {reviewsCount > 0 && rating > 0 ? `★ ${rating.toFixed(1)} (${reviewsCount})` : '★ 0.0 (0)'}
                   </Text>
                 </View>
                 <View
@@ -2002,9 +2066,11 @@ export default function AstrologerDashboardScreen() {
                     alignItems: 'center',
                   }}
                 >
-                  <Text style={{ color: colors.textMuted, fontSize: 10.5 }}>Consultations</Text>
+                  <Text style={{ color: colors.textMuted, fontSize: 10.5 }}>
+                    {cms.totalConsultationsLabel || 'Consultations'}
+                  </Text>
                   <Text style={{ color: colors.textPrimary, fontSize: 14, fontWeight: '800', marginTop: 2 }}>
-                    {consultationsCompleted}
+                    {completedConsultationsCount}
                   </Text>
                 </View>
               </View>
@@ -2018,7 +2084,7 @@ export default function AstrologerDashboardScreen() {
               ]}
             >
               <Text style={{ color: colors.textPrimary, fontSize: 15.5, fontWeight: '800' }}>
-                Location & Contact
+                {cms.profileLocationTitle || 'Location & Contact'}
               </Text>
 
               <Text style={[styles.fieldLabel, { color: colors.textSecondary }]}>Email (Verified)</Text>
@@ -2085,7 +2151,7 @@ export default function AstrologerDashboardScreen() {
               ]}
             >
               <Text style={{ color: colors.textPrimary, fontSize: 15.5, fontWeight: '800' }}>
-                Education & Professional Attributes
+                {cms.profileEducationTitle || 'Education & Professional Attributes'}
               </Text>
 
               <Text style={[styles.fieldLabel, { color: colors.textSecondary }]}>
@@ -2174,7 +2240,7 @@ export default function AstrologerDashboardScreen() {
               </View>
 
               <ElevatedButton
-                label={isSavingProfile ? (cms.savingProfileLabel || 'Saving Changes...') : (cms.saveProfileButtonLabel || 'Save Profile Changes')}
+                label={isSavingProfile ? (cms.savingProfileLabel || 'Saving Changes...') : (cms.profileSaveChangesBtn || 'Save Profile Changes')}
                 loading={isSavingProfile}
                 icon="save"
                 onPress={handleSaveProfileDetails}
@@ -2183,7 +2249,7 @@ export default function AstrologerDashboardScreen() {
               />
 
               <OutlinedButton
-                label="Sign Out of Astrologer Portal"
+                label={cms.profileSignOutBtn || 'Sign Out of Astrologer Portal'}
                 icon="logout_rounded"
                 color={AppColors.error}
                 borderColor={withAlpha(AppColors.error, 120)}
@@ -2323,7 +2389,7 @@ export default function AstrologerDashboardScreen() {
                     </Pressable>
                   </View>
                   <Text style={{ color: '#FFFFFF', fontSize: 13, fontWeight: '600', marginTop: 8 }}>
-                    DOB: {customerDetails?.dob || activeCallSession?.customerDob || '14 Aug 1994 • 09:42 AM'}
+                    DOB: {customerDetails?.dob || activeCallSession?.customerDob || 'Not provided'}
                   </Text>
                   <Text style={{ color: 'rgba(255,255,255,0.7)', fontSize: 12, marginTop: 2 }}>
                     Generated Reports Available: {customerReports.length} Report(s)
@@ -2457,11 +2523,15 @@ export default function AstrologerDashboardScreen() {
               <View style={{ gap: 4 }}>
                 <Text style={{ color: colors.textPrimary, fontSize: 12.5 }}>
                   <Text style={{ color: colors.textMuted }}>Name: </Text>
-                  <Text style={{ fontWeight: '700' }}>{customerDetails?.name || 'Aarav Sharma'}</Text>
+                  <Text style={{ fontWeight: '700' }}>
+                    {customerDetails?.name || activeCallSession?.customerName || 'Customer'}
+                  </Text>
                 </Text>
                 <Text style={{ color: colors.textPrimary, fontSize: 12.5 }}>
                   <Text style={{ color: colors.textMuted }}>Date of Birth: </Text>
-                  <Text style={{ fontWeight: '700' }}>{customerDetails?.dob || '14 Aug 1994'}</Text>
+                  <Text style={{ fontWeight: '700' }}>
+                    {customerDetails?.dob || activeCallSession?.customerDob || 'Not provided'}
+                  </Text>
                 </Text>
                 {customerDetails?.phone ? (
                   <Text style={{ color: colors.textPrimary, fontSize: 12.5 }}>
@@ -2659,17 +2729,20 @@ export default function AstrologerDashboardScreen() {
         <View style={{ alignItems: 'center' }}>
           <AppIcon name="account_balance" size={38} color={colors.goldAccent} />
           <Text style={{ color: colors.textPrimary, fontSize: 18, fontWeight: '800', marginTop: 10 }}>
-            Withdraw Earnings
+            {cms.withdrawModalTitle || 'Withdraw Earnings'}
           </Text>
           <Text style={{ color: colors.textSecondary, fontSize: 13, textAlign: 'center', marginTop: 6 }}>
-            Available Balance: <Text style={{ color: colors.goldAccent, fontWeight: '800' }}>₹{totalEarnings}</Text>. Funds will be transferred via NEFT/IMPS to your verified KYC bank account.
+            {`${cms.availableBalanceLabel || 'Available Balance'}: `}
+            <Text style={{ color: colors.goldAccent, fontWeight: '800' }}>
+              ₹{availableBalance.toLocaleString()}
+            </Text>
+            {`. ${cms.withdrawModalNote || 'Funds will be transferred via NEFT/IMPS to your verified KYC bank account.'}`}
           </Text>
           <ElevatedButton
-            label="Confirm Withdrawal Request"
-            onPress={() => {
-              setShowWithdrawModal(false);
-              showSnackBar('Withdrawal request submitted to Accounts department!');
-            }}
+            label={cms.withdrawConfirmBtn || 'Confirm Withdrawal Request'}
+            loading={withdrawing}
+            disabled={withdrawing || availableBalance <= 0}
+            onPress={handleConfirmWithdrawal}
             style={{ marginTop: 18, width: '100%' }}
             paddingV={13}
           />

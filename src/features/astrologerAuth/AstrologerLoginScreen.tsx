@@ -93,6 +93,7 @@ export default function AstrologerLoginScreen() {
   const [timer, setTimer] = useState(0);
   const [showSuccessPopup, setShowSuccessPopup] = useState(false);
   const [astrologerName, setAstrologerName] = useState('Acharya');
+  const [verifiedAstrologerId, setVerifiedAstrologerId] = useState<string | null>(null);
   const [showLanguageSheet, setShowLanguageSheet] = useState(false);
   const globalLanguage = useLanguageStore((s) => s.selectedLanguage);
   const setGlobalLanguage = useLanguageStore((s) => s.setLanguage);
@@ -114,6 +115,11 @@ export default function AstrologerLoginScreen() {
   }, [timer]);
 
   const cleanDigits = phone.replace(/\D/g, '');
+  const minPhoneDigits = selectedCountry.code === '+91' ? 10 : 8;
+  const maxPhoneDigits = selectedCountry.code === '+91' ? 10 : 12;
+  const isPhoneReady = cleanDigits.length >= minPhoneDigits;
+  const otpDigits = otp.map((d) => d.replace(/\D/g, '')).join('');
+  const isOtpReady = otpDigits.length === 4;
   const fullPhoneNumber = `${selectedCountry.code}${cleanDigits}`;
 
   const checkLocalApplications = async (digits: string) => {
@@ -131,12 +137,16 @@ export default function AstrologerLoginScreen() {
     }
   };
 
-  const handleSendOtp = async () => {
+  const handleSendOtp = async (isResend = false) => {
     setError('');
     setErrorType(null);
 
-    if (cleanDigits.length < 10) {
-      setError('Please enter a valid 10-digit registered mobile number.');
+    if (!isPhoneReady) {
+      setError(
+        selectedCountry.code === '+91'
+          ? 'Please enter a valid 10-digit registered mobile number.'
+          : 'Please enter a valid registered mobile number.'
+      );
       setErrorType('general');
       return;
     }
@@ -146,18 +156,21 @@ export default function AstrologerLoginScreen() {
       const res = await fetch(API_ENDPOINTS.astrologerSendOtp, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ phone: fullPhoneNumber }),
+        body: JSON.stringify({ phone: fullPhoneNumber, ...(isResend ? { resend: true } : {}) }),
       });
       const data = await res.json();
 
       if (res.ok && data.success) {
+        if (data.astrologer?.id) {
+          setVerifiedAstrologerId(data.astrologer.id);
+        }
         setStep('otp');
         setOtp(['', '', '', '']);
         setTimer(30);
         showSnackBar(
           data.isTest
             ? 'OTP sent to your registered mobile (Test OTP: 1234)'
-            : 'Verification OTP sent to your registered mobile!'
+            : data.message || 'Verification OTP sent to your registered mobile!'
         );
         setTimeout(() => otpRefs[0].current?.focus(), 150);
       } else if (data.registered === false || res.status === 404) {
@@ -220,29 +233,40 @@ export default function AstrologerLoginScreen() {
 
   const handleOtpChange = (index: number, value: string) => {
     const digitsOnly = value.replace(/\D/g, '');
-    if (digitsOnly.length > 1) {
-      // Handle paste of full 4-digit OTP
+    if (error) {
+      setError('');
+      setErrorType(null);
+    }
+
+    // Full 3-4 digit paste or SMS autofill
+    if (digitsOnly.length >= 3 || (digitsOnly.length > 1 && !otp[index])) {
       const chars = digitsOnly.slice(0, 4).split('');
+      const startIdx = digitsOnly.length >= 4 ? 0 : index;
       const next = [...otp];
       chars.forEach((ch, idx) => {
-        if (index + idx < 4) next[index + idx] = ch;
+        if (startIdx + idx < 4) next[startIdx + idx] = ch;
       });
       setOtp(next);
-      const focusIdx = Math.min(3, index + chars.length);
+      const focusIdx = Math.min(3, startIdx + chars.length - (startIdx + chars.length >= 4 ? 1 : 0));
       otpRefs[focusIdx].current?.focus();
       return;
     }
 
+    // Typing a new digit over an existing single digit in the same cell
+    const nextDigit = digitsOnly.length > 1 ? digitsOnly.slice(-1) : digitsOnly;
     const next = [...otp];
-    next[index] = digitsOnly;
+    next[index] = nextDigit;
     setOtp(next);
-    if (digitsOnly && index < 3) {
+    if (nextDigit && index < 3) {
       otpRefs[index + 1].current?.focus();
     }
   };
 
   const handleOtpKeyPress = (index: number, key: string) => {
     if (key === 'Backspace' && !otp[index] && index > 0) {
+      const next = [...otp];
+      next[index - 1] = '';
+      setOtp(next);
       otpRefs[index - 1].current?.focus();
     }
   };
@@ -250,8 +274,7 @@ export default function AstrologerLoginScreen() {
   const handleVerifyOtp = async () => {
     setError('');
     setErrorType(null);
-    const code = otp.join('');
-    if (code.length < 4) {
+    if (!isOtpReady) {
       setError('Please enter the complete 4-digit OTP.');
       setErrorType('general');
       return;
@@ -262,7 +285,11 @@ export default function AstrologerLoginScreen() {
       const res = await fetch(API_ENDPOINTS.astrologerVerifyOtp, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ phone: fullPhoneNumber, otp: code }),
+        body: JSON.stringify({
+          phone: fullPhoneNumber,
+          otp: otpDigits,
+          ...(verifiedAstrologerId ? { astrologerId: verifiedAstrologerId } : {}),
+        }),
       });
       const data = await res.json();
 
@@ -275,17 +302,17 @@ export default function AstrologerLoginScreen() {
           name,
           phone: data.astrologer?.phone || fullPhoneNumber,
           email: data.astrologer?.email || '',
-          specialisation: data.astrologer?.specialisation || 'Vedic Astrology, Kundali, Prashna',
-          experience: data.astrologer?.experience || '10+ Years',
-          languages: data.astrologer?.languages || ['English', 'Hindi', 'Sanskrit'],
-          rating: data.astrologer?.rating || 4.9,
-          consultations: data.astrologer?.consultations || 128,
-          isOnline: data.astrologer?.isOnline ?? true,
-          showOnWebsite: data.astrologer?.showOnWebsite ?? false,
-          status: data.astrologer?.status || 'Probation',
-          bio:
-            data.astrologer?.bio ||
-            'Traditional Vedic Jyotish Acharya specialising in Parashari Kundali analysis and Sattvic Parihar remedies.',
+          specialisation: data.astrologer?.specialisation || '',
+          experience: data.astrologer?.experience || '',
+          languages: data.astrologer?.languages || [],
+          rating: Number(data.astrologer?.rating || 0),
+          reviewsCount: Number(data.astrologer?.reviewsCount || 0),
+          consultations: Number(data.astrologer?.consultations || 0),
+          isOnline: Boolean(data.astrologer?.isOnline),
+          showOnWebsite: Boolean(data.astrologer?.showOnWebsite),
+          status: data.astrologer?.status || 'probation',
+          bio: data.astrologer?.bio || '',
+          city: data.astrologer?.city || '',
           verifiedAt: new Date().toISOString(),
         };
 
@@ -502,7 +529,7 @@ export default function AstrologerLoginScreen() {
                     testID="astrologerLogin.phoneInput"
                     value={phone}
                     onChangeText={(txt) => {
-                      setPhone(txt.replace(/\D/g, '').slice(0, 10));
+                      setPhone(txt.replace(/\D/g, '').slice(0, maxPhoneDigits));
                       if (error) {
                         setError('');
                         setErrorType(null);
@@ -511,7 +538,7 @@ export default function AstrologerLoginScreen() {
                     placeholder={cms.mobilePlaceholder || '98765 43210'}
                     placeholderTextColor={colors.textMuted}
                     keyboardType="phone-pad"
-                    maxLength={10}
+                    maxLength={maxPhoneDigits}
                     style={[styles.phoneInput, { color: colors.textPrimary }]}
                   />
                 </View>
@@ -943,8 +970,8 @@ export default function AstrologerLoginScreen() {
                 <ElevatedButton
                   testID="astrologerLogin.sendOtpButton"
                   label={loading ? (cms.sendingOtpBtn || 'Checking & Sending OTP...') : (cms.sendOtpBtn || 'Send Verification OTP')}
-                  onPress={handleSendOtp}
-                  disabled={loading || cleanDigits.length < 10}
+                  onPress={() => handleSendOtp(false)}
+                  disabled={loading || !isPhoneReady}
                   loading={loading}
                   icon="verified_user"
                   style={{ marginTop: 20 }}
@@ -1001,6 +1028,8 @@ export default function AstrologerLoginScreen() {
                       onChangeText={(v) => handleOtpChange(i, v)}
                       onKeyPress={({ nativeEvent }) => handleOtpKeyPress(i, nativeEvent.key)}
                       keyboardType="number-pad"
+                      autoComplete="sms-otp"
+                      textContentType="oneTimeCode"
                       maxLength={4}
                       selectTextOnFocus
                       style={[
@@ -1049,7 +1078,7 @@ export default function AstrologerLoginScreen() {
                       <Text style={{ color: colors.textPrimary, fontWeight: '700' }}>{timer}s</Text>
                     </Text>
                   ) : (
-                    <Pressable onPress={handleSendOtp} disabled={loading}>
+                    <Pressable onPress={() => handleSendOtp(true)} disabled={loading}>
                       <Text
                         style={{
                           color: colors.goldAccent,
@@ -1068,7 +1097,7 @@ export default function AstrologerLoginScreen() {
                   testID="astrologerLogin.verifyOtpButton"
                   label={loading ? (cms.verifyingBtn || 'Verifying...') : (cms.verifyBtn || 'Verify & Enter Portal')}
                   onPress={handleVerifyOtp}
-                  disabled={loading || otp.join('').length < 4}
+                  disabled={loading || !isOtpReady}
                   loading={loading}
                   icon="login"
                   style={{ marginTop: 22 }}

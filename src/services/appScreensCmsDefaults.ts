@@ -60,9 +60,17 @@ export interface ApplyFormTextsConfig {
   confirmationDesc: string;
   confirmationStatusTitle: string;
   confirmationStatusValue: string;
+  kycAttachedLabel?: string;
+  kycProvidedLabel?: string;
+  kycOptionalLabel?: string;
+  aadhaarKycLabel?: string;
+  panKycLabel?: string;
+  certificatesUploadedLabel?: string;
+  certificatesLabel?: string;
   whatHappensNextTitle: string;
   whatHappensNextSteps: string[];
   returnHomeLabel: string;
+  returnToSignInLabel?: string;
   referencePrefix: string;
 }
 
@@ -984,6 +992,64 @@ export interface AppScreensCmsConfig {
     blockedDeactivatedTitle: string;
     blockedReturnLoginBtn: string;
     blockedContactSupportBtn: string;
+    defaultProbationMonths?: number;
+    defaultProbationTarget?: number;
+    probationDaysLeftSuffix?: string;
+    probationTrialLabel?: string;
+    probationProgressPrefix?: string;
+    probationProgressSuffix?: string;
+    probationExpiredTitle?: string;
+    probationExpiredDesc?: string;
+    requestApprovalBtn?: string;
+    approvalRequestedBtn?: string;
+    welcomePrefix?: string;
+    welcomeSubtitle?: string;
+    todayEarningsLabel?: string;
+    todayCompletedSuffix?: string;
+    activeQueueLabel?: string;
+    queueListeningLabel?: string;
+    queuePausedLabel?: string;
+    totalConsultationsLabel?: string;
+    allTimeCompletedLabel?: string;
+    averageRatingLabel?: string;
+    verifiedReviewsSuffix?: string;
+    noReviewsCountLabel?: string;
+    directorySectionTitle?: string;
+    directorySectionSubtitle?: string;
+    directoryLiveBadge?: string;
+    directoryHiddenBadge?: string;
+    aboutFieldLabel?: string;
+    aboutFieldPlaceholder?: string;
+    specialisationsFieldLabel?: string;
+    languagesFieldLabel?: string;
+    experienceFieldLabel?: string;
+    rateFieldLabel?: string;
+    previewHeaderTitle?: string;
+    reviewsSectionTitle?: string;
+    noReviewsEmptyText?: string;
+    consultsSectionTitle?: string;
+    consultsSectionSubtitle?: string;
+    noRequestsTitle?: string;
+    noRequestsSubtitle?: string;
+    noActiveSessionsTitle?: string;
+    noHistoryTitle?: string;
+    earningsSectionTitle?: string;
+    earningsSectionSubtitle?: string;
+    statementBtnLabel?: string;
+    availableBalanceLabel?: string;
+    allTimeEarningsLabel?: string;
+    allTimeEarningsNote?: string;
+    nextPayoutLabel?: string;
+    nextPayoutNote?: string;
+    recentTransactionsTitle?: string;
+    noTransactionsText?: string;
+    withdrawModalTitle?: string;
+    withdrawModalNote?: string;
+    withdrawConfirmBtn?: string;
+    profileLocationTitle?: string;
+    profileEducationTitle?: string;
+    profileSaveChangesBtn?: string;
+    profileSignOutBtn?: string;
   };
 
   cmsMicroLabels: {
@@ -2511,6 +2577,13 @@ export const DEFAULT_APP_SCREENS_CMS: AppScreensCmsConfig = {
         'Thank you, {name} Ji. Your personal details and documents have been securely submitted for administrative verification.',
       confirmationStatusTitle: 'Onboarding Request Status',
       confirmationStatusValue: 'Pending Admin Review',
+      kycAttachedLabel: '✓ Attached',
+      kycProvidedLabel: 'Provided',
+      kycOptionalLabel: 'Optional',
+      aadhaarKycLabel: 'Aadhaar KYC',
+      panKycLabel: 'PAN KYC',
+      certificatesUploadedLabel: '{count} Uploaded',
+      certificatesLabel: 'Certificates',
       whatHappensNextTitle: 'What happens next?',
       whatHappensNextSteps: [
         'Your credentials, identity documents, and submitted details have been forwarded directly to the Admin Panel.',
@@ -2518,6 +2591,7 @@ export const DEFAULT_APP_SCREENS_CMS: AppScreensCmsConfig = {
         'Once accepted, your account is onboarded (offline by default). Sign in with your registered mobile number to toggle online in your Astrologer Dashboard.',
       ],
       returnHomeLabel: 'Return to Home',
+      returnToSignInLabel: 'Return to Astrologer Sign In',
       referencePrefix: 'Application Reference ID',
     },
     formSections: [
@@ -2730,6 +2804,66 @@ export const DEFAULT_APP_SCREENS_CMS: AppScreensCmsConfig = {
     blockedDeactivatedTitle: 'Account Deactivated',
     blockedReturnLoginBtn: 'Return to Astrologer Login',
     blockedContactSupportBtn: 'Contact Admin Support',
+    defaultProbationMonths: 3,
+    defaultProbationTarget: 25,
+    probationDaysLeftSuffix: 'Days Left',
+    probationTrialLabel: 'Trial',
+    probationProgressPrefix: 'Trial Progress:',
+    probationProgressSuffix: 'Consultations Completed',
+    probationExpiredTitle: 'Probation Period Concluded — Full-Time Approval Required',
+    probationExpiredDesc:
+      'Your {months}-month supervised probation period has concluded. Request Full-Time Approval from the Verification Committee to unlock live consultations.',
+    requestApprovalBtn: 'Request Full-Time Approval',
+    approvalRequestedBtn: '✓ Approval Requested',
+    welcomePrefix: 'Welcome,',
+    welcomeSubtitle: 'Toggle your live availability to receive audio & video calls from customers.',
+    todayEarningsLabel: "Today's Earnings",
+    todayCompletedSuffix: 'completed today',
+    activeQueueLabel: 'Active Queue',
+    queueListeningLabel: 'Live & Listening',
+    queuePausedLabel: 'Queue Paused',
+    totalConsultationsLabel: 'Total Consultations',
+    allTimeCompletedLabel: 'All-time completed',
+    averageRatingLabel: 'Average Rating',
+    verifiedReviewsSuffix: 'verified reviews',
+    noReviewsCountLabel: 'No reviews yet',
+    directorySectionTitle: 'Website & App Directory Visibility',
+    directorySectionSubtitle:
+      'Control whether your profile is published to customers on the AstroParihar website & app directory.',
+    directoryLiveBadge: '✓ Live on Directory',
+    directoryHiddenBadge: 'Hidden',
+    aboutFieldLabel: 'About Me & Consultation Approach (Shown to Customers)',
+    aboutFieldPlaceholder: 'Share your astrological background, Vedic lineage, and how you guide clients...',
+    specialisationsFieldLabel: 'Specialisations',
+    languagesFieldLabel: 'Languages Spoken',
+    experienceFieldLabel: 'Experience Display',
+    rateFieldLabel: 'Rate (₹ / min)',
+    previewHeaderTitle: 'Customer Card Live Preview',
+    reviewsSectionTitle: 'Recent Customer Reviews',
+    noReviewsEmptyText: 'No customer reviews yet. Completed consultations with seeker feedback will appear here.',
+    consultsSectionTitle: 'Live Customer Consultations',
+    consultsSectionSubtitle: 'Synced in real time with customer bookings',
+    noRequestsTitle: 'No incoming requests at the moment',
+    noRequestsSubtitle: 'Stay online to receive live audio & video consultation requests from customers.',
+    noActiveSessionsTitle: 'No active sessions currently',
+    noHistoryTitle: 'Your consultation history will appear here',
+    earningsSectionTitle: 'Earnings & Payouts',
+    earningsSectionSubtitle: 'Track your consultation revenue and manage withdrawals',
+    statementBtnLabel: 'Statement',
+    availableBalanceLabel: 'Available Balance',
+    allTimeEarningsLabel: 'Total Earnings (All Time)',
+    allTimeEarningsNote: 'Based on completed calls',
+    nextPayoutLabel: 'Next Payout Date',
+    nextPayoutNote: 'Auto-settled 1st of month',
+    recentTransactionsTitle: 'Recent Transactions',
+    noTransactionsText: 'No completed consultations yet. Accept a call in Consults to record real earnings.',
+    withdrawModalTitle: 'Withdraw Earnings',
+    withdrawModalNote: 'Funds will be transferred via NEFT/IMPS to your verified KYC bank account.',
+    withdrawConfirmBtn: 'Confirm Withdrawal Request',
+    profileLocationTitle: 'Location & Contact',
+    profileEducationTitle: 'Education & Professional Attributes',
+    profileSaveChangesBtn: 'Save Profile Changes',
+    profileSignOutBtn: 'Sign Out of Astrologer Portal',
   },
 
   cmsMicroLabels: {

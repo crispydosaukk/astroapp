@@ -106,17 +106,28 @@ export function ElevatedButton({
   paddingV?: number; paddingH?: number; fontSize?: number; fontWeight?: '500' | '600' | '700' | '800';
   disabled?: boolean; loading?: boolean; icon?: string; testID?: string; letterSpacing?: number; disabledBg?: string;
 }) {
-  const isDisabled = disabled || !onPress;
+  const isDisabled = Boolean(disabled || loading || !onPress);
+  const [pressed, setPressed] = React.useState(false);
+  // Keep backgroundColor on a plain style array (not a Pressable style callback) so RN Fabric always repaints when disabled changes
+  const effectiveBg = isDisabled ? (disabledBg ?? withAlpha(bg, 115)) : bg;
   return (
     <Pressable
       testID={testID}
+      disabled={isDisabled}
       onPress={isDisabled ? undefined : onPress}
-      android_ripple={{ color: 'rgba(255,255,255,0.12)' }}
-      style={({ pressed }) => [
+      onPressIn={() => { if (!isDisabled) setPressed(true); }}
+      onPressOut={() => setPressed(false)}
+      android_ripple={isDisabled ? undefined : { color: 'rgba(255,255,255,0.14)' }}
+      style={[
         {
-          backgroundColor: isDisabled ? disabledBg ?? withAlpha(bg, 97) : bg,
-          borderRadius: radius, paddingVertical: paddingV, paddingHorizontal: paddingH,
-          flexDirection: 'row', alignItems: 'center', justifyContent: 'center', overflow: 'hidden',
+          backgroundColor: effectiveBg,
+          borderRadius: radius,
+          paddingVertical: paddingV,
+          paddingHorizontal: paddingH,
+          flexDirection: 'row',
+          alignItems: 'center',
+          justifyContent: 'center',
+          overflow: 'hidden',
           opacity: pressed && Platform.OS === 'ios' ? 0.85 : 1,
         },
         style,

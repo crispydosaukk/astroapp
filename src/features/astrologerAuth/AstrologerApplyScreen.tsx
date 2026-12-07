@@ -1071,6 +1071,9 @@ export default function AstrologerApplyScreen() {
       proctorViolations,
       proctorLogs,
       referenceId: refId,
+      platform: 'app',
+      submittedFrom: 'Mobile App',
+      source: 'Mobile App',
       status: 'Under Review',
       submittedAt: new Date().toISOString(),
     };
@@ -1093,7 +1096,10 @@ export default function AstrologerApplyScreen() {
     try {
       await fetch(API_ENDPOINTS.candidateApply, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          'x-app-platform': 'mobile-app',
+        },
         body: JSON.stringify(payload),
       });
     } catch (err) {
@@ -3120,7 +3126,7 @@ export default function AstrologerApplyScreen() {
                     textTransform: 'uppercase',
                   }}
                 >
-                  Application Status: In Process / Under Human Review
+                  {cms.texts?.confirmationBadge || 'Application Status: In Process / Under Human Review'}
                 </Text>
               </View>
 
@@ -3142,7 +3148,10 @@ export default function AstrologerApplyScreen() {
                   ...lh(13, 1.45),
                 }}
               >
-                {(cms.texts?.confirmationDesc || `Thank you, {name} Ji. ${t.submissionDesc}`).replace(/\{name\}/g, name || 'Candidate')}
+                {(cms.texts?.confirmationDesc || `Thank you, {name} Ji. ${t.submissionDesc}`)
+                  .replace(/\{name\}/g, (name || 'Candidate').trim())
+                  .replace(/\{phone\}/g, `${phoneCode} ${phone}`.trim())
+                  .replace(/\{email\}/g, (email || '').trim())}
               </Text>
 
               {/* Submitted Profile Summary Card */}
@@ -3190,26 +3199,34 @@ export default function AstrologerApplyScreen() {
                 >
                   <View style={{ flex: 1, alignItems: 'center', borderRightWidth: 1, borderRightColor: colors.divider }}>
                     <Text style={{ color: colors.textPrimary, fontSize: 14, fontWeight: '800' }}>
-                      {aadhaarDoc ? '✓ Attached' : aadhaarNumber ? 'Provided' : 'Optional'}
+                      {aadhaarDoc
+                        ? (cms.texts?.kycAttachedLabel || '✓ Attached')
+                        : aadhaarNumber
+                        ? (cms.texts?.kycProvidedLabel || 'Provided')
+                        : (cms.texts?.kycOptionalLabel || 'Optional')}
                     </Text>
                     <Text style={{ color: colors.textSecondary, fontSize: 10, marginTop: 2 }}>
-                      Aadhaar KYC
+                      {cms.texts?.aadhaarKycLabel || 'Aadhaar KYC'}
                     </Text>
                   </View>
                   <View style={{ flex: 1, alignItems: 'center', borderRightWidth: 1, borderRightColor: colors.divider }}>
                     <Text style={{ color: colors.textPrimary, fontSize: 14, fontWeight: '800' }}>
-                      {panDoc ? '✓ Attached' : panNumber ? 'Provided' : 'Optional'}
+                      {panDoc
+                        ? (cms.texts?.kycAttachedLabel || '✓ Attached')
+                        : panNumber
+                        ? (cms.texts?.kycProvidedLabel || 'Provided')
+                        : (cms.texts?.kycOptionalLabel || 'Optional')}
                     </Text>
                     <Text style={{ color: colors.textSecondary, fontSize: 10, marginTop: 2 }}>
-                      PAN KYC
+                      {cms.texts?.panKycLabel || 'PAN KYC'}
                     </Text>
                   </View>
                   <View style={{ flex: 1, alignItems: 'center' }}>
-                    <Text style={{ color: colors.textPrimary, fontSize: 14, fontWeight: '800' }}>
-                      {supportingDocs.length} Uploaded
+                    <Text style={{ color: colors.textPrimary, fontSize: 14, fontWeight: '800', fontVariant: ['tabular-nums'] }}>
+                      {(cms.texts?.certificatesUploadedLabel || '{count} Uploaded').replace(/\{count\}/g, String(supportingDocs.length))}
                     </Text>
                     <Text style={{ color: colors.textSecondary, fontSize: 10, marginTop: 2 }}>
-                      Certificates
+                      {cms.texts?.certificatesLabel || 'Certificates'}
                     </Text>
                   </View>
                 </View>
@@ -3258,7 +3275,7 @@ export default function AstrologerApplyScreen() {
                         marginTop: 1,
                       }}
                     >
-                      <Text style={{ color: '#FFFFFF', fontSize: 10.5, fontWeight: '800' }}>
+                      <Text style={{ color: '#FFFFFF', fontSize: 10.5, fontWeight: '800', fontVariant: ['tabular-nums'] }}>
                         {idx + 1}
                       </Text>
                     </View>
@@ -3270,20 +3287,23 @@ export default function AstrologerApplyScreen() {
                         ...lh(12, 1.45),
                       }}
                     >
-                      {txt}
+                      {String(txt)
+                        .replace(/\{name\}/g, (name || 'Candidate').trim())
+                        .replace(/\{phone\}/g, `${phoneCode} ${phone}`.trim())
+                        .replace(/\{email\}/g, (email || '').trim())}
                     </Text>
                   </View>
                 ))}
               </View>
 
               <Text style={{ color: colors.textMuted, fontSize: 12, fontWeight: '700', marginTop: 12 }}>
-                Application Reference ID:{' '}
-                <Text style={{ color: colors.goldAccent }}>{applicationRefId}</Text>
+                {`${cms.texts?.referencePrefix || 'Application Reference ID'}: `}
+                <Text style={{ color: colors.goldAccent, fontVariant: ['tabular-nums'] }}>{applicationRefId}</Text>
               </Text>
 
               <ElevatedButton
                 testID="astrologerApply.backToAstroLoginBtn"
-                label="Return to Astrologer Sign In"
+                label={cms.texts?.returnToSignInLabel || 'Return to Astrologer Sign In'}
                 onPress={() => go(AppRoutes.astrologerLoginScreen)}
                 icon="login"
                 style={{ marginTop: 18, width: '100%' }}
