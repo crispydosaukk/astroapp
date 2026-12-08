@@ -1,7 +1,9 @@
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Image } from 'expo-image';
 import { StatusBar } from 'expo-status-bar';
 import React, { useEffect, useRef } from 'react';
 import { Animated, Easing, useWindowDimensions, View } from 'react-native';
+import { ASTRO_SESSION_KEY } from '@/features/astrologerAuth/AstrologerLoginScreen';
 import { useAuthStore } from '@/features/auth/authStore';
 import { AppRoutes, go } from '@/navigation/routes';
 import { resolveMediaUrl } from '@/config/api';
@@ -21,8 +23,6 @@ export default function SplashScreen() {
   const colors = useThemeColors();
 
   const loadAuth = useAuthStore((s) => s.load);
-  const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
-  const hasCompletedOnboarding = useAuthStore((s) => s.hasCompletedOnboarding);
   const splashCms = useAppScreensCmsStore((s) => s.config.splash);
 
   // Entrance animations: Fade in & smooth subtle scale
@@ -36,7 +36,9 @@ export default function SplashScreen() {
   const pulseAnim = useRef(new Animated.Value(0.78)).current;
 
   useEffect(() => {
-    loadAuth();
+    const authLoadPromise = loadAuth();
+    const astroSessionPromise = AsyncStorage.getItem(ASTRO_SESSION_KEY).catch(() => null);
+    const activePortalPromise = AsyncStorage.getItem('astroparihar_active_portal').catch(() => null);
 
     // 1. Entrance fade & scale
     Animated.parallel([
@@ -84,14 +86,34 @@ export default function SplashScreen() {
     );
     pulseLoop.start();
 
-    // 4. Destination navigation timer (allows user to see the animated rotating wheel)
-    const timer = setTimeout(() => {
+    // 4. Destination navigation timer (awaits hydrated Customer + Astrologer sessions before routing)
+    const timer = setTimeout(async () => {
       if (navigated.current) return;
       navigated.current = true;
 
-      if (isAuthenticated) {
+      const [, astroSessionRaw, activePortal] = await Promise.all([
+        authLoadPromise,
+        astroSessionPromise,
+        activePortalPromise,
+      ]);
+
+      let hasValidAstroSession = false;
+      if (astroSessionRaw) {
+        try {
+          const parsedAstro = JSON.parse(astroSessionRaw);
+          hasValidAstroSession = Boolean(parsedAstro && (parsedAstro.id || parsedAstro.phone));
+        } catch {}
+      }
+
+      const { isAuthenticated: authedNow, hasCompletedOnboarding: onboardedNow } = useAuthStore.getState();
+
+      if (hasValidAstroSession && (activePortal === 'astrologer' || !authedNow)) {
+        go(AppRoutes.astrologerDashboardScreen);
+      } else if (authedNow) {
         go(AppRoutes.homeDashboardScreen);
-      } else if (hasCompletedOnboarding) {
+      } else if (hasValidAstroSession) {
+        go(AppRoutes.astrologerDashboardScreen);
+      } else if (onboardedNow) {
         go(AppRoutes.signInScreen);
       } else {
         go(AppRoutes.onboardingScreen);
@@ -103,7 +125,7 @@ export default function SplashScreen() {
       spinLoop.stop();
       pulseLoop.stop();
     };
-  }, [fadeAnim, scaleAnim, spinAnim, pulseAnim, isAuthenticated, hasCompletedOnboarding, loadAuth]);
+  }, [fadeAnim, scaleAnim, spinAnim, pulseAnim, loadAuth]);
 
   // Interpolate continuous 360-degree rotation
   const spin = spinAnim.interpolate({

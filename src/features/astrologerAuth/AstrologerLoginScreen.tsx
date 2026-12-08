@@ -108,6 +108,21 @@ export default function AstrologerLoginScreen() {
     useRef<RNTextInput>(null),
   ];
 
+  // Keep Astrologer logged in: if already verified, go straight to Dashboard
+  useEffect(() => {
+    let active = true;
+    AsyncStorage.getItem(ASTRO_SESSION_KEY)
+      .then((raw) => {
+        if (!active || !raw) return;
+        const parsed = JSON.parse(raw);
+        if (parsed && (parsed.id || parsed.phone)) {
+          go(AppRoutes.astrologerDashboardScreen);
+        }
+      })
+      .catch(() => {});
+    return () => { active = false; };
+  }, []);
+
   // Countdown timer for OTP resend
   useEffect(() => {
     if (timer <= 0) return;
@@ -338,6 +353,8 @@ export default function AstrologerLoginScreen() {
         };
 
         await AsyncStorage.setItem(ASTRO_SESSION_KEY, JSON.stringify(sessionPayload));
+        await AsyncStorage.setItem('astroparihar_active_portal', 'astrologer');
+        await AsyncStorage.setItem('astroparihar_onboarding_completed', 'true');
         setShowSuccessPopup(true);
 
         setTimeout(() => {

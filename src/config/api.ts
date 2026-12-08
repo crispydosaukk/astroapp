@@ -36,6 +36,7 @@ export const API_ENDPOINTS = {
   versionCheck: `${BASE_URL}/api/app-dynamic/version-check`,
   mahadashaGuides: `${BASE_URL}/api/app-dynamic/mahadasha-guides`,
   notifications: `${BASE_URL}/api/app-dynamic/notifications`,
+  notifyAstrologer: `${BASE_URL}/api/consultations/notify-astrologer`,
   registerPushToken: `${BASE_URL}/api/app-dynamic/notifications/register-token`,
   notificationPreferences: `${BASE_URL}/api/app-dynamic/notifications/preferences`,
   astrologerSendOtp: `${BASE_URL}/api/astrologer/auth/send-otp`,

@@ -65,6 +65,8 @@ import { AppColors, argb, withAlpha } from '@/theme/colors';
 import { useLanguageStore } from '@/theme/languageStore';
 import { useThemeColors } from '@/theme/themeStore';
 import { useController } from '@/utils/anim';
+import { LIVE_BASE_URL } from '@/config/api';
+import { requestCallMediaPermissions } from '@/utils/mediaPermissions';
 
 type Astro = { id?: string; name: string; title?: string; imageUrl: string; semanticLabel?: string; price?: number; isAi?: boolean;[k: string]: unknown };
 type Msg = { text: string; isSystem: boolean; isUser?: boolean; time: string };
@@ -1072,6 +1074,7 @@ export default function ConsultationScreen() {
             clearInterval(timers.current.countdown);
             clearInterval(timers.current.poll);
 
+            requestCallMediaPermissions(isVideo).catch(() => {});
             setIsWaitingAstrologer(false);
             setConnecting(false);
             setConnected(true);
@@ -1782,8 +1785,49 @@ export default function ConsultationScreen() {
             )}
 
             {(!connecting || connected || ended || callEndedRef.current) && (
-              callTab === 'chart' ? (
-                <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingVertical: 6, paddingBottom: 28 }}>
+              <>
+                {!isAi && connected && !ended && !callEndedRef.current && Platform.OS !== 'web' && Boolean(roomID) && (
+                  <View
+                    style={{
+                      flex: callTab === 'stream' ? 1 : 0,
+                      height: callTab === 'stream' ? undefined : 0,
+                      overflow: 'hidden',
+                      display: callTab === 'stream' ? 'flex' : 'none',
+                    }}
+                  >
+                    <WebView
+                      source={{
+                        uri: `${LIVE_BASE_URL}/call/${encodeURIComponent(
+                          roomID
+                        )}?embed=1&role=customer&uid=${encodeURIComponent(
+                          authUser?.uid || 'cust'
+                        )}&name=${encodeURIComponent(devoteeName || 'Devotee')}&type=${
+                          isVideo ? 'video' : 'call'
+                        }&duration=${Math.max(
+                          1,
+                          Math.floor(Math.max(balance, ratePerMin) / Math.max(1, ratePerMin))
+                        )}&nativeBilling=1`,
+                      }}
+                      style={{ flex: 1, backgroundColor: '#050811' }}
+                      javaScriptEnabled
+                      domStorageEnabled
+                      allowsInlineMediaPlayback
+                      mediaPlaybackRequiresUserAction={false}
+                      mediaCapturePermissionGrantType="grant"
+                      onMessage={(ev) => {
+                        try {
+                          const data = JSON.parse(ev.nativeEvent.data);
+                          if (data?.type === 'CALL_ENDED' && !callEndedRef.current) {
+                            endCall();
+                          }
+                        } catch {}
+                      }}
+                    />
+                  </View>
+                )}
+
+                {callTab === 'chart' ? (
+                  <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingVertical: 6, paddingBottom: 28 }}>
                   {/* Devotee Birth Details Header Card */}
                   <View
                     style={{
@@ -1853,7 +1897,7 @@ export default function ConsultationScreen() {
                     compact={false}
                   />
                 </ScrollView>
-              ) : (
+              ) : !isAi && connected && !ended && !callEndedRef.current && Platform.OS !== 'web' && Boolean(roomID) ? null : (
                 /* Native In-App Astrologer Voice Consultation View */
                 <View style={{ flex: 1, paddingHorizontal: 14 }}>
                   {/* Astrologer Avatar & Speaking Wave Animation (Collapsed to compact bar during chat keypad) */}
@@ -2276,12 +2320,13 @@ export default function ConsultationScreen() {
                     </View>
                   </View>
                 </View>
-              )
+              )}
+              </>
             )}
           </View>
 
-          {/* Bottom Native Voice & Call Controls (hidden during typing to give keyboard clean space) */}
-          {!isChatKeypadOpen && (
+          {/* Bottom Native Voice & Call Controls (hidden during typing or active Zego human stream) */}
+          {!isChatKeypadOpen && (!(!isAi && connected && !ended && !callEndedRef.current && Platform.OS !== 'web') ? (
             <View
               style={{
                 marginHorizontal: 14,
@@ -2387,7 +2432,62 @@ export default function ConsultationScreen() {
                 </Text>
               </Pressable>
             </View>
-          )}
+          ) : callTab === 'chart' ? (
+            <View
+              style={{
+                marginHorizontal: 14,
+                marginTop: 4,
+                marginBottom: 12,
+                paddingHorizontal: 12,
+                paddingVertical: 8,
+                borderRadius: 24,
+                backgroundColor: 'rgba(13, 21, 39, 0.96)',
+                borderWidth: 1.5,
+                borderColor: 'rgba(201, 168, 76, 0.4)',
+                flexDirection: 'row',
+                alignItems: 'center',
+                gap: 10,
+              }}
+            >
+              <Pressable
+                onPress={() => setCallTab('stream')}
+                style={({ pressed }) => ({
+                  flex: 1,
+                  height: 40,
+                  borderRadius: 20,
+                  backgroundColor: '#C9A84C',
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  opacity: pressed ? 0.9 : 1,
+                })}
+              >
+                <AppIcon name={isVideo ? 'videocam_rounded' : 'headset_mic_rounded'} color="#0A0E1A" size={17} style={{ marginRight: 6 }} />
+                <Text style={{ color: '#0A0E1A', fontSize: 12.5, fontWeight: '800' }}>
+                  Return to Call
+                </Text>
+              </Pressable>
+              <Pressable
+                testID="consultation.end"
+                onPress={() => setConfirmEndCallVisible(true)}
+                style={({ pressed }) => ({
+                  flex: 1,
+                  height: 40,
+                  borderRadius: 20,
+                  backgroundColor: '#EF4444',
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  opacity: pressed ? 0.9 : 1,
+                })}
+              >
+                <AppIcon name="call_end_rounded" color="#FFFFFF" size={17} style={{ marginRight: 6 }} />
+                <Text style={{ color: '#FFFFFF', fontSize: 12.5, fontWeight: '800' }}>
+                  {cms.controlLabels?.endCall || 'End'}
+                </Text>
+              </Pressable>
+            </View>
+          ) : null)}
         </KeyboardAvoidingView>
       </SafeAreaView>
 

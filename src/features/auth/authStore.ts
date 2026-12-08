@@ -98,6 +98,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       if (user) {
         await AsyncStorage.setItem(STORAGE_USER_KEY, JSON.stringify(user));
         await AsyncStorage.setItem(STORAGE_ONBOARDING_KEY, 'true');
+        await AsyncStorage.setItem('astroparihar_active_portal', 'customer');
         if (effectiveToken) await AsyncStorage.setItem(STORAGE_TOKEN_KEY, effectiveToken);
 
         // Save user-scoped birth details so each user has their own isolated record
@@ -221,6 +222,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         k.startsWith('astroparihar_report_draft') ||
         k.startsWith('astroparihar_notifications_') ||
         k === 'astroparihar_push_token_v1' ||
+        k === 'astroparihar_active_portal' ||
         k === STORAGE_USER_KEY ||
         k === STORAGE_TOKEN_KEY
       );

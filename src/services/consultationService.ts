@@ -6,7 +6,7 @@
  * and AstroParihar Live Billing Endpoints (/api/start-call-billing, /api/deduct-minute)
  */
 
-import { LIVE_BASE_URL } from '@/config/api';
+import { API_ENDPOINTS, LIVE_BASE_URL } from '@/config/api';
 import { generateZegoRoomId } from './zegoService';
 
 const FIREBASE_PROJECT_ID = 'astroparihar-85e2d';
@@ -87,6 +87,23 @@ export async function createConsultationBooking(
       const data = await res.json();
       const docName = data.name || '';
       const consultationId = docName.split('/').pop();
+
+      // Immediately wake/notify the astrologer's device via high-priority push notification
+      fetch(API_ENDPOINTS.notifyAstrologer, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          astrologerId: params.astrologerId,
+          astrologerName: params.astrologerName,
+          customerName: params.customerName || 'Customer',
+          consultationId,
+          roomID,
+          type: params.type === 'video' ? 'video' : 'call',
+          price: Math.round(params.price || 45),
+          duration: Math.round(params.duration || 30),
+        }),
+      }).catch(() => {});
+
       return {
         success: true,
         consultationId,

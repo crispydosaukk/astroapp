@@ -10,6 +10,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Image } from 'expo-image';
 import * as ImagePicker from 'expo-image-picker';
+import * as Speech from 'expo-speech';
 import { StatusBar } from 'expo-status-bar';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
@@ -20,6 +21,7 @@ import {
   ScrollView,
   Share,
   StyleSheet,
+  Vibration,
   View,
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -47,6 +49,8 @@ import {
 import { AppColors, withAlpha } from '@/theme/colors';
 import { useThemeColors } from '@/theme/themeStore';
 import { useAppScreensCmsStore } from '@/services/appScreensCmsStore';
+import { registerAstrologerPushToken } from '@/services/notificationStore';
+import { requestCallMediaPermissions } from '@/utils/mediaPermissions';
 
 type MainTab = 'overview' | 'consultations' | 'earnings' | 'profile';
 type ConsultSubTab = 'requests' | 'active' | 'history';
@@ -149,6 +153,16 @@ export default function AstrologerDashboardScreen() {
   } | null>(null);
 
   const pollTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const alertedIncomingIdsRef = useRef<Set<string>>(new Set());
+
+  const stopIncomingRing = useCallback(() => {
+    try {
+      Vibration.cancel();
+    } catch {}
+    try {
+      Speech.stop();
+    } catch {}
+  }, []);
 
   const evaluateRemoteRestriction = useCallback(async (remoteData: Record<string, any> | null) => {
     if (!remoteData) return false;
@@ -199,6 +213,11 @@ export default function AstrologerDashboardScreen() {
       setAstrologerName(session.name || 'Astrologer');
       setPhone(session.phone || '');
       setEmail(session.email || '');
+      registerAstrologerPushToken(
+        targetId,
+        String(session.phone || ''),
+        String(session.name || 'Astrologer')
+      ).catch(() => {});
       if (session.specialisation) setSpecialties(session.specialisation);
       if (session.experience) setExperienceText(String(session.experience));
       if (session.languages && (!Array.isArray(session.languages) || session.languages.length > 0)) {
@@ -366,6 +385,39 @@ export default function AstrologerDashboardScreen() {
 
   // Derived Consultation & Earnings Metrics (100% Real Computed Values)
   const incomingRequests = consultations.filter((c) => c.status === 'pending');
+  const incomingReqKey = incomingRequests.map((r) => String(r.id)).join(',');
+
+  // Audible chime + vibration alert whenever a new pending call arrives while dashboard is open
+  useEffect(() => {
+    if (activeCallSession || incomingRequests.length === 0) {
+      stopIncomingRing();
+      return;
+    }
+    const newReq = incomingRequests.find((r) => !alertedIncomingIdsRef.current.has(String(r.id)));
+    if (!newReq) return;
+
+    incomingRequests.forEach((r) => alertedIncomingIdsRef.current.add(String(r.id)));
+    if (Platform.OS !== 'web') {
+      try {
+        Vibration.vibrate([450, 650, 450, 650], true);
+      } catch {}
+      try {
+        Speech.stop();
+        const caller = newReq.customerName || 'a customer';
+        const kind = newReq.type === 'video' ? 'video' : 'audio';
+        Speech.speak(`Incoming ${kind} consultation request from ${caller}`, {
+          rate: 0.96,
+          pitch: 1.04,
+        });
+      } catch {}
+    }
+  }, [incomingReqKey, activeCallSession, stopIncomingRing]);
+
+  useEffect(() => {
+    return () => {
+      stopIncomingRing();
+    };
+  }, [stopIncomingRing]);
   const activeSessions = consultations.filter((c) => c.status === 'active');
   const historySessions = consultations.filter(
     (c) =>
@@ -550,6 +602,7 @@ export default function AstrologerDashboardScreen() {
 
   // Accept Incoming Call -> Updates Firestore & Opens In-App Call Room
   const handleAcceptCall = async (req: Record<string, any>) => {
+    stopIncomingRing();
     setProcessingCallId(req.id);
     try {
       if (!req.isLocalSimulation) {
@@ -560,7 +613,7 @@ export default function AstrologerDashboardScreen() {
         prev.map((c) => (c.id === req.id ? { ...c, status: 'active' } : c))
       );
       showSnackBar(`Accepted consultation with ${req.customerName || 'Customer'}. Connecting...`);
-      openLiveCallRoom({ ...req, status: 'active' });
+      await openLiveCallRoom({ ...req, status: 'active' });
     } catch {
       showSnackBar('Failed to accept consultation.', AppColors.error);
     } finally {
@@ -569,6 +622,7 @@ export default function AstrologerDashboardScreen() {
   };
 
   const handleDeclineCall = async (req: Record<string, any>) => {
+    stopIncomingRing();
     setProcessingCallId(req.id);
     try {
       if (!req.isLocalSimulation) {
@@ -602,9 +656,12 @@ export default function AstrologerDashboardScreen() {
   };
 
   const openLiveCallRoom = async (sessionItem: Record<string, any>) => {
+    stopIncomingRing();
     const durMins = Number(sessionItem.duration) || 10;
+    const isVideoCall = sessionItem.type === 'video';
+    await requestCallMediaPermissions(isVideoCall).catch(() => {});
     setCallTimeLeft(durMins * 60);
-    setUseWebZegoView(false);
+    setUseWebZegoView(Platform.OS !== 'web');
     setActiveCallSession(sessionItem);
 
     // Pre-fetch customer profile & reports for the astrologer's in-call drawer
@@ -670,6 +727,7 @@ export default function AstrologerDashboardScreen() {
   const confirmSignOut = async () => {
     try {
       await AsyncStorage.removeItem(ASTRO_SESSION_KEY);
+      await AsyncStorage.removeItem('astroparihar_active_portal');
     } catch {}
     setShowLogoutModal(false);
     showSnackBar('Signed out of Astrologer Dashboard');
@@ -2329,13 +2387,26 @@ export default function AstrologerDashboardScreen() {
               source={{
                 uri: `${LIVE_BASE_URL}/call/${encodeURIComponent(
                   activeCallSession.roomID
-                )}?role=astrologer&name=${encodeURIComponent(astrologerName)}`,
+                )}?embed=1&role=astrologer&uid=${encodeURIComponent(
+                  currentId || 'astrologer'
+                )}&name=${encodeURIComponent(astrologerName)}&type=${
+                  activeCallSession.type === 'video' ? 'video' : 'call'
+                }&duration=${encodeURIComponent(String(activeCallSession.duration || 10))}`,
               }}
               style={{ flex: 1, backgroundColor: '#050811' }}
               javaScriptEnabled
               domStorageEnabled
               allowsInlineMediaPlayback
               mediaPlaybackRequiresUserAction={false}
+              mediaCapturePermissionGrantType="grant"
+              onMessage={(ev) => {
+                try {
+                  const data = JSON.parse(ev.nativeEvent.data);
+                  if (data?.type === 'CALL_ENDED' && activeCallSession) {
+                    handleEndActiveCall(activeCallSession);
+                  }
+                } catch {}
+              }}
             />
           ) : (
             <View style={{ flex: 1, justifyContent: 'space-between', padding: 20 }}>

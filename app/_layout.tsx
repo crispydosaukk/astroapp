@@ -13,6 +13,7 @@ import * as ScreenOrientation from 'expo-screen-orientation';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
 import React, { useEffect } from 'react';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { AppState, Platform, View } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
@@ -25,6 +26,7 @@ import { useAuthStore } from '@/features/auth/authStore';
 import { push } from '@/navigation/routes';
 import {
   configureForegroundNotificationHandler,
+  registerAstrologerPushToken,
   useNotificationStore,
 } from '@/services/notificationStore';
 import { useAppScreensCmsStore } from '@/services/appScreensCmsStore';
@@ -85,13 +87,32 @@ export default function RootLayout() {
   }, [authUid, authPhone]);
 
   useEffect(() => {
+    const syncAnySessionPushToken = async () => {
+      try {
+        const astroRaw = await AsyncStorage.getItem('astro_verified_session');
+        if (astroRaw) {
+          const astro = JSON.parse(astroRaw);
+          if (astro && (astro.id || astro.phone)) {
+            await registerAstrologerPushToken(
+              String(astro.id || `astro_${String(astro.phone || '').replace(/\D/g, '')}`),
+              String(astro.phone || ''),
+              String(astro.name || 'Astrologer')
+            );
+          }
+        }
+      } catch {}
+    };
+
     const isSignedInNow = () => {
       const st = useAuthStore.getState();
       return Boolean(st.isAuthenticated && st.user && (st.user.uid || st.user.phone));
     };
 
+    syncAnySessionPushToken();
+
     const appStateSub = AppState.addEventListener('change', (state) => {
       if (state === 'active') {
+        syncAnySessionPushToken();
         if (isSignedInNow()) {
           useNotificationStore.getState().fetchNotifications();
           if (Platform.OS !== 'web') {
@@ -101,7 +122,11 @@ export default function RootLayout() {
             .then(({ registerOrHeartbeatSession }) => registerOrHeartbeatSession())
             .catch(() => {});
         } else {
-          useNotificationStore.getState().resetForGuest();
+          AsyncStorage.getItem('astro_verified_session')
+            .then((raw) => {
+              if (!raw) useNotificationStore.getState().resetForGuest();
+            })
+            .catch(() => {});
         }
         useAppScreensCmsStore.getState().fetchConfig(true);
       }
@@ -111,19 +136,32 @@ export default function RootLayout() {
       return () => appStateSub.remove();
     }
 
-    const handleResponse = (response: Notifications.NotificationResponse | null | undefined) => {
-      if (!isSignedInNow()) {
-        setTimeout(() => push('/sign-in-screen'), 180);
-        return;
-      }
+    const handleResponse = async (response: Notifications.NotificationResponse | null | undefined) => {
       const data = response?.notification?.request?.content?.data as Record<string, any> | undefined;
       const notifId = typeof data?.notificationId === 'string' ? data.notificationId : '';
       const actionRoute = typeof data?.actionRoute === 'string' ? data.actionRoute : '';
+
+      let hasAstro = false;
+      try {
+        const astroRaw = await AsyncStorage.getItem('astro_verified_session');
+        if (astroRaw) {
+          const parsed = JSON.parse(astroRaw);
+          hasAstro = Boolean(parsed && (parsed.id || parsed.phone));
+        }
+      } catch {}
+
+      if (!isSignedInNow() && !hasAstro) {
+        setTimeout(() => push('/sign-in-screen'), 180);
+        return;
+      }
       if (notifId) {
         useNotificationStore.getState().markAsRead(notifId);
       }
       if (actionRoute && actionRoute.startsWith('/')) {
-        setTimeout(() => push(actionRoute), 180);
+        const cleanRoute = actionRoute.split('?')[0];
+        setTimeout(() => push(cleanRoute), 180);
+      } else if (hasAstro) {
+        setTimeout(() => push('/astrologer-dashboard-screen'), 180);
       }
     };
 

@@ -204,10 +204,93 @@ const STORAGE_CATS_KEY = 'astroparihar_notifications_categories_v1';
 const STORAGE_SETTINGS_UI_KEY = 'astroparihar_notifications_settings_ui_v1';
 
 let handlerConfigured = false;
+let hasAstrologerSessionCached = false;
+
+AsyncStorage.getItem('astro_verified_session')
+  .then((raw) => {
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      hasAstrologerSessionCached = Boolean(parsed && (parsed.id || parsed.phone));
+    }
+  })
+  .catch(() => {});
 
 function isUserSignedIn(): boolean {
   const st = useAuthStore.getState();
-  return Boolean(st.isAuthenticated && st.user && (st.user.uid || st.user.phone));
+  return Boolean((st.isAuthenticated && st.user && (st.user.uid || st.user.phone)) || hasAstrologerSessionCached);
+}
+
+export function setAstrologerPushSessionActive(active: boolean) {
+  hasAstrologerSessionCached = active;
+}
+
+/**
+ * Registers the device push token (Expo + FCM/APNs) for a signed-in Astrologer
+ * so incoming customer consultation bookings ring/alert on their phone even in background.
+ */
+export async function registerAstrologerPushToken(
+  astroId: string,
+  phone: string,
+  name: string
+): Promise<boolean> {
+  if (!astroId && !phone) return false;
+  hasAstrologerSessionCached = true;
+  if (Platform.OS === 'web') return false;
+
+  configureForegroundNotificationHandler();
+  await ensureAndroidChannel();
+
+  try {
+    let { status } = await Notifications.getPermissionsAsync();
+    if (status !== 'granted') {
+      const asked = await Notifications.requestPermissionsAsync({
+        ios: { allowAlert: true, allowBadge: true, allowSound: true },
+      });
+      status = asked.status;
+    }
+    if (status !== 'granted') return false;
+
+    let expoPushToken = '';
+    let nativeToken = '';
+    if (Device.isDevice) {
+      try {
+        const projectId =
+          (Constants.expoConfig?.extra as any)?.eas?.projectId ||
+          (Constants as any)?.easConfig?.projectId;
+        const tokenResp = projectId
+          ? await Notifications.getExpoPushTokenAsync({ projectId })
+          : await Notifications.getExpoPushTokenAsync();
+        expoPushToken = tokenResp?.data || '';
+      } catch {}
+
+      try {
+        const devToken = await Notifications.getDevicePushTokenAsync();
+        if (typeof devToken?.data === 'string') nativeToken = devToken.data;
+      } catch {}
+    }
+
+    const finalExpo = expoPushToken || useNotificationStore.getState().expoPushToken || '';
+    const finalNative = nativeToken || useNotificationStore.getState().nativePushToken || '';
+    if (!finalExpo && !finalNative) return false;
+
+    await fetch(API_ENDPOINTS.registerPushToken, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        uid: astroId,
+        phone: phone || undefined,
+        name: name || 'Astrologer',
+        expoPushToken: finalExpo || undefined,
+        nativeToken: finalNative || undefined,
+        platform: Platform.OS === 'android' ? 'android' : 'ios',
+        deviceName: Device.modelName || Device.deviceName || Platform.OS,
+      }),
+    }).catch(() => {});
+
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 export function configureForegroundNotificationHandler() {
@@ -467,19 +550,21 @@ export const useNotificationStore = create<NotificationStoreState>((set, get) =>
       const finalNative = nativeToken || get().nativePushToken || '';
       if (finalExpo || finalNative) {
         const authUser = useAuthStore.getState().user;
-        fetch(API_ENDPOINTS.registerPushToken, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            uid: authUser?.uid || undefined,
-            phone: authUser?.phone || undefined,
-            name: authUser?.name || undefined,
-            expoPushToken: finalExpo || undefined,
-            nativeToken: finalNative || undefined,
-            platform: Platform.OS === 'android' ? 'android' : 'ios',
-            deviceName: Device.modelName || Device.deviceName || Platform.OS,
-          }),
-        }).catch(() => {});
+        if (authUser?.uid || authUser?.phone) {
+          fetch(API_ENDPOINTS.registerPushToken, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              uid: authUser?.uid || undefined,
+              phone: authUser?.phone || undefined,
+              name: authUser?.name || undefined,
+              expoPushToken: finalExpo || undefined,
+              nativeToken: finalNative || undefined,
+              platform: Platform.OS === 'android' ? 'android' : 'ios',
+              deviceName: Device.modelName || Device.deviceName || Platform.OS,
+            }),
+          }).catch(() => {});
+        }
       }
 
       return true;
