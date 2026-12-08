@@ -10,6 +10,7 @@ export const BASE_URL = process.env.EXPO_PUBLIC_API_URL || LIVE_BASE_URL;
 export const API_ENDPOINTS = {
   auth: `${BASE_URL}/api/auth`,
   saveProfile: `${BASE_URL}/api/auth/save-profile`,
+  birthProfiles: `${BASE_URL}/api/birth-profiles`,
   sendOtp: `${BASE_URL}/api/auth/send-otp`,
   verifyOtp: `${BASE_URL}/api/auth/verify-otp`,
   deleteAccount: `${BASE_URL}/api/auth/delete-account`,

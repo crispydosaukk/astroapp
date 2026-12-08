@@ -1,5 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { create } from 'zustand';
+import { API_ENDPOINTS } from '@/config/api';
 import { useAuthStore, UserProfile } from '@/features/auth/authStore';
 import { clearKundliMemoryCache, fetchCalculatedKundli } from '@/services/astrologyService';
 
@@ -155,6 +156,55 @@ export const useBirthProfileStore = create<BirthProfileState>((set, get) => ({
       }
 
       set({ profiles: list, activeProfile: activeItem, loading: false });
+
+      // Two-way cloud sync with Firestore (`users/{uid}.birthProfiles`) so Web and App share the same profiles
+      if (authUser?.uid) {
+        try {
+          const res = await fetch(`${API_ENDPOINTS.birthProfiles}?uid=${encodeURIComponent(authUser.uid)}`, {
+            headers: { Accept: 'application/json' },
+          });
+          if (res.ok) {
+            const payload = await res.json();
+            const serverList: BirthProfile[] = Array.isArray(payload?.profiles) ? payload.profiles : [];
+            if (serverList.length > 0) {
+              const serverIds = new Set(serverList.map((s) => s.id));
+              const extraLocal = list.filter(
+                (l) => !serverIds.has(l.id) && l.id !== `bp_${authUser.uid}`
+              );
+              const mergedList = extraLocal.length > 0 ? [...serverList, ...extraLocal] : serverList;
+              const serverActive = mergedList.find((p) => p.active) || mergedList[0];
+              const finalMerged = mergedList.map((p) => ({
+                ...p,
+                active: p.id === serverActive.id,
+                emoji: p.emoji || getRelationMeta(p.type).emoji,
+                color: p.color || getRelationMeta(p.type).color,
+              }));
+
+              set({ profiles: finalMerged, activeProfile: serverActive, loading: false });
+              await AsyncStorage.setItem(storageKey, JSON.stringify(finalMerged));
+              await AsyncStorage.setItem(STORAGE_PROFILES_KEY, JSON.stringify(finalMerged));
+
+              if (extraLocal.length > 0) {
+                fetch(API_ENDPOINTS.birthProfiles, {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({ uid: authUser.uid, action: 'syncAll', profiles: finalMerged }),
+                }).catch(() => {});
+              }
+              return finalMerged;
+            } else if (list.length > 0) {
+              fetch(API_ENDPOINTS.birthProfiles, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ uid: authUser.uid, action: 'syncAll', profiles: list }),
+              }).catch(() => {});
+            }
+          }
+        } catch {
+          // Offline fallback already loaded from AsyncStorage
+        }
+      }
+
       return list;
     } catch {
       set({ loading: false });
@@ -199,6 +249,11 @@ export const useBirthProfileStore = create<BirthProfileState>((set, get) => ({
       await AsyncStorage.removeItem('astroparihar_cached_kundli');
       if (authUser?.uid) {
         await AsyncStorage.removeItem(`astroparihar_cached_kundli_${authUser.uid}`);
+        fetch(API_ENDPOINTS.birthProfiles, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ uid: authUser.uid, action: 'setActive', profileId }),
+        }).catch(() => {});
       }
     } catch (e: any) {
       console.warn('Error setting active birth profile:', e?.message);
@@ -284,6 +339,14 @@ export const useBirthProfileStore = create<BirthProfileState>((set, get) => ({
         });
         await AsyncStorage.removeItem('astroparihar_cached_kundli');
         clearKundliMemoryCache();
+      }
+
+      if (authUser?.uid) {
+        fetch(API_ENDPOINTS.birthProfiles, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ uid: authUser.uid, action: 'add', profile: newProfile }),
+        }).catch(() => {});
       }
     } catch (e: any) {
       console.warn('Error saving added birth profile:', e?.message);
@@ -376,6 +439,19 @@ export const useBirthProfileStore = create<BirthProfileState>((set, get) => ({
         await AsyncStorage.removeItem('astroparihar_cached_kundli');
         clearKundliMemoryCache();
       }
+
+      if (authUser?.uid) {
+        fetch(API_ENDPOINTS.birthProfiles, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            uid: authUser.uid,
+            action: 'update',
+            profileId,
+            profile: updatedProfile,
+          }),
+        }).catch(() => {});
+      }
     } catch (e: any) {
       console.warn('Error updating birth profile:', e?.message);
     }
@@ -419,6 +495,14 @@ export const useBirthProfileStore = create<BirthProfileState>((set, get) => ({
         });
         await AsyncStorage.removeItem('astroparihar_cached_kundli');
         clearKundliMemoryCache();
+      }
+
+      if (authUser?.uid) {
+        fetch(API_ENDPOINTS.birthProfiles, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ uid: authUser.uid, action: 'delete', profileId }),
+        }).catch(() => {});
       }
     } catch (e: any) {
       console.warn('Error deleting birth profile:', e?.message);
