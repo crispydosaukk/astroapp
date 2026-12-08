@@ -46,8 +46,9 @@ import { useBirthProfileStore } from '@/services/birthProfileStore';
 import { AppRoutes, go, push, useExtra } from '@/navigation/routes';
 import { submitConsultationReview } from '@/services/reviewService';
 import { fetchAiAstrologers } from '@/services/homeDataService';
-import { deductWalletBalance, getWalletBalance, subscribeWallet } from '@/services/walletService';
+import { deductWalletBalance, getWalletBalance, notifyBalance, subscribeWallet } from '@/services/walletService';
 import { generateZegoRoomId } from '@/services/zegoService';
+import { buildWebRtcCallHtml, ZEGO_ERROR_DETECTOR_JS } from '@/services/webrtcCallHtml';
 import { useCurrencyStore } from '@/services/currencyStore';
 import {
   createConsultationBooking,
@@ -582,8 +583,16 @@ const ConsultationComposer = React.memo(function ConsultationComposer({
 export default function ConsultationScreen() {
   const colors = useThemeColors();
   const cms = useAppScreensCmsStore((s) => s.config.consultation);
-  const extra = useExtra<{ type?: string; astrologer?: Astro; roomID?: string }>();
+  const extra = useExtra<{ type?: string; astrologer?: Astro; roomID?: string; duration?: number }>();
   const astro = extra?.astrologer ?? DEFAULT_ASTRO;
+  const requestedDurationMins = useMemo(() => {
+    const raw = Number(extra?.duration);
+    return Number.isFinite(raw) && raw > 0 ? Math.round(raw) : 5;
+  }, [extra?.duration]);
+  const [bookedDurationMins, setBookedDurationMins] = useState<number>(requestedDurationMins);
+  const bookedDurationRef = useRef<number>(requestedDurationMins);
+  bookedDurationRef.current = bookedDurationMins;
+  const [useWebRtcFallback, setUseWebRtcFallback] = useState<boolean>(false);
   const isVideo = extra?.type !== 'voice';
   const isAi = Boolean((astro as any)?.isAi || astro.name?.includes('(AI)') || (astro.title && astro.title.toLowerCase().includes('ai')));
   // Unified dynamic pricing for all AI astrologers (admin controlled)
@@ -1029,31 +1038,48 @@ export default function ConsultationScreen() {
       const filtered = list.filter((item: any) => item.id !== consultId);
       await AsyncStorage.setItem('astroparihar_consultation_history', JSON.stringify([record, ...filtered]));
 
-      // Also sync to Firestore
-      fetch(`https://firestore.googleapis.com/v1/projects/astroparihar-85e2d/databases/(default)/documents/${isAi ? 'ai_consultations' : 'consultations'}?key=AIzaSyCXZ9S7Th0lpAVLMnZnRlgusCH1dPgF98g`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          fields: {
-            customerId: { stringValue: authUser?.uid || 'anonymous_user' },
-            customerPhone: { stringValue: authUser?.phone || '' },
-            customerName: { stringValue: devoteeName },
-            astrologerName: { stringValue: astro.name },
-            type: { stringValue: isVideo ? 'Video Call' : 'Voice Call' },
-            topic: { stringValue: 'Vedic Kundli & Parihar Consultation' },
-            duration: { stringValue: `${durationMins} min` },
-            durationMinutes: { integerValue: String(durationMins) },
-            price: { doubleValue: charged },
-            amount: { doubleValue: charged },
-            rating: { integerValue: '5' },
-            status: { stringValue: 'completed' },
-            createdAt: { stringValue: dateISO },
-            roomID: { stringValue: roomID },
-            reportId: { stringValue: genReportId },
-            source: { stringValue: isAi ? 'ai' : 'human' },
-          },
-        }),
-      }).catch(() => { });
+      // Also sync to Firestore cleanly without duplicating human consultation bookings
+      if (isAi || !consultationIdRef.current) {
+        fetch(`https://firestore.googleapis.com/v1/projects/astroparihar-85e2d/databases/(default)/documents/${isAi ? 'ai_consultations' : 'consultations'}?key=AIzaSyCXZ9S7Th0lpAVLMnZnRlgusCH1dPgF98g`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            fields: {
+              customerId: { stringValue: authUser?.uid || 'anonymous_user' },
+              customerPhone: { stringValue: authUser?.phone || '' },
+              customerName: { stringValue: devoteeName },
+              astrologerName: { stringValue: astro.name },
+              type: { stringValue: isVideo ? 'Video Call' : 'Voice Call' },
+              topic: { stringValue: 'Vedic Kundli & Parihar Consultation' },
+              duration: { stringValue: `${durationMins} min` },
+              durationMinutes: { integerValue: String(durationMins) },
+              price: { doubleValue: charged },
+              amount: { doubleValue: charged },
+              rating: { integerValue: '5' },
+              status: { stringValue: 'completed' },
+              createdAt: { stringValue: dateISO },
+              roomID: { stringValue: roomID },
+              reportId: { stringValue: genReportId },
+              source: { stringValue: isAi ? 'ai' : 'human' },
+            },
+          }),
+        }).catch(() => { });
+      } else {
+        fetch(`https://firestore.googleapis.com/v1/projects/astroparihar-85e2d/databases/(default)/documents/consultations/${encodeURIComponent(consultationIdRef.current)}?updateMask.fieldPaths=status&updateMask.fieldPaths=durationMinutes&updateMask.fieldPaths=amount&updateMask.fieldPaths=totalAmount&updateMask.fieldPaths=reportId&updateMask.fieldPaths=completedAt&key=AIzaSyCXZ9S7Th0lpAVLMnZnRlgusCH1dPgF98g`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            fields: {
+              status: { stringValue: 'completed' },
+              durationMinutes: { integerValue: String(durationMins) },
+              amount: { doubleValue: charged },
+              totalAmount: { doubleValue: charged },
+              reportId: { stringValue: genReportId },
+              completedAt: { stringValue: dateISO },
+            },
+          }),
+        }).catch(() => { });
+      }
     } catch { }
   };
 
@@ -1234,11 +1260,18 @@ export default function ConsultationScreen() {
       if (!mounted.current) return;
       setBalance(curBal);
 
-      if (curBal < minRequired) {
+      const affordableMins = Math.floor(curBal / Math.max(1, ratePerMin));
+      const bookedMins = Math.max(1, Math.min(requestedDurationMins, affordableMins));
+      const requiredForSelection = ratePerMin * Math.max(5, requestedDurationMins);
+
+      if (curBal < minRequired || curBal < requiredForSelection) {
         setConnecting(false);
         setLowBalanceVisible(true);
         return;
       }
+
+      setBookedDurationMins(bookedMins);
+      bookedDurationRef.current = bookedMins;
 
       // If this is a REAL HUMAN Astrologer:
       // Create live Firestore booking and wait for astrologer acceptance
@@ -1260,7 +1293,7 @@ export default function ConsultationScreen() {
           type: isVideo ? 'video' : 'voice',
           price: ratePerMin,
           roomID,
-          duration: Math.floor(curBal / ratePerMin),
+          duration: bookedMins,
         });
 
         if (!bookingRes.success || !bookingRes.consultationId) {
@@ -1291,7 +1324,7 @@ export default function ConsultationScreen() {
         // Status Polling every 2.5s
         timers.current.poll = setInterval(async () => {
           const statusRes = await getConsultationStatus(activeConsultId);
-          if (!mounted.current) return;
+          if (!mounted.current || callEndedRef.current) return;
 
           if (statusRes.status === 'active') {
             // Astrologer accepted!
@@ -1301,33 +1334,57 @@ export default function ConsultationScreen() {
             requestCallMediaPermissions(isVideo).catch(() => {});
             setIsWaitingAstrologer(false);
             setConnecting(false);
+            setUseWebRtcFallback(false);
             setConnected(true);
 
-            // Trigger server call billing
+            // Deduct 1st minute ONCE (via server start-call-billing; fall back to client wallet deduct only if server billing failed)
+            let serverBilledFirstMin = false;
             try {
-              await startCallBilling(activeConsultId);
+              const billRes = await startCallBilling(activeConsultId);
+              serverBilledFirstMin = Boolean(billRes?.success);
             } catch { }
 
-            // Deduct 1st minute from live database
-            const firstMin = await deductWalletBalance(
-              ratePerMin,
-              `1st Min: ${isVideo ? 'Video' : 'Voice'} Call with ${astro.name}`,
-              astro.name,
-              activeConsultId,
-              { displayAmount: `-${formatPrice(ratePerMin)}` }
-            );
-            if (firstMin.success) {
-              setBalance(firstMin.newBalance);
+            if (serverBilledFirstMin) {
+              const syncedBal = await getWalletBalance();
+              notifyBalance(syncedBal);
+              if (!mounted.current || callEndedRef.current) return;
+              setBalance(syncedBal);
               setTotalCharged(Number(ratePerMin.toFixed(2)));
-              addSystem(`Astrologer accepted! Call connected. First minute (${formatPrice(ratePerMin)}) billed.`);
-              addSystem(`ZegoCloud Room: ${roomID}`);
+              addSystem(`Astrologer accepted! ${bookedMins}-min call connected. First minute (${formatPrice(ratePerMin)}) billed.`);
+              addSystem(`Room: ${roomID}`);
+            } else {
+              const firstMin = await deductWalletBalance(
+                ratePerMin,
+                `1st Min: ${isVideo ? 'Video' : 'Voice'} Call with ${astro.name}`,
+                astro.name,
+                activeConsultId,
+                { displayAmount: `-${formatPrice(ratePerMin)}` }
+              );
+              if (firstMin.success) {
+                setBalance(firstMin.newBalance);
+                setTotalCharged(Number(ratePerMin.toFixed(2)));
+                addSystem(`Astrologer accepted! ${bookedMins}-min call connected. First minute (${formatPrice(ratePerMin)}) billed.`);
+                addSystem(`Room: ${roomID}`);
+              }
             }
 
-            // Start 1-second call duration timer
-            timers.current.call = setInterval(() => setSeconds((s) => s + 1), 1000);
+            // Start 1-second call timer and enforce selected booking duration
+            const maxCallSecs = bookedMins * 60;
+            timers.current.call = setInterval(() => {
+              setSeconds((prev) => {
+                const next = prev + 1;
+                if (next >= maxCallSecs && !callEndedRef.current) {
+                  setTimeout(() => {
+                    if (!callEndedRef.current) endCall();
+                  }, 100);
+                }
+                return next;
+              });
+            }, 1000);
 
-            // Start 60-second billing interval calling live /api/deduct-minute
+            // Start 60-second billing interval calling live /api/deduct-minute (skip deducting beyond bookedMins)
             timers.current.balance = setInterval(async () => {
+              if (callEndedRef.current || secondsRef.current >= maxCallSecs - 2) return;
               const res = await deductWalletBalance(
                 ratePerMin,
                 `${isVideo ? 'Video' : 'Voice'} Call with ${astro.name}`,
@@ -1346,6 +1403,16 @@ export default function ConsultationScreen() {
                 setTimeout(endCall, 800);
               }
             }, 60000);
+
+            // Also monitor if astrologer ends call externally (e.g. native End Call button)
+            timers.current.poll = setInterval(async () => {
+              if (callEndedRef.current || !mounted.current) return;
+              const liveStatus = await getConsultationStatus(activeConsultId);
+              if (liveStatus.status === 'completed' || liveStatus.status === 'cancelled' || liveStatus.status === 'declined') {
+                clearInterval(timers.current.poll);
+                if (!callEndedRef.current) endCall();
+              }
+            }, 4000);
           } else if (statusRes.status === 'declined' || statusRes.status === 'cancelled') {
             clearInterval(timers.current.countdown);
             clearInterval(timers.current.poll);
@@ -1983,7 +2050,7 @@ export default function ConsultationScreen() {
               >
                 <AppIcon name="timer_outlined" color="#FFD700" size={11} />
                 <Text testID="consultation.timer" style={{ marginLeft: 2.5, color: '#FFD700', fontSize: 10.5, fontWeight: '800', letterSpacing: 0.2 }}>
-                  {fmt(seconds)}
+                  {!isAi ? fmt(Math.max(0, bookedDurationMins * 60 - seconds)) : fmt(seconds)}
                 </Text>
               </View>
 
@@ -2107,28 +2174,41 @@ export default function ConsultationScreen() {
                   >
                     <WebView
                       ref={callWebViewRef}
-                      source={{
-                        uri: `${LIVE_BASE_URL}/call/${encodeURIComponent(
-                          roomID
-                        )}?embed=1&role=customer&uid=${encodeURIComponent(
-                          authUser?.uid || 'cust'
-                        )}&name=${encodeURIComponent(devoteeName || 'Devotee')}&type=${
-                          isVideo ? 'video' : 'call'
-                        }&duration=${Math.max(
-                          1,
-                          Math.floor(Math.max(balance, ratePerMin) / Math.max(1, ratePerMin))
-                        )}&nativeBilling=1`,
-                      }}
+                      key={`${roomID}_${useWebRtcFallback ? 'rtc' : 'zego'}`}
+                      source={
+                        useWebRtcFallback
+                          ? {
+                              html: buildWebRtcCallHtml({
+                                roomID,
+                                role: 'customer',
+                                userName: devoteeName || 'Devotee',
+                                isVideo,
+                              }),
+                              baseUrl: LIVE_BASE_URL,
+                            }
+                          : {
+                              uri: `${LIVE_BASE_URL}/call/${encodeURIComponent(
+                                roomID
+                              )}?embed=1&role=customer&uid=${encodeURIComponent(
+                                authUser?.uid || 'cust'
+                              )}&name=${encodeURIComponent(devoteeName || 'Devotee')}&type=${
+                                isVideo ? 'video' : 'call'
+                              }&duration=${bookedDurationMins}&nativeBilling=1`,
+                            }
+                      }
                       style={{ flex: 1, backgroundColor: '#050811' }}
                       javaScriptEnabled
                       domStorageEnabled
                       allowsInlineMediaPlayback
                       mediaPlaybackRequiresUserAction={false}
                       mediaCapturePermissionGrantType="grant"
+                      injectedJavaScript={useWebRtcFallback ? undefined : ZEGO_ERROR_DETECTOR_JS}
                       onMessage={(ev: WebViewMessageEvent) => {
                         try {
                           const data = JSON.parse(ev.nativeEvent.data);
-                          if (data?.type === 'CALL_ENDED' && !callEndedRef.current) {
+                          if (data?.type === 'ZEGO_LOGIN_FAILED' && !useWebRtcFallback) {
+                            setUseWebRtcFallback(true);
+                          } else if (data?.type === 'CALL_ENDED' && !callEndedRef.current) {
                             endCall();
                           }
                         } catch {}

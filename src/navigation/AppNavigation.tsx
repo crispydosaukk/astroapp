@@ -91,6 +91,7 @@ export function AppNavigation({ state, navigation }: BottomTabBarProps) {
     };
   });
 
+  const lastTabTapRef = React.useRef(0);
   const [isKeyboardVisible, setIsKeyboardVisible] = useState(false);
   useEffect(() => {
     const showEvent = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
@@ -105,7 +106,6 @@ export function AppNavigation({ state, navigation }: BottomTabBarProps) {
 
   if (isKeyboardVisible || currentName === 'ai-chat-screen') return null;
 
-  const lastTabTapRef = React.useRef(0);
   const onTabTap = (spec: TabSpec) => {
     const now = Date.now();
     if (now - lastTabTapRef.current < 260) return;

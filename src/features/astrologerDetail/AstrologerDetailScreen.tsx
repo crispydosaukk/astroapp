@@ -454,7 +454,8 @@ export default function AstrologerDetailScreen() {
 
   const minBalance = price * 5;
   const selectedTotalCost = price * selectedDuration;
-  const isSufficient = walletBalance >= minBalance;
+  const requiredBalance = Math.max(minBalance, selectedTotalCost);
+  const isSufficient = walletBalance >= requiredBalance;
 
   const handleQuickRecharge = async (amt: number) => {
     setIsRecharging(true);
@@ -503,7 +504,7 @@ export default function AstrologerDetailScreen() {
       return;
     }
     if (!isSufficient) {
-      setRechargeMsg(`Minimum ${formatPrice(minBalance)} (5 mins) required. Please top up your wallet.`);
+      setRechargeMsg(`Minimum ${formatPrice(requiredBalance)} (${selectedDuration} mins) required. Please top up your wallet.`);
       return;
     }
     sheet.close();
@@ -1291,8 +1292,8 @@ export default function AstrologerDetailScreen() {
                   </View>
                   <Text style={{ marginTop: 4, color: colors.textSecondary, fontSize: 11 }}>
                     {fillCmsTemplate(cms.sheet.lowBalanceTemplate, {
-                      min: formatPrice(minBalance),
-                      needed: formatPrice(Math.max(0, minBalance - walletBalance)),
+                      min: formatPrice(requiredBalance),
+                      needed: formatPrice(Math.max(0, requiredBalance - walletBalance)),
                     })}
                   </Text>
 
@@ -1318,7 +1319,7 @@ export default function AstrologerDetailScreen() {
                   </View>
 
                   <Pressable
-                    onPress={() => handleQuickRecharge(Math.max(currencyCode === 'USD' ? 5 : 100, Math.ceil(minBalance - walletBalance)))}
+                    onPress={() => handleQuickRecharge(Math.max(currencyCode === 'USD' ? 5 : 100, Math.ceil(requiredBalance - walletBalance)))}
                     disabled={isRecharging}
                     style={{ marginTop: 10, borderRadius: 10, overflow: 'hidden' }}
                   >
@@ -1338,7 +1339,7 @@ export default function AstrologerDetailScreen() {
                       <Text style={{ color: colors.isLight ? '#FFFFFF' : '#080D1A', fontSize: 13, fontWeight: '800' }}>
                         {isRecharging
                           ? cms.sheet.processingRechargeLabel
-                          : `${cms.sheet.quickRechargePrefix} ${formatPrice(Math.max(currencyCode === 'USD' ? 5 : 100, Math.ceil(minBalance - walletBalance)))} (${currencyCode === 'INR' ? 'UPI/Cards' : 'Stripe/Cards'})`}
+                          : `${cms.sheet.quickRechargePrefix} ${formatPrice(Math.max(currencyCode === 'USD' ? 5 : 100, Math.ceil(requiredBalance - walletBalance)))} (${currencyCode === 'INR' ? 'UPI/Cards' : 'Stripe/Cards'})`}
                       </Text>
                     </LinearGradient>
                   </Pressable>

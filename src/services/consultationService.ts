@@ -52,6 +52,10 @@ export async function createConsultationBooking(
   const dateStr = now.toISOString().split('T')[0];
   const timeStr = now.toLocaleTimeString('en-US', { hour12: false }).slice(0, 5);
 
+  const safeRatePerMin = Math.max(1, Math.round(Number(params.price) || 25));
+  const safeDurationMins = Math.max(1, Math.round(Number(params.duration) || 5));
+  const estimatedTotalAmount = Math.round(safeRatePerMin * safeDurationMins);
+
   const payload = {
     fields: {
       astrologerId: { stringValue: params.astrologerId },
@@ -66,8 +70,10 @@ export async function createConsultationBooking(
       customerRelation: { stringValue: params.customerRelation || 'Myself' },
       roomID: { stringValue: roomID },
       type: { stringValue: params.type === 'video' ? 'video' : 'call' },
-      price: { integerValue: String(Math.round(params.price || 45)) },
-      duration: { integerValue: String(params.duration || 30) },
+      price: { integerValue: String(safeRatePerMin) },
+      ratePerMin: { integerValue: String(safeRatePerMin) },
+      totalAmount: { integerValue: String(estimatedTotalAmount) },
+      duration: { integerValue: String(safeDurationMins) },
       status: { stringValue: 'pending' },
       date: { stringValue: dateStr },
       time: { stringValue: timeStr },
@@ -99,8 +105,9 @@ export async function createConsultationBooking(
           consultationId,
           roomID,
           type: params.type === 'video' ? 'video' : 'call',
-          price: Math.round(params.price || 45),
-          duration: Math.round(params.duration || 30),
+          price: safeRatePerMin,
+          duration: safeDurationMins,
+          totalAmount: estimatedTotalAmount,
         }),
       }).catch(() => {});
 

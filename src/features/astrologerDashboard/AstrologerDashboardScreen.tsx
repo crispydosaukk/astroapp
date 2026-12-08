@@ -53,6 +53,27 @@ import { useThemeColors } from '@/theme/themeStore';
 import { useAppScreensCmsStore } from '@/services/appScreensCmsStore';
 import { registerAstrologerPushToken } from '@/services/notificationStore';
 import { requestCallMediaPermissions } from '@/utils/mediaPermissions';
+import { buildWebRtcCallHtml, ZEGO_ERROR_DETECTOR_JS } from '@/services/webrtcCallHtml';
+
+function getSessionDurationMins(item?: Record<string, any> | null): number {
+  const raw = Number(item?.durationMinutes || item?.duration || 5);
+  return Number.isFinite(raw) && raw > 0 ? Math.round(raw) : 5;
+}
+
+function getSessionRatePerMin(item?: Record<string, any> | null, fallbackRate = 25): number {
+  const raw = Number(item?.ratePerMin ?? item?.price);
+  return Number.isFinite(raw) && raw > 0 ? raw : (fallbackRate || 25);
+}
+
+function getSessionEstimatedTotal(item?: Record<string, any> | null, fallbackRate = 25): number {
+  const billed = Number(item?.totalBilledAmount);
+  if (Number.isFinite(billed) && billed > 0) return Math.round(billed);
+  const explicitTotal = Number(item?.totalAmount);
+  if (Number.isFinite(explicitTotal) && explicitTotal > 0) return Math.round(explicitTotal);
+  const explicitAmt = Number(item?.amount);
+  if (Number.isFinite(explicitAmt) && explicitAmt > 0) return Math.round(explicitAmt);
+  return Math.round(getSessionRatePerMin(item, fallbackRate) * getSessionDurationMins(item));
+}
 
 type MainTab = 'overview' | 'consultations' | 'earnings' | 'profile';
 type ConsultSubTab = 'requests' | 'active' | 'history';
@@ -136,6 +157,7 @@ export default function AstrologerDashboardScreen() {
   const [activeCallSession, setActiveCallSession] = useState<Record<string, any> | null>(null);
   const [callTimeLeft, setCallTimeLeft] = useState<number>(300);
   const [useWebZegoView, setUseWebZegoView] = useState<boolean>(false);
+  const [useWebRtcFallback, setUseWebRtcFallback] = useState<boolean>(false);
   const [isMicMuted, setIsMicMuted] = useState<boolean>(false);
   const [isCamOff, setIsCamOff] = useState<boolean>(false);
 
@@ -469,7 +491,7 @@ export default function AstrologerDashboardScreen() {
   const completedTransactions = consultations.filter((c) => c.status === 'completed');
   const completedConsultationsCount = Math.max(consultationsCompleted, completedTransactions.length);
   const totalEarnings = completedTransactions.reduce(
-    (sum, item) => sum + (Number(item.price) || pricePerMin * (Number(item.duration) || 10)),
+    (sum, item) => sum + getSessionEstimatedTotal(item, pricePerMin),
     0
   );
   const todayStr = new Date().toDateString();
@@ -478,7 +500,7 @@ export default function AstrologerDashboardScreen() {
     return dt ? new Date(dt).toDateString() === todayStr : false;
   });
   const todayEarnings = todayCompleted.reduce(
-    (sum, item) => sum + (Number(item.price) || pricePerMin * (Number(item.duration) || 10)),
+    (sum, item) => sum + getSessionEstimatedTotal(item, pricePerMin),
     0
   );
   const totalWithdrawnOrPending = payoutsList
@@ -690,6 +712,7 @@ export default function AstrologerDashboardScreen() {
       setConsultationsCompleted((prev) => prev + 1);
       if (activeCallSession?.id === sessionItem.id) {
         setActiveCallSession(null);
+        setUseWebRtcFallback(false);
       }
       showSnackBar('Consultation completed and logged in Earnings.');
     } catch {
@@ -699,10 +722,11 @@ export default function AstrologerDashboardScreen() {
 
   const openLiveCallRoom = async (sessionItem: Record<string, any>) => {
     stopIncomingRing();
-    const durMins = Number(sessionItem.duration) || 10;
+    const durMins = getSessionDurationMins(sessionItem);
     const isVideoCall = sessionItem.type === 'video';
     await requestCallMediaPermissions(isVideoCall).catch(() => {});
     setCallTimeLeft(durMins * 60);
+    setUseWebRtcFallback(false);
     setUseWebZegoView(Platform.OS !== 'web');
     setActiveCallSession(sessionItem);
 
@@ -730,7 +754,7 @@ export default function AstrologerDashboardScreen() {
     const summary = `Available Balance: ₹${availableBalance.toLocaleString()} | Total Earned: ₹${totalEarnings.toLocaleString()} | Completed Calls: ${completedTransactions.length}`;
     const lines = completedTransactions.slice(0, 25).map(
       (txn) =>
-        `• ${String(txn.id || 'TXN').slice(0, 9).toUpperCase()} | ${txn.customerName || 'Customer'} | ₹${txn.price || 0} | ${txn.date || txn.createdAt || ''}`
+        `• ${String(txn.id || 'TXN').slice(0, 9).toUpperCase()} | ${txn.customerName || 'Customer'} | ₹${getSessionEstimatedTotal(txn, pricePerMin)} | ${txn.date || txn.createdAt || ''}`
     );
     const bodyText = [header, summary, '', ...(lines.length ? lines : ['No completed transactions recorded yet.'])].join('\n');
     try {
@@ -1024,8 +1048,7 @@ export default function AstrologerDashboardScreen() {
                   </Text>
                 </View>
                 <Text style={{ color: '#FFFFFF', fontSize: 12.5, marginTop: 2 }}>
-                  <Text style={{ fontWeight: '800' }}>{req.customerName || 'Customer'}</Text> is
-                  waiting ({req.duration || 10} mins • ₹{req.price || 250})
+                  <Text style={{ fontWeight: '800' }}>{req.customerName || 'Customer'}</Text> is waiting ({getSessionDurationMins(req)} mins • ₹{getSessionEstimatedTotal(req, pricePerMin)})
                 </Text>
               </View>
             </View>
@@ -1756,13 +1779,13 @@ export default function AstrologerDashboardScreen() {
                       <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
                         <Text style={{ color: colors.textSecondary, fontSize: 12.5 }}>Duration:</Text>
                         <Text style={{ color: colors.textPrimary, fontSize: 12.5, fontWeight: '700' }}>
-                          {req.duration || 10} mins
+                          {getSessionDurationMins(req)} mins
                         </Text>
                       </View>
                       <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
                         <Text style={{ color: colors.textSecondary, fontSize: 12.5 }}>Earnings:</Text>
                         <Text style={{ color: AppColors.success, fontSize: 13, fontWeight: '800' }}>
-                          ₹{req.price || pricePerMin * 10}
+                          ₹{getSessionEstimatedTotal(req, pricePerMin)} (₹{getSessionRatePerMin(req, pricePerMin)}/min)
                         </Text>
                       </View>
                     </View>
@@ -1827,7 +1850,7 @@ export default function AstrologerDashboardScreen() {
                         </Text>
                       </View>
                       <Text style={{ color: colors.goldAccent, fontSize: 15, fontWeight: '800' }}>
-                        ₹{sess.price || 250}
+                        ₹{getSessionEstimatedTotal(sess, pricePerMin)}
                       </Text>
                     </View>
 
@@ -1900,7 +1923,7 @@ export default function AstrologerDashboardScreen() {
                   >
                     <Text style={{ color: colors.textSecondary, fontSize: 12 }}>Earnings:</Text>
                     <Text style={{ color: colors.textPrimary, fontSize: 13, fontWeight: '800' }}>
-                      {hist.status === 'completed' ? `₹${hist.price || 250}` : '₹0'}
+                      {hist.status === 'completed' ? `₹${getSessionEstimatedTotal(hist, pricePerMin)}` : '₹0'}
                     </Text>
                   </View>
                 </View>
@@ -2061,7 +2084,7 @@ export default function AstrologerDashboardScreen() {
                       </Text>
                     </View>
                     <Text style={{ color: AppColors.success, fontSize: 14.5, fontWeight: '800' }}>
-                      +₹{txn.price || 250}
+                      +₹{getSessionEstimatedTotal(txn, pricePerMin)}
                     </Text>
                   </View>
                 ))
@@ -2434,25 +2457,41 @@ export default function AstrologerDashboardScreen() {
           {useWebZegoView && activeCallSession?.roomID && Platform.OS !== 'web' ? (
             <WebView
               ref={astroCallWebViewRef}
-              source={{
-                uri: `${LIVE_BASE_URL}/call/${encodeURIComponent(
-                  activeCallSession.roomID
-                )}?embed=1&role=astrologer&uid=${encodeURIComponent(
-                  currentId || 'astrologer'
-                )}&name=${encodeURIComponent(astrologerName)}&type=${
-                  activeCallSession.type === 'video' ? 'video' : 'call'
-                }&duration=${encodeURIComponent(String(activeCallSession.duration || 10))}`,
-              }}
+              key={`${activeCallSession.roomID}_${useWebRtcFallback ? 'rtc' : 'zego'}`}
+              source={
+                useWebRtcFallback
+                  ? {
+                      html: buildWebRtcCallHtml({
+                        roomID: String(activeCallSession.roomID),
+                        role: 'astrologer',
+                        userName: astrologerName,
+                        isVideo: activeCallSession.type === 'video',
+                      }),
+                      baseUrl: LIVE_BASE_URL,
+                    }
+                  : {
+                      uri: `${LIVE_BASE_URL}/call/${encodeURIComponent(
+                        activeCallSession.roomID
+                      )}?embed=1&role=astrologer&uid=${encodeURIComponent(
+                        currentId || 'astrologer'
+                      )}&name=${encodeURIComponent(astrologerName)}&type=${
+                        activeCallSession.type === 'video' ? 'video' : 'call'
+                      }&duration=${encodeURIComponent(String(getSessionDurationMins(activeCallSession)))}`,
+                    }
+              }
               style={{ flex: 1, backgroundColor: '#050811' }}
               javaScriptEnabled
               domStorageEnabled
               allowsInlineMediaPlayback
               mediaPlaybackRequiresUserAction={false}
               mediaCapturePermissionGrantType="grant"
+              injectedJavaScript={useWebRtcFallback ? undefined : ZEGO_ERROR_DETECTOR_JS}
               onMessage={(ev: WebViewMessageEvent) => {
                 try {
                   const data = JSON.parse(ev.nativeEvent.data);
-                  if (data?.type === 'CALL_ENDED' && activeCallSession) {
+                  if (data?.type === 'ZEGO_LOGIN_FAILED' && !useWebRtcFallback) {
+                    setUseWebRtcFallback(true);
+                  } else if (data?.type === 'CALL_ENDED' && activeCallSession) {
                     handleEndActiveCall(activeCallSession);
                   }
                 } catch {}
