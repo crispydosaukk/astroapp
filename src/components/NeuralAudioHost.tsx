@@ -1,5 +1,5 @@
 import React, { useEffect, useRef } from 'react';
-import { Platform, View } from 'react-native';
+import { AppState, Platform, View } from 'react-native';
 import { WebView, WebViewMessageEvent } from 'react-native-webview';
 
 export interface NeuralAudioCallbacks {
@@ -48,10 +48,13 @@ export function stopNeuralAudio(): void {
   if (Platform.OS === 'web') {
     try {
       if (webHtmlAudioGlobal) {
+        webHtmlAudioGlobal.onplay = null;
         webHtmlAudioGlobal.onended = null;
         webHtmlAudioGlobal.onerror = null;
         webHtmlAudioGlobal.pause();
+        webHtmlAudioGlobal.removeAttribute?.('src');
         webHtmlAudioGlobal.src = '';
+        webHtmlAudioGlobal.load?.();
         webHtmlAudioGlobal = null;
       }
     } catch {}
@@ -158,12 +161,12 @@ export function playNeuralAudioBase64(
       return;
     }
 
-    // Safety guard: if audio hasn't started within 5.5 seconds, trigger graceful fallback
+    // Safety guard: if audio hasn't started within 8.5 seconds, silence WebView audio BEFORE falling back so two voices never overlap
     activePlayback.startTimer = setTimeout(() => {
       if (activePlayback && activePlayback.id === myId && !activePlayback.settled) {
-        finish(false, 'Audio start timeout');
+        stopNeuralAudio();
       }
-    }, 5500);
+    }, 8500);
 
     try {
       const payload = JSON.stringify({
@@ -250,9 +253,16 @@ const NEURAL_AUDIO_HTML = `
           currentUrl = URL.createObjectURL(blob);
 
           audioEl.onplay = function() {
-            if (currentId === id) {
-              post({ type: 'START', id: id });
+            if (currentId !== id) {
+              try {
+                audioEl.pause();
+                audioEl.removeAttribute('src');
+                audioEl.load();
+              } catch (e) {}
+              cleanupUrl();
+              return;
             }
+            post({ type: 'START', id: id });
           };
           audioEl.onended = function() {
             if (currentId === id) {
@@ -286,7 +296,25 @@ const NEURAL_AUDIO_HTML = `
             } catch (e) {}
           }
           var playPromise = audioEl.play();
-          if (playPromise && typeof playPromise.catch === 'function') {
+          if (playPromise && typeof playPromise.then === 'function') {
+            playPromise.then(function() {
+              if (currentId !== id) {
+                try {
+                  audioEl.pause();
+                  audioEl.removeAttribute('src');
+                  audioEl.load();
+                } catch (e) {}
+                cleanupUrl();
+              }
+            }).catch(function(err) {
+              var msg = String(err && err.message ? err.message : err);
+              var isAbort = err && (err.name === 'AbortError' || msg.indexOf('interrupted') !== -1);
+              if (currentId === id && !isAbort) {
+                cleanupUrl();
+                post({ type: 'ERROR', id: id, msg: msg });
+              }
+            });
+          } else if (playPromise && typeof playPromise.catch === 'function') {
             playPromise.catch(function(err) {
               var msg = String(err && err.message ? err.message : err);
               var isAbort = err && (err.name === 'AbortError' || msg.indexOf('interrupted') !== -1);
@@ -302,6 +330,15 @@ const NEURAL_AUDIO_HTML = `
       };
 
       post({ type: 'READY' });
+
+      document.addEventListener('visibilitychange', function() {
+        if (document.hidden && window.__apStopAudio) {
+          window.__apStopAudio();
+        }
+      });
+      window.addEventListener('pagehide', function() {
+        if (window.__apStopAudio) window.__apStopAudio();
+      });
     })();
   </script>
 </body>
@@ -316,7 +353,13 @@ export function NeuralAudioHost() {
   const localRef = useRef<WebView<any> | null>(null);
 
   useEffect(() => {
+    const appStateSub = AppState.addEventListener('change', (state) => {
+      if (state !== 'active') {
+        stopNeuralAudio();
+      }
+    });
     return () => {
+      appStateSub.remove();
       stopNeuralAudio();
       if (webViewRefGlobal === localRef.current) {
         webViewRefGlobal = null;

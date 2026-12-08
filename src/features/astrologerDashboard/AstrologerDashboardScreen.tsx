@@ -12,9 +12,11 @@ import { Image } from 'expo-image';
 import * as ImagePicker from 'expo-image-picker';
 import * as Speech from 'expo-speech';
 import { StatusBar } from 'expo-status-bar';
+import { useFocusEffect } from 'expo-router';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  AppState,
   Linking,
   Platform,
   Pressable,
@@ -25,7 +27,7 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
-import { WebView } from 'react-native-webview';
+import { WebView, WebViewMessageEvent } from 'react-native-webview';
 import { AppBar } from '@/components/AppBar';
 import { AppIcon } from '@/components/AppIcon';
 import { ElevatedButton, LinearProgress, OutlinedButton, StatusBadge, Switch } from '@/components/common';
@@ -154,6 +156,28 @@ export default function AstrologerDashboardScreen() {
 
   const pollTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const alertedIncomingIdsRef = useRef<Set<string>>(new Set());
+  const astroCallWebViewRef = useRef<WebView<any> | null>(null);
+
+  const stopAstroCallWebViewAudio = useCallback(() => {
+    try {
+      astroCallWebViewRef.current?.injectJavaScript(`
+        (function() {
+          try { if (window.__apStopCallAudio) window.__apStopCallAudio(); } catch (e) {}
+          try {
+            var els = document.querySelectorAll('audio, video');
+            for (var i = 0; i < els.length; i++) {
+              els[i].pause();
+              if (els[i].srcObject && els[i].srcObject.getTracks) {
+                els[i].srcObject.getTracks().forEach(function(t) { t.stop(); });
+              }
+              els[i].srcObject = null;
+            }
+          } catch (e) {}
+        })();
+        true;
+      `);
+    } catch {}
+  }, []);
 
   const stopIncomingRing = useCallback(() => {
     try {
@@ -413,11 +437,27 @@ export default function AstrologerDashboardScreen() {
     }
   }, [incomingReqKey, activeCallSession, stopIncomingRing]);
 
+  useFocusEffect(
+    useCallback(() => {
+      return () => {
+        stopIncomingRing();
+        stopAstroCallWebViewAudio();
+      };
+    }, [stopIncomingRing, stopAstroCallWebViewAudio])
+  );
+
   useEffect(() => {
+    const appStateSub = AppState.addEventListener('change', (nextState) => {
+      if (nextState !== 'active') {
+        stopIncomingRing();
+      }
+    });
     return () => {
+      appStateSub.remove();
       stopIncomingRing();
+      stopAstroCallWebViewAudio();
     };
-  }, [stopIncomingRing]);
+  }, [stopIncomingRing, stopAstroCallWebViewAudio]);
   const activeSessions = consultations.filter((c) => c.status === 'active');
   const historySessions = consultations.filter(
     (c) =>
@@ -638,6 +678,8 @@ export default function AstrologerDashboardScreen() {
   };
 
   const handleEndActiveCall = async (sessionItem: Record<string, any>) => {
+    stopIncomingRing();
+    stopAstroCallWebViewAudio();
     try {
       if (!sessionItem.isLocalSimulation) {
         await completeConsultationBooking(sessionItem.id);
@@ -2326,7 +2368,14 @@ export default function AstrologerDashboardScreen() {
          ===================================================================================== */}
       <PortalOverlay
         visible={activeCallSession !== null}
-        onRequestClose={() => setActiveCallSession(null)}
+        onRequestClose={() => {
+          stopAstroCallWebViewAudio();
+          if (activeCallSession) {
+            handleEndActiveCall(activeCallSession);
+          } else {
+            setActiveCallSession(null);
+          }
+        }}
       >
         <SafeAreaView style={{ flex: 1, backgroundColor: '#050811' }}>
           {/* Top Floating Call Control Bar (Matches `/call/[roomID]/page.tsx` lines 386-441) */}
@@ -2384,6 +2433,7 @@ export default function AstrologerDashboardScreen() {
           {/* Main Call Stage: Toggleable between ZegoCloud WebRTC Room & Native Astrologer Desk */}
           {useWebZegoView && activeCallSession?.roomID && Platform.OS !== 'web' ? (
             <WebView
+              ref={astroCallWebViewRef}
               source={{
                 uri: `${LIVE_BASE_URL}/call/${encodeURIComponent(
                   activeCallSession.roomID
@@ -2399,7 +2449,7 @@ export default function AstrologerDashboardScreen() {
               allowsInlineMediaPlayback
               mediaPlaybackRequiresUserAction={false}
               mediaCapturePermissionGrantType="grant"
-              onMessage={(ev) => {
+              onMessage={(ev: WebViewMessageEvent) => {
                 try {
                   const data = JSON.parse(ev.nativeEvent.data);
                   if (data?.type === 'CALL_ENDED' && activeCallSession) {

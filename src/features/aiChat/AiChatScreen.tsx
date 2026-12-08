@@ -1,24 +1,22 @@
 import { LinearGradient } from 'expo-linear-gradient';
-import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
+import { router, useFocusEffect, useLocalSearchParams, useNavigation } from 'expo-router';
+import { useIsFocused } from '@react-navigation/native';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Alert,
   AppState,
   Dimensions,
   FlatList,
   Keyboard,
   KeyboardAvoidingView,
-  LayoutAnimation,
   Modal,
   Platform,
   Pressable,
   ScrollView,
-  UIManager,
   useWindowDimensions,
   View,
 } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import Animated, { useAnimatedStyle, useSharedValue, withDelay, withTiming } from 'react-native-reanimated';
+import Animated, { useAnimatedStyle, useSharedValue, withDelay, withRepeat, withSequence, withTiming } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Path } from 'react-native-svg';
 import { AnimatedPressable } from '@/components/AnimatedBox';
@@ -26,7 +24,7 @@ import { AppIcon } from '@/components/AppIcon';
 import { AppImage } from '@/components/AppImage';
 import { lh, Text, TextInput } from '@/components/Text';
 import { MarkdownText } from '@/components/MarkdownText';
-import { AppRoutes, go, push } from '@/navigation/routes';
+import { AppRoutes, go, push, useExtra } from '@/navigation/routes';
 import { useAuthStore } from '@/features/auth/authStore';
 import { useBirthProfileStore } from '@/services/birthProfileStore';
 import { useCurrencyStore } from '@/services/currencyStore';
@@ -36,9 +34,8 @@ import {
   rechargeWallet,
   subscribeWallet,
 } from '@/services/walletService';
-import { showSnackBar } from '@/components/overlays';
+import { showConfirmDialog, showSnackBar } from '@/components/overlays';
 import { withAlpha } from '@/theme/colors';
-import { useController } from '@/utils/anim';
 import {
   sendLiveAIChatMessage,
   stripTrailingAstrologerQuestions,
@@ -68,9 +65,7 @@ import { fetchAiAstrologers } from '@/services/homeDataService';
 import { analyzeQueryClarification } from './aiChatClarification';
 import { fillCmsTemplate, useAppScreensCmsStore } from '@/services/appScreensCmsStore';
 
-if (Platform.OS === 'android' && UIManager.setLayoutAnimationEnabledExperimental) {
-  UIManager.setLayoutAnimationEnabledExperimental(true);
-}
+// LayoutAnimation enabled globally hurts Android FlatList scrolling/heavy-load perf; keep local & lightweight.
 
 export interface ChatMessage {
   isUser: boolean;
@@ -181,7 +176,7 @@ const QUICK_PROMPTS_BY_LANG: Record<string, string[]> = {
   English: [
     '🕉️ Mantra: What daily Vedic mantra & Japa protocol should I chant for planetary peace?',
     '⬡ Yantra: Which energized Yantra should I install at home to remove doshas & attract prosperity?',
-    '🔥 Homa: Which sacred Vedic Homa (Navagraha/Ganapathi/Chandi) is recommended for my chart?',
+    '🔥 Homa: Which sacred Vedic Homa is specifically suited for my chart & planetary doshas?',
     '🪔 Ishta Devata: Who is my Ishta Devata & Kuladevata, and which temple pariharam should I visit?',
     '💎 Gemstone: Which lucky Ratna (gemstone) and metal should I wear according to my Kundli?',
     '📿 Rudraksha: Which Mukhi Rudraksha is most auspicious for my nakshatra, health & mind?',
@@ -270,13 +265,13 @@ const WHATSAPP_DOODLE_EMOJIS = [
   '🔥', '🌊', '🪔', '🛡️', '🎶', '💌', '🧭', '🌠',
 ];
 
-function WhatsAppBackground() {
+const WhatsAppBackground = React.memo(function WhatsAppBackground() {
   const { width, height } = useWindowDimensions();
 
   // WhatsApp-style scattered doodle emojis
   const doodleItems = useMemo(() => {
-    const colSpacing = 48;
-    const rowSpacing = 52;
+    const colSpacing = 74;
+    const rowSpacing = 80;
     const cols = Math.ceil(width / colSpacing) + 2;
     const rows = Math.ceil(height / rowSpacing) + 2;
     const items: {
@@ -319,7 +314,7 @@ function WhatsAppBackground() {
 
   // Subtle micro constellation lines & dots between doodles
   const { lines, dots } = useMemo(() => {
-    const spacing = 72;
+    const spacing = 104;
     let l = '';
     let d = '';
     for (let x = 0; x < width + spacing; x += spacing) {
@@ -339,12 +334,15 @@ function WhatsAppBackground() {
   return (
     <View
       pointerEvents="none"
+      renderToHardwareTextureAndroid
+      shouldRasterizeIOS
       style={{
         position: 'absolute',
         top: 0,
         left: 0,
         right: 0,
         bottom: 0,
+        backgroundColor: '#EFE7DE',
         overflow: 'hidden',
       }}
     >
@@ -375,10 +373,25 @@ function WhatsAppBackground() {
       ))}
     </View>
   );
-}
+});
 
-function TypingIndicator({ language = 'English', astrologerName = 'Astrologer' }: { language?: string; astrologerName?: string }) {
-  const ctl = useController({ duration: 900, repeat: true, autoStart: true });
+const TypingDot = React.memo(function TypingDot({ delayMs }: { delayMs: number }) {
+  const y = useSharedValue(0);
+  useEffect(() => {
+    y.value = withDelay(
+      delayMs,
+      withRepeat(
+        withSequence(withTiming(-4, { duration: 280 }), withTiming(0, { duration: 280 }), withTiming(0, { duration: 260 })),
+        -1,
+        false
+      )
+    );
+  }, [delayMs, y]);
+  const animStyle = useAnimatedStyle(() => ({ transform: [{ translateY: y.value }] }));
+  return <Animated.View style={[{ marginHorizontal: 1.5, width: 5, height: 5, borderRadius: 2.5, backgroundColor: '#C9A84C' }, animStyle]} />;
+});
+
+const TypingIndicator = React.memo(function TypingIndicator({ language = 'English', astrologerName = 'Astrologer' }: { language?: string; astrologerName?: string }) {
   const cms = useAppScreensCmsStore((s) => s.config.aiChat);
   const tipText =
     cms.typingTipByLang?.[language] ||
@@ -413,11 +426,9 @@ function TypingIndicator({ language = 'English', astrologerName = 'Astrologer' }
             {astrologerName}
           </Text>
           <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-            {[0, 1, 2].map((i) => {
-              const t = Math.min(1, Math.max(0, ctl.value - i * 0.33));
-              const bounce = t < 0.5 ? t * 2 : (1 - t) * 2;
-              return <View key={i} style={{ marginHorizontal: 1.5, width: 5, height: 5, borderRadius: 2.5, backgroundColor: '#C9A84C', transform: [{ translateY: -bounce * 4 }] }} />;
-            })}
+            <TypingDot delayMs={0} />
+            <TypingDot delayMs={150} />
+            <TypingDot delayMs={300} />
           </View>
         </View>
         <Text style={{ color: '#4B5563', fontSize: 11, fontWeight: '600', lineHeight: 15 }}>
@@ -426,7 +437,7 @@ function TypingIndicator({ language = 'English', astrologerName = 'Astrologer' }
       </View>
     </View>
   );
-}
+});
 
 export const STRUCTURED_CARD_STRINGS: Record<string, {
   activeDasha: string;
@@ -747,7 +758,7 @@ export function localizeAstrologicalString(text: string, lang: string): string {
   return result;
 }
 
-function StructuredAnalysisCard({ structured, language }: { structured: ChatMessage['structured']; language: string }) {
+const StructuredAnalysisCard = React.memo(function StructuredAnalysisCard({ structured, language }: { structured: ChatMessage['structured']; language: string }) {
   const [expanded, setExpanded] = useState(false);
   const cms = useAppScreensCmsStore((s) => s.config.aiChat);
   if (!structured) return null;
@@ -862,9 +873,11 @@ function StructuredAnalysisCard({ structured, language }: { structured: ChatMess
       ) : null}
     </View>
   );
-}
+});
 
-function Bubble({
+const SEEN_BUBBLE_KEYS = new Set<string>();
+
+const Bubble = React.memo(function Bubble({
   msg,
   index,
   onPromptTap,
@@ -882,10 +895,17 @@ function Bubble({
   const { width } = useWindowDimensions();
   const cmsAudio = useAppScreensCmsStore((s) => s.config.aiChat.audioLabelByLang);
   const audioLabels = cmsAudio?.[language] || AUDIO_LABEL_BY_LANG[language] || AUDIO_LABEL_BY_LANG.English;
-  const p = useSharedValue(0);
+  const seenKey = `${index}_${msg.time}_${msg.text.slice(0, 24)}`;
+  const shouldAnimate = !SEEN_BUBBLE_KEYS.has(seenKey) && index > 0;
+  const p = useSharedValue(shouldAnimate ? 0 : 1);
   useEffect(() => {
-    p.value = withDelay(Math.min(180, Math.max(0, index * 25)), withTiming(1, { duration: 280 }));
-  }, [index, p]);
+    if (!SEEN_BUBBLE_KEYS.has(seenKey)) {
+      SEEN_BUBBLE_KEYS.add(seenKey);
+      if (shouldAnimate) {
+        p.value = withTiming(1, { duration: 160 });
+      }
+    }
+  }, [seenKey, shouldAnimate, p]);
   const maxW = width * 0.82;
   const anim = useAnimatedStyle(() => {
     const slide = 1 - Math.pow(1 - p.value, 3);
@@ -1047,7 +1067,7 @@ function Bubble({
       {msg.isUser ? <View style={{ width: 4 }} /> : null}
     </Animated.View>
   );
-}
+});
 
 export interface TopicItem {
   id: string;
@@ -1221,6 +1241,167 @@ export const TOPICS: TopicItem[] = [
   },
 ];
 
+interface AiChatComposerProps {
+  isAuth: boolean;
+  isTyping: boolean;
+  walletLoading: boolean;
+  freeChatsLoading: boolean;
+  freeChatsRemaining: number;
+  walletBalance: number;
+  promptCostINR: number;
+  selectedLanguage: string;
+  placeholder: string;
+  authPlaceholder: string;
+  keyboardSpacerHeight: number;
+  onRequireAuth: () => void;
+  onRequireRecharge: () => void;
+  onSendText: (text: string) => void;
+  onKeyboardGone: () => void;
+}
+
+const AiChatComposer = React.memo(function AiChatComposer({
+  isAuth,
+  isTyping,
+  walletLoading,
+  freeChatsLoading,
+  freeChatsRemaining,
+  walletBalance,
+  promptCostINR,
+  selectedLanguage,
+  placeholder,
+  authPlaceholder,
+  keyboardSpacerHeight,
+  onRequireAuth,
+  onRequireRecharge,
+  onSendText,
+  onKeyboardGone,
+}: AiChatComposerProps) {
+  const [input, setInput] = useState('');
+  const inputRef = useRef<any>(null);
+
+  const handleSubmit = () => {
+    if (!isAuth) {
+      onRequireAuth();
+    } else if (isTyping) {
+      return;
+    } else if (!walletLoading && !freeChatsLoading && freeChatsRemaining <= 0 && walletBalance < promptCostINR) {
+      onRequireRecharge();
+    } else if (input.trim().length > 0) {
+      const toSend = input.trim();
+      setInput('');
+      onSendText(toSend);
+    }
+  };
+
+  return (
+    <View
+      style={{
+        backgroundColor: '#EFE7DE',
+        borderTopWidth: 0.5,
+        borderTopColor: 'rgba(0,0,0,0.06)',
+      }}
+    >
+      <View
+        style={{
+          flexDirection: 'row',
+          alignItems: 'center',
+          backgroundColor: 'rgba(0, 168, 132, 0.08)',
+          paddingHorizontal: 14,
+          paddingVertical: 5,
+          borderBottomWidth: 0.5,
+          borderBottomColor: 'rgba(0, 168, 132, 0.15)',
+        }}
+      >
+        <AppIcon name="lightbulb" size={13} color="#008069" style={{ marginRight: 6 }} />
+        <Text style={{ color: '#008069', fontSize: 11, fontWeight: '700', flex: 1 }} numberOfLines={1}>
+          {selectedLanguage === 'Telugu'
+            ? 'చిట్కా: కెరీర్, వివాహం, ఆర్థికం లేదా గ్రహ దోషాల గురించి అడగండి'
+            : selectedLanguage === 'Hindi'
+              ? 'सुझाव: करियर, विवाह, धन लाभ या ग्रह शांति उपाय पूछें'
+              : 'Tip: Ask about your career, marriage timing, wealth or dosha remedies'}
+        </Text>
+      </View>
+
+      <View
+        style={{
+          flexDirection: 'row',
+          alignItems: 'center',
+          paddingHorizontal: 12,
+          paddingTop: 8,
+          paddingBottom: 8,
+        }}
+      >
+        <Pressable
+          onPress={() => {
+            if (!isAuth) {
+              onRequireAuth();
+            } else {
+              inputRef.current?.focus();
+            }
+          }}
+          style={{
+            flex: 1,
+            minHeight: 44,
+            borderRadius: 24,
+            backgroundColor: '#FFFFFF',
+            flexDirection: 'row',
+            alignItems: 'center',
+            paddingHorizontal: 12,
+            shadowColor: '#000',
+            shadowOpacity: 0.06,
+            shadowRadius: 2,
+            elevation: 1,
+          }}
+        >
+          <AppIcon name="mood" size={22} color="#8696A0" style={{ marginRight: 6 }} />
+          <TextInput
+            ref={inputRef}
+            testID="aiChat.input"
+            value={input}
+            onChangeText={setInput}
+            multiline
+            numberOfLines={4}
+            placeholder={!isAuth ? authPlaceholder : placeholder}
+            placeholderTextColor="#8A8A8A"
+            editable={isAuth}
+            onBlur={() => {
+              if (!Keyboard.isVisible()) {
+                onKeyboardGone();
+              }
+            }}
+            onSubmitEditing={handleSubmit}
+            style={{ flex: 1, paddingVertical: 10, color: '#111B21', fontSize: 14, maxHeight: 4 * 22 + 20 }}
+          />
+        </Pressable>
+        <Pressable
+          testID="aiChat.send"
+          onPress={handleSubmit}
+          disabled={isTyping || (isAuth && input.trim().length === 0 && (freeChatsRemaining > 0 || walletBalance >= promptCostINR))}
+          style={{
+            marginLeft: 8,
+            width: 44,
+            height: 44,
+            borderRadius: 22,
+            backgroundColor: '#00A884',
+            alignItems: 'center',
+            justifyContent: 'center',
+            opacity: !isAuth || input.trim().length > 0 || (freeChatsRemaining <= 0 && walletBalance < promptCostINR) ? 1 : 0.6,
+            shadowColor: '#00A884',
+            shadowOpacity: 0.35,
+            shadowRadius: 4,
+            elevation: 2,
+          }}
+        >
+          <AppIcon name={!isAuth ? 'lock' : 'send_rounded'} color="#FFFFFF" size={19} />
+        </Pressable>
+      </View>
+
+      {/* Dedicated Keyboard Spacer that cleanly matches keyboard height */}
+      <View style={{ height: keyboardSpacerHeight }} />
+    </View>
+  );
+});
+
 export default function AiChatScreen() {
   const insets = useSafeAreaInsets();
   const { height: windowHeight } = useWindowDimensions();
@@ -1230,7 +1411,7 @@ export default function AiChatScreen() {
   const cms = useAppScreensCmsStore((s) => s.config.aiChat);
   const activeLanguages = cms.languages?.length ? cms.languages : LANGUAGES;
   const activeAiModels = cms.aiModels?.length ? cms.aiModels : AI_MODELS;
-  const params = useLocalSearchParams<{
+  const rawParams = useLocalSearchParams<{
     initialPrompt?: string;
     astrologerName?: string;
     astrologerId?: string;
@@ -1239,6 +1420,27 @@ export default function AiChatScreen() {
     voiceId?: string;
     gender?: string;
   }>();
+  const routeExtra = useExtra<{
+    initialPrompt?: string;
+    astrologerName?: string;
+    astrologerId?: string;
+    avatarUrl?: string;
+    voiceGender?: string;
+    voiceId?: string;
+    gender?: string;
+  }>();
+  const params = useMemo(
+    () => ({
+      initialPrompt: routeExtra?.initialPrompt || rawParams.initialPrompt,
+      astrologerName: routeExtra?.astrologerName || rawParams.astrologerName,
+      astrologerId: routeExtra?.astrologerId || rawParams.astrologerId,
+      avatarUrl: routeExtra?.avatarUrl || rawParams.avatarUrl,
+      voiceGender: routeExtra?.voiceGender || rawParams.voiceGender,
+      voiceId: routeExtra?.voiceId || rawParams.voiceId,
+      gender: routeExtra?.gender || rawParams.gender,
+    }),
+    [routeExtra, rawParams.initialPrompt, rawParams.astrologerName, rawParams.astrologerId, rawParams.avatarUrl, rawParams.voiceGender, rawParams.voiceId, rawParams.gender]
+  );
 
   const selectedLanguage = useLanguageStore((s) => s.selectedLanguage);
   const setSelectedLanguage = (lang: string) => {
@@ -1364,7 +1566,6 @@ export default function AiChatScreen() {
       },
     ];
   });
-  const [input, setInput] = useState('');
   const [isTyping, setIsTyping] = useState(false);
   const [selectedTopic, setSelectedTopic] = useState('All');
   const [activeTab, setActiveTab] = useState<AiChatTabId>('chat');
@@ -1376,13 +1577,47 @@ export default function AiChatScreen() {
 
   const scrollRef = useRef<ScrollView>(null);
   const listRef = useRef<FlatList<ChatMessage | 'typing'>>(null);
+  const navigation = useNavigation();
+  const isFocused = useIsFocused();
   const mounted = useRef(true);
-  const hasTriggeredInitial = useRef(false);
+  const isFocusedRef = useRef(isFocused);
+  isFocusedRef.current = isFocused;
+  const lastAutoPromptRef = useRef<string | null>(null);
+  const spokenWelcomeSessionRef = useRef<string | null>(null);
   const autoSpeakTimerRef = useRef<any>(null);
+  const resetSpeakTimerRef = useRef<any>(null);
+  const clarifyTimerRef = useRef<any>(null);
+  const initialPromptTimerRef = useRef<any>(null);
   const voicePressSeqRef = useRef(0);
+  const resetEpochRef = useRef(0);
+  const sendAbortRef = useRef<AbortController | null>(null);
   const isSendingRef = useRef(false);
 
   const [speakingIndex, setSpeakingIndex] = useState<number | null>(null);
+
+  const haltAllChatVoice = useCallback(() => {
+    if (autoSpeakTimerRef.current) {
+      clearTimeout(autoSpeakTimerRef.current);
+      autoSpeakTimerRef.current = null;
+    }
+    if (resetSpeakTimerRef.current) {
+      clearTimeout(resetSpeakTimerRef.current);
+      resetSpeakTimerRef.current = null;
+    }
+    if (clarifyTimerRef.current) {
+      clearTimeout(clarifyTimerRef.current);
+      clarifyTimerRef.current = null;
+    }
+    if (initialPromptTimerRef.current) {
+      clearTimeout(initialPromptTimerRef.current);
+      initialPromptTimerRef.current = null;
+    }
+    voicePressSeqRef.current += 1;
+    stopAstrologerSpeech();
+    if (mounted.current) {
+      setSpeakingIndex(null);
+    }
+  }, []);
 
   const handleToggleVoice = async (text: string, idx: number) => {
     const seq = ++voicePressSeqRef.current;
@@ -1400,7 +1635,7 @@ export default function AiChatScreen() {
     }
 
     await stopAstrologerSpeech();
-    if (!mounted.current || seq !== voicePressSeqRef.current) return;
+    if (!mounted.current || !isFocusedRef.current || seq !== voicePressSeqRef.current) return;
     setSpeakingIndex(idx);
 
     const resolvedGender: 'male' | 'female' =
@@ -1419,7 +1654,7 @@ export default function AiChatScreen() {
       gender: resolvedGender,
       voiceId: selectedAstrologer.voiceId,
       onStart: () => {
-        if (mounted.current && seq === voicePressSeqRef.current) setSpeakingIndex(idx);
+        if (mounted.current && isFocusedRef.current && seq === voicePressSeqRef.current) setSpeakingIndex(idx);
       },
       onDone: () => {
         if (mounted.current && seq === voicePressSeqRef.current) setSpeakingIndex(null);
@@ -1431,40 +1666,40 @@ export default function AiChatScreen() {
   };
 
   useEffect(() => {
+    const unsubBeforeRemove = navigation.addListener('beforeRemove', () => {
+      isFocusedRef.current = false;
+      haltAllChatVoice();
+    });
     return () => {
+      unsubBeforeRemove();
       mounted.current = false;
-      if (autoSpeakTimerRef.current) {
-        clearTimeout(autoSpeakTimerRef.current);
-        autoSpeakTimerRef.current = null;
-      }
-      stopAstrologerSpeech();
+      isFocusedRef.current = false;
+      sendAbortRef.current?.abort();
+      haltAllChatVoice();
     };
-  }, []);
+  }, [navigation, haltAllChatVoice]);
 
   useFocusEffect(
     useCallback(() => {
+      isFocusedRef.current = true;
       return () => {
-        // Stop AI audio immediately whenever user leaves or navigates onto another screen
-        if (autoSpeakTimerRef.current) {
-          clearTimeout(autoSpeakTimerRef.current);
-          autoSpeakTimerRef.current = null;
-        }
-        voicePressSeqRef.current += 1;
-        stopAstrologerSpeech();
-        setSpeakingIndex(null);
+        // Stop AI audio immediately whenever user leaves, switches tabs, or navigates onto another screen
+        isFocusedRef.current = false;
+        haltAllChatVoice();
         setKeyboardHeight(0);
         setIsKbShown(false);
-        setIsInputFocused(false);
         Keyboard.dismiss();
       };
-    }, [])
+    }, [haltAllChatVoice])
   );
 
   const handleResetChat = () => {
-    Alert.alert(
-      cms.uiLabels?.clearChatTitle || 'Reset Consultation Chat?',
-      cms.uiLabels?.clearChatMessage || 'Do you want to clear current chat messages and start a fresh astrological consultation?',
-      [
+    showConfirmDialog({
+      title: cms.uiLabels?.clearChatTitle || 'Reset Consultation Chat?',
+      message: cms.uiLabels?.clearChatMessage || 'Do you want to clear current chat messages and start a fresh astrological consultation?',
+      icon: 'restart_alt',
+      tone: 'danger',
+      buttons: [
         { text: cms.uiLabels?.cancelLabel || 'Cancel', style: 'cancel' },
         {
           text: cms.uiLabels?.clearLabel || 'Reset Chat',
@@ -1472,8 +1707,14 @@ export default function AiChatScreen() {
           onPress: async () => {
             stopAstrologerSpeech();
             setSpeakingIndex(null);
+            spokenWelcomeSessionRef.current = null;
+            resetEpochRef.current += 1;
+            sendAbortRef.current?.abort();
+            isSendingRef.current = false;
+            setIsTyping(false);
             if (isAuth) {
               const userKey = authUser?.uid || authUser?.phone || 'user';
+              await AsyncStorage.removeItem(`astroparihar_chat_messages_${userKey}_${selectedAstrologer.id}_${activeProfileStorageTag}`).catch(() => {});
               await AsyncStorage.removeItem(`astroparihar_chat_messages_${userKey}_${selectedAstrologer.id}`).catch(() => {});
             }
             await AsyncStorage.removeItem(`astroparihar_chat_messages_${selectedAstrologer.id}`).catch(() => {});
@@ -1504,34 +1745,10 @@ export default function AiChatScreen() {
                 : 'Chat has been reset successfully',
               '#008069'
             );
-
-            // Automatically read fresh greeting
-            setTimeout(() => {
-              if (!mounted.current) return;
-              setSpeakingIndex(0);
-              const resolvedGender: 'male' | 'female' =
-                selectedAstrologer.gender === 'female'
-                  ? 'female'
-                  : selectedAstrologer.gender === 'male'
-                  ? 'male'
-                  : isFemaleAstrologer(selectedAstrologer.name)
-                  ? 'female'
-                  : 'male';
-              speakAstrologerText(welcome.content, {
-                language: selectedLanguage,
-                astrologerName: selectedAstrologer.name,
-                astrologerId: selectedAstrologer.id,
-                gender: resolvedGender,
-                voiceId: selectedAstrologer.voiceId,
-                onStart: () => { if (mounted.current) setSpeakingIndex(0); },
-                onDone: () => { if (mounted.current) setSpeakingIndex(null); },
-                onError: () => { if (mounted.current) setSpeakingIndex(null); },
-              });
-            }, 400);
           },
         },
-      ]
-    );
+      ],
+    });
   };
 
   const activeProfile = useBirthProfileStore((s) => s.activeProfile);
@@ -1785,31 +2002,7 @@ export default function AiChatScreen() {
           modelUsed: selectedAstrologer.name,
         },
       ]);
-
-      // Automatically read greeting message (tracked timer so leaving cancels immediately)
-      if (autoSpeakTimerRef.current) clearTimeout(autoSpeakTimerRef.current);
-      autoSpeakTimerRef.current = setTimeout(() => {
-        if (!mounted.current || isCancelled) return;
-        setSpeakingIndex(0);
-        const resolvedGender: 'male' | 'female' =
-          selectedAstrologer.gender === 'female'
-            ? 'female'
-            : selectedAstrologer.gender === 'male'
-            ? 'male'
-            : isFemaleAstrologer(selectedAstrologer.name)
-            ? 'female'
-            : 'male';
-        speakAstrologerText(welcome.content, {
-          language: selectedLanguage,
-          astrologerName: selectedAstrologer.name,
-          astrologerId: selectedAstrologer.id,
-          gender: resolvedGender,
-          voiceId: selectedAstrologer.voiceId,
-          onStart: () => { if (mounted.current && !isCancelled) setSpeakingIndex(0); },
-          onDone: () => { if (mounted.current) setSpeakingIndex(null); },
-          onError: () => { if (mounted.current) setSpeakingIndex(null); },
-        });
-      }, 500);
+      // Never autoplay greeting in AI Chat; voice plays only when user clicks Listen.
     });
 
     return () => {
@@ -1836,6 +2029,7 @@ export default function AiChatScreen() {
 
   const scrollToBottom = () => {
     setTimeout(() => {
+      if (!mounted.current || !isFocusedRef.current) return;
       scrollRef.current?.scrollToEnd({ animated: true });
       listRef.current?.scrollToEnd({ animated: true });
     }, 100);
@@ -1846,7 +2040,7 @@ export default function AiChatScreen() {
     // top/beginning of the AI reply are visible.
     // NEVER jump to the top of the entire chat history (y=0), and NEVER jump to the ending.
     setTimeout(() => {
-      if (!listRef.current) return;
+      if (!listRef.current || !mounted.current || !isFocusedRef.current) return;
       const uIdx = lastUserQueryIndex.current;
       const userOffset = uIdx >= 0 ? itemLayoutOffsets.current[String(uIdx)] : undefined;
       const aiOffset = uIdx >= 0 ? itemLayoutOffsets.current[String(uIdx + 1)] : undefined;
@@ -1874,7 +2068,11 @@ export default function AiChatScreen() {
       clearTimeout(autoSpeakTimerRef.current);
       autoSpeakTimerRef.current = null;
     }
-    voicePressSeqRef.current += 1;
+    if (clarifyTimerRef.current) {
+      clearTimeout(clarifyTimerRef.current);
+      clarifyTimerRef.current = null;
+    }
+    const sendVoiceSeq = ++voicePressSeqRef.current;
     stopAstrologerSpeech();
     setSpeakingIndex(null);
 
@@ -1893,10 +2091,10 @@ export default function AiChatScreen() {
       const newMsg: ChatMessage = { isUser: true, text: userMsgText, time: currentTime() };
       lastUserQueryIndex.current = messages.length;
       setMessages((prev) => [...prev, newMsg]);
-      setInput('');
       scrollToBottom();
       setIsTyping(true);
-      setTimeout(() => {
+      clarifyTimerRef.current = setTimeout(() => {
+        clarifyTimerRef.current = null;
         if (!mounted.current) return;
         setIsTyping(false);
         const replyText = clarification.message;
@@ -1916,25 +2114,6 @@ export default function AiChatScreen() {
           },
         ]);
         scrollToMessageStart();
-        setSpeakingIndex(msgIdx);
-        const resolvedGender: 'male' | 'female' =
-          selectedAstrologer.gender === 'female'
-            ? 'female'
-            : selectedAstrologer.gender === 'male'
-            ? 'male'
-            : isFemaleAstrologer(selectedAstrologer.name)
-            ? 'female'
-            : 'male';
-        speakAstrologerText(replyText, {
-          language: selectedLanguage,
-          astrologerName: selectedAstrologer.name,
-          astrologerId: selectedAstrologer.id,
-          gender: resolvedGender,
-          voiceId: selectedAstrologer.voiceId,
-          onStart: () => { if (mounted.current) setSpeakingIndex(msgIdx); },
-          onDone: () => { if (mounted.current) setSpeakingIndex(null); },
-          onError: () => { if (mounted.current) setSpeakingIndex(null); },
-        });
       }, 350);
       return;
     }
@@ -1949,7 +2128,6 @@ export default function AiChatScreen() {
     const newMsg: ChatMessage = { isUser: true, text: userMsgText, time: currentTime() };
     lastUserQueryIndex.current = messages.length;
     setMessages((prev) => [...prev, newMsg]);
-    setInput('');
     scrollToBottom();
     setIsTyping(true);
 
@@ -1986,6 +2164,10 @@ export default function AiChatScreen() {
             gender: latestAuth.gender,
           } : undefined));
 
+      const epochAtSend = resetEpochRef.current;
+      sendAbortRef.current?.abort();
+      const sendCtrl = new AbortController();
+      sendAbortRef.current = sendCtrl;
       const res = await sendLiveAIChatMessage({
         messages: chatHistory,
         language: selectedLanguage,
@@ -1993,9 +2175,11 @@ export default function AiChatScreen() {
         modelPreference: selectedModel,
         userInfo: freshUserInfo,
         userId: authUser?.uid,
+        signal: sendCtrl.signal,
       });
+      if (sendAbortRef.current === sendCtrl) sendAbortRef.current = null;
 
-      if (!mounted.current) return;
+      if (!mounted.current || epochAtSend !== resetEpochRef.current) return;
       setIsTyping(false);
 
       const isSuccessfulReply = Boolean(
@@ -2055,28 +2239,7 @@ export default function AiChatScreen() {
         },
       ]);
       scrollToMessageStart();
-
-      // Read complete AI response in astrologer's authentic voice
-      const replyMsgIdx = messages.length + 1;
-      setSpeakingIndex(replyMsgIdx);
-      const resolvedReplyGender: 'male' | 'female' =
-        selectedAstrologer.gender === 'female'
-          ? 'female'
-          : selectedAstrologer.gender === 'male'
-          ? 'male'
-          : isFemaleAstrologer(selectedAstrologer.name)
-          ? 'female'
-          : 'male';
-      speakAstrologerText(res.reply, {
-        language: selectedLanguage,
-        astrologerName: selectedAstrologer.name,
-        astrologerId: selectedAstrologer.id,
-        gender: resolvedReplyGender,
-        voiceId: selectedAstrologer.voiceId,
-        onStart: () => { if (mounted.current) setSpeakingIndex(replyMsgIdx); },
-        onDone: () => { if (mounted.current) setSpeakingIndex(null); },
-        onError: () => { if (mounted.current) setSpeakingIndex(null); },
-      });
+      // Voice plays only on explicit Listen button press in AI Chat (no autoplay).
 
       // Automatically record session and generate summary report
       const sessionConsultId = `ai_chat_${Date.now()}`;
@@ -2159,60 +2322,131 @@ export default function AiChatScreen() {
     }
   };
 
-  // Auto-send initial prompt if routed with one from Home screen cards
+  // Auto-send initial prompt if routed with one from Home or Remedies cards while focused
   useEffect(() => {
-    if (params.initialPrompt && !hasTriggeredInitial.current) {
-      hasTriggeredInitial.current = true;
-      setTimeout(() => {
-        sendMessage(params.initialPrompt as string);
+    const promptText = params.initialPrompt?.trim();
+    if (promptText && isFocused && lastAutoPromptRef.current !== promptText) {
+      lastAutoPromptRef.current = promptText;
+      if (initialPromptTimerRef.current) clearTimeout(initialPromptTimerRef.current);
+      initialPromptTimerRef.current = setTimeout(() => {
+        initialPromptTimerRef.current = null;
+        if (mounted.current && isFocusedRef.current) {
+          sendMessageRef.current(promptText);
+        }
       }, 400);
     }
-  }, [params.initialPrompt]);
+    return () => {
+      if (initialPromptTimerRef.current) {
+        clearTimeout(initialPromptTimerRef.current);
+        initialPromptTimerRef.current = null;
+      }
+    };
+  }, [params.initialPrompt, isFocused]);
 
   const [keyboardHeight, setKeyboardHeight] = useState(0);
   const [isKbShown, setIsKbShown] = useState(false);
-  const [isInputFocused, setIsInputFocused] = useState(false);
   const [rootHeight, setRootHeight] = useState(0);
   const maxRootHeightRef = useRef(0);
-  const inputRef = useRef<any>(null);
+  const handleToggleVoiceRef = useRef(handleToggleVoice);
+  handleToggleVoiceRef.current = handleToggleVoice;
+  const sendMessageRef = useRef(sendMessage);
+  sendMessageRef.current = sendMessage;
+  const isAuthRef = useRef(isAuth);
+  isAuthRef.current = isAuth;
 
   useEffect(() => {
+    let scrollTimer: ReturnType<typeof setTimeout> | null = null;
     const onShow = (e: any) => {
       const h = e?.endCoordinates?.height || 0;
       if (h > 0) {
         setIsKbShown(true);
         setKeyboardHeight((prev) => (prev === h ? prev : h));
-        setTimeout(() => {
+        if (scrollTimer) clearTimeout(scrollTimer);
+        scrollTimer = setTimeout(() => {
           listRef.current?.scrollToEnd({ animated: true });
-        }, 80);
+        }, 60);
       }
     };
     const onHide = () => {
+      if (scrollTimer) clearTimeout(scrollTimer);
       setIsKbShown(false);
       setKeyboardHeight((prev) => (prev === 0 ? prev : 0));
     };
 
-    const s1 = Keyboard.addListener('keyboardWillShow', onShow);
-    const s2 = Keyboard.addListener('keyboardDidShow', onShow);
-    const s3 = Keyboard.addListener('keyboardWillHide', onHide);
-    const s4 = Keyboard.addListener('keyboardDidHide', onHide);
+    const showEvent = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
+    const hideEvent = Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide';
+    const s1 = Keyboard.addListener(showEvent, onShow);
+    const s2 = Keyboard.addListener(hideEvent, onHide);
     const sApp = AppState.addEventListener('change', (state) => {
       if (state !== 'active' || !Keyboard.isVisible()) {
         setIsKbShown(false);
         setKeyboardHeight(0);
       }
+      if (state === 'background' || state === 'inactive') {
+        haltAllChatVoice();
+      }
     });
 
     return () => {
+      if (scrollTimer) clearTimeout(scrollTimer);
       s1.remove();
       s2.remove();
-      s3.remove();
-      s4.remove();
       sApp.remove();
     };
+  }, [haltAllChatVoice]);
+
+  const handleVoiceTapStable = useCallback((text: string, idx: number) => {
+    handleToggleVoiceRef.current(text, idx);
   }, []);
 
+  const handlePromptTapStable = useCallback((promptText: string) => {
+    if (!isAuthRef.current) {
+      setShowAuthModal(true);
+    } else {
+      sendMessageRef.current(promptText);
+    }
+  }, []);
+
+  const handleKeyboardGoneStable = useCallback(() => {
+    setIsKbShown(false);
+    setKeyboardHeight(0);
+  }, []);
+
+  const handleRequireAuthStable = useCallback(() => setShowAuthModal(true), []);
+  const handleRequireRechargeStable = useCallback(() => setShowRechargeModal(true), []);
+
+  const chatKeyExtractor = useCallback(
+    (item: ChatMessage | 'typing', i: number) => (item === 'typing' ? 'typing' : `m_${i}`),
+    []
+  );
+
+  const renderChatItem = useCallback(
+    ({ item, index }: { item: ChatMessage | 'typing'; index: number }) => (
+      <View
+        onLayout={(e) => {
+          itemLayoutOffsets.current[String(index)] = e.nativeEvent.layout.y;
+        }}
+      >
+        {item === 'typing' ? (
+          <TypingIndicator language={selectedLanguage} astrologerName={selectedAstrologer.name} />
+        ) : (
+          <Bubble
+            msg={item}
+            index={index}
+            isSpeaking={speakingIndex === index}
+            onVoiceTap={handleVoiceTapStable}
+            onPromptTap={handlePromptTapStable}
+            language={selectedLanguage}
+          />
+        )}
+      </View>
+    ),
+    [selectedLanguage, selectedAstrologer.name, speakingIndex, handleVoiceTapStable, handlePromptTapStable]
+  );
+
   const onBack = () => {
+    isFocusedRef.current = false;
+    haltAllChatVoice();
     if (router.canGoBack()) router.back();
     else go(AppRoutes.homeDashboardScreen);
   };
@@ -2225,10 +2459,10 @@ export default function AiChatScreen() {
 
   return (
     <View
-      style={{ flex: 1, backgroundColor: '#EFE7DC' }}
+      style={{ flex: 1, backgroundColor: '#EFE7DE' }}
       onLayout={(e) => {
         const h = e.nativeEvent.layout.height;
-        setRootHeight(h);
+        setRootHeight((prev) => (Math.abs(prev - h) > 2 ? h : prev));
         if (h > maxRootHeightRef.current) {
           maxRootHeightRef.current = h;
         }
@@ -2432,9 +2666,9 @@ export default function AiChatScreen() {
           language={selectedLanguage}
         />
 
-        {/* Topic Chips with Remedies in First Position (hidden when typing or outside Chat tab) */}
-        {activeTab === 'chat' && !(keyboardHeight > 0 || isInputFocused) && (
-          <View style={{ height: 42, backgroundColor: '#EFE7DC', borderBottomWidth: 1, borderBottomColor: '#E2D9C8' }}>
+        {/* Topic Chips with Remedies in First Position (hidden when keyboard is open or outside Chat tab) */}
+        {activeTab === 'chat' && !(isKbShown && keyboardHeight > 0) && (
+          <View style={{ height: 42, backgroundColor: '#EFE7DE', borderBottomWidth: 1, borderBottomColor: '#E2D9C8' }}>
             <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: 10, paddingVertical: 5, alignItems: 'center' }}>
               {TOPICS.map((topic) => {
                 const sel = selectedTopic === topic.id;
@@ -2527,41 +2761,23 @@ export default function AiChatScreen() {
         ) : (
         <>
         {/* Message Feed */}
-        <View style={{ flex: 1 }}>
+        <View style={{ flex: 1, backgroundColor: 'transparent' }}>
           <FlatList
             ref={listRef}
             data={listData}
-            keyExtractor={(item, i) => (item === 'typing' ? 'typing' : String(i))}
+            keyExtractor={chatKeyExtractor}
+            renderItem={renderChatItem}
+            extraData={speakingIndex}
+            style={{ flex: 1, backgroundColor: 'transparent' }}
             showsVerticalScrollIndicator={false}
             contentContainerStyle={{ paddingHorizontal: 10, paddingVertical: 12, paddingBottom: 24 }}
             keyboardShouldPersistTaps="handled"
             keyboardDismissMode="on-drag"
-            renderItem={({ item, index }) => (
-              <View
-                onLayout={(e) => {
-                  itemLayoutOffsets.current[String(index)] = e.nativeEvent.layout.y;
-                }}
-              >
-                {item === 'typing' ? (
-                  <TypingIndicator language={selectedLanguage} astrologerName={selectedAstrologer.name} />
-                ) : (
-                  <Bubble
-                    msg={item}
-                    index={index}
-                    isSpeaking={speakingIndex === index}
-                    onVoiceTap={handleToggleVoice}
-                    onPromptTap={(promptText) => {
-                      if (!isAuth) {
-                        setShowAuthModal(true);
-                      } else {
-                        sendMessage(promptText);
-                      }
-                    }}
-                    language={selectedLanguage}
-                  />
-                )}
-              </View>
-            )}
+            initialNumToRender={12}
+            maxToRenderPerBatch={8}
+            windowSize={9}
+            updateCellsBatchingPeriod={30}
+            removeClippedSubviews={Platform.OS === 'android'}
           />
         </View>
 
@@ -2664,154 +2880,42 @@ export default function AiChatScreen() {
           </View>
         )}
 
-        {/* Chat Input Widget - Responsive layout sitting cleanly above keyboard on all devices */}
+        {/* Chat Input Widget - Isolated memoized composer so keystrokes never re-render messages */}
         {(() => {
           const isKeyboardUp = isKbShown && keyboardHeight > 0;
           const osShrunk = maxRootHeightRef.current > 0 && rootHeight > 0
             ? Math.max(0, maxRootHeightRef.current - rootHeight)
             : (Platform.OS === 'android' && windowHeight < initialWindowH - 120 ? Math.max(0, initialWindowH - windowHeight) : 0);
 
-          // Subtract whatever height the OS already removed from root View so we never leave a blank white gap
           const neededAndroidOffset = Math.max(0, keyboardHeight + Math.max(insets.bottom, 0) + 6 - osShrunk);
 
           const keyboardSpacerHeight = Platform.OS === 'android'
             ? (isKeyboardUp ? neededAndroidOffset : Math.max(insets.bottom, 12))
             : (isKeyboardUp ? 0 : Math.max(insets.bottom, 10));
 
+          const authPlaceholder =
+            cms.authPlaceholderByLang?.[selectedLanguage] ||
+            AUTH_PLACEHOLDER[selectedLanguage] ||
+            'Sign in to ask questions...';
+
           return (
-            <View
-              style={{
-                backgroundColor: '#EFEAE2',
-                borderTopWidth: 0.5,
-                borderTopColor: 'rgba(0,0,0,0.06)',
-              }}
-            >
-              <View
-                style={{
-                  flexDirection: 'row',
-                  alignItems: 'center',
-                  backgroundColor: 'rgba(0, 168, 132, 0.08)',
-                  paddingHorizontal: 14,
-                  paddingVertical: 5,
-                  borderBottomWidth: 0.5,
-                  borderBottomColor: 'rgba(0, 168, 132, 0.15)',
-                }}
-              >
-                <AppIcon name="lightbulb" size={13} color="#008069" style={{ marginRight: 6 }} />
-                <Text style={{ color: '#008069', fontSize: 11, fontWeight: '700', flex: 1 }} numberOfLines={1}>
-                  {selectedLanguage === 'Telugu'
-                    ? 'చిట్కా: కెరీర్, వివాహం, ఆర్థికం లేదా గ్రహ దోషాల గురించి అడగండి'
-                    : selectedLanguage === 'Hindi'
-                      ? 'सुझाव: करियर, विवाह, धन लाभ या ग्रह शांति उपाय पूछें'
-                      : 'Tip: Ask about your career, marriage timing, wealth or dosha remedies'}
-                </Text>
-              </View>
-
-              <View
-                style={{
-                  flexDirection: 'row',
-                  alignItems: 'center',
-                  paddingHorizontal: 12,
-                  paddingTop: 8,
-                  paddingBottom: 8,
-                }}
-              >
-                <Pressable
-                  onPress={() => {
-                    if (!isAuth) {
-                      setShowAuthModal(true);
-                    } else {
-                      inputRef.current?.focus();
-                    }
-                  }}
-                  style={{
-                    flex: 1,
-                    minHeight: 44,
-                    borderRadius: 24,
-                    backgroundColor: '#FFFFFF',
-                    flexDirection: 'row',
-                    alignItems: 'center',
-                    paddingHorizontal: 12,
-                    shadowColor: '#000',
-                    shadowOpacity: 0.06,
-                    shadowRadius: 2,
-                    elevation: 1,
-                  }}
-                >
-                  <AppIcon name="mood" size={22} color="#8696A0" style={{ marginRight: 6 }} />
-                  <TextInput
-                    ref={inputRef}
-                    testID="aiChat.input"
-                    value={input}
-                    onChangeText={setInput}
-                    multiline
-                    numberOfLines={4}
-                    placeholder={!isAuth ? (cms.authPlaceholderByLang?.[selectedLanguage] || AUTH_PLACEHOLDER[selectedLanguage] || 'Sign in to ask questions...') : currentPlaceholder}
-                    placeholderTextColor="#8A8A8A"
-                    editable={isAuth}
-                    onFocus={() => {
-                      setIsInputFocused(true);
-                      setTimeout(() => {
-                        listRef.current?.scrollToEnd({ animated: true });
-                      }, 100);
-                    }}
-                    onBlur={() => {
-                      setIsInputFocused(false);
-                      if (!Keyboard.isVisible()) {
-                        setIsKbShown(false);
-                        setKeyboardHeight(0);
-                      }
-                    }}
-                    onSubmitEditing={() => {
-                      if (!isAuth) {
-                        setShowAuthModal(true);
-                      } else if (isSendingRef.current || isTyping) {
-                        return;
-                      } else if (!walletLoading && !freeChatsLoading && freeChatsRemaining <= 0 && walletBalance < promptCost.costINR) {
-                        setShowRechargeModal(true);
-                      } else if (input.trim().length > 0) {
-                        sendMessage(input);
-                      }
-                    }}
-                    style={{ flex: 1, paddingVertical: 10, color: '#111B21', fontSize: 14, maxHeight: 4 * 22 + 20 }}
-                  />
-                </Pressable>
-                <Pressable
-                  testID="aiChat.send"
-                  onPress={() => {
-                    if (!isAuth) {
-                      setShowAuthModal(true);
-                    } else if (isSendingRef.current || isTyping) {
-                      return;
-                    } else if (!walletLoading && !freeChatsLoading && freeChatsRemaining <= 0 && walletBalance < promptCost.costINR) {
-                      setShowRechargeModal(true);
-                    } else if (input.trim().length > 0) {
-                      sendMessage(input);
-                    }
-                  }}
-                  disabled={isSendingRef.current || isTyping || (isAuth && input.trim().length === 0 && (freeChatsRemaining > 0 || walletBalance >= promptCost.costINR))}
-                  style={{
-                    marginLeft: 8,
-                    width: 44,
-                    height: 44,
-                    borderRadius: 22,
-                    backgroundColor: '#00A884',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    opacity: !isAuth || input.trim().length > 0 || (freeChatsRemaining <= 0 && walletBalance < promptCost.costINR) ? 1 : 0.6,
-                    shadowColor: '#00A884',
-                    shadowOpacity: 0.35,
-                    shadowRadius: 4,
-                    elevation: 2,
-                  }}
-                >
-                  <AppIcon name={!isAuth ? 'lock' : 'send_rounded'} color="#FFFFFF" size={19} />
-                </Pressable>
-              </View>
-
-              {/* Dedicated Keyboard Spacer that cleanly matches keyboard height */}
-              <View style={{ height: keyboardSpacerHeight }} />
-            </View>
+            <AiChatComposer
+              isAuth={isAuth}
+              isTyping={isTyping}
+              walletLoading={walletLoading}
+              freeChatsLoading={freeChatsLoading}
+              freeChatsRemaining={freeChatsRemaining}
+              walletBalance={walletBalance}
+              promptCostINR={promptCost.costINR}
+              selectedLanguage={selectedLanguage}
+              placeholder={currentPlaceholder}
+              authPlaceholder={authPlaceholder}
+              keyboardSpacerHeight={keyboardSpacerHeight}
+              onRequireAuth={handleRequireAuthStable}
+              onRequireRecharge={handleRequireRechargeStable}
+              onSendText={(t) => sendMessageRef.current(t)}
+              onKeyboardGone={handleKeyboardGoneStable}
+            />
           );
         })()}
         </>

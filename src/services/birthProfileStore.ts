@@ -40,6 +40,26 @@ export function getRelationMeta(type?: string) {
 }
 
 const STORAGE_PROFILES_KEY = 'astroparihar_birth_profiles';
+let mutationSeq = 0;
+
+async function postBirthProfilesWithTimeout(payload: Record<string, any>): Promise<{ ok: boolean; data: any }> {
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), 8000);
+  try {
+    const res = await fetch(API_ENDPOINTS.birthProfiles, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-cache' },
+      body: JSON.stringify(payload),
+      signal: controller.signal,
+    });
+    const data = await res.json().catch(() => null);
+    return { ok: res.ok && Boolean(data?.success !== false), data };
+  } catch {
+    return { ok: false, data: null };
+  } finally {
+    clearTimeout(timeoutId);
+  }
+}
 
 function getUserStorageKey(user: UserProfile | null): string {
   if (user?.uid) return `astroparihar_birth_profiles_${user.uid}`;
@@ -159,10 +179,28 @@ export const useBirthProfileStore = create<BirthProfileState>((set, get) => ({
 
       // Two-way cloud sync with Firestore (`users/{uid}.birthProfiles`) so Web and App share the same profiles
       if (authUser?.uid) {
+        const seqAtStart = mutationSeq;
         try {
-          const res = await fetch(`${API_ENDPOINTS.birthProfiles}?uid=${encodeURIComponent(authUser.uid)}`, {
-            headers: { Accept: 'application/json' },
-          });
+          const controller = new AbortController();
+          const timeoutId = setTimeout(() => controller.abort(), 8000);
+          const res = await fetch(
+            `${API_ENDPOINTS.birthProfiles}?uid=${encodeURIComponent(authUser.uid)}&_t=${Date.now()}`,
+            {
+              headers: {
+                Accept: 'application/json',
+                'Cache-Control': 'no-cache, no-store, must-revalidate',
+                Pragma: 'no-cache',
+              },
+              signal: controller.signal,
+            }
+          ).finally(() => clearTimeout(timeoutId));
+
+          // Abort applying GET snapshot if user edited/added/switched profiles while GET was in-flight
+          if (mutationSeq !== seqAtStart) {
+            set({ loading: false });
+            return get().profiles;
+          }
+
           if (res.ok) {
             const payload = await res.json();
             const serverList: BirthProfile[] = Array.isArray(payload?.profiles) ? payload.profiles : [];
@@ -180,24 +218,29 @@ export const useBirthProfileStore = create<BirthProfileState>((set, get) => ({
                 color: p.color || getRelationMeta(p.type).color,
               }));
 
+              if (mutationSeq !== seqAtStart) {
+                set({ loading: false });
+                return get().profiles;
+              }
+
               set({ profiles: finalMerged, activeProfile: serverActive, loading: false });
               await AsyncStorage.setItem(storageKey, JSON.stringify(finalMerged));
               await AsyncStorage.setItem(STORAGE_PROFILES_KEY, JSON.stringify(finalMerged));
 
               if (extraLocal.length > 0) {
-                fetch(API_ENDPOINTS.birthProfiles, {
-                  method: 'POST',
-                  headers: { 'Content-Type': 'application/json' },
-                  body: JSON.stringify({ uid: authUser.uid, action: 'syncAll', profiles: finalMerged }),
-                }).catch(() => {});
+                await postBirthProfilesWithTimeout({
+                  uid: authUser.uid,
+                  action: 'syncAll',
+                  profiles: finalMerged,
+                });
               }
               return finalMerged;
             } else if (list.length > 0) {
-              fetch(API_ENDPOINTS.birthProfiles, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ uid: authUser.uid, action: 'syncAll', profiles: list }),
-              }).catch(() => {});
+              await postBirthProfilesWithTimeout({
+                uid: authUser.uid,
+                action: 'syncAll',
+                profiles: list,
+              });
             }
           }
         } catch {
@@ -217,6 +260,7 @@ export const useBirthProfileStore = create<BirthProfileState>((set, get) => ({
     const target = profiles.find((p) => p.id === profileId);
     if (!target) return null;
 
+    const mySeq = ++mutationSeq;
     const updatedList = profiles.map((p) => ({
       ...p,
       active: p.id === profileId,
@@ -231,29 +275,38 @@ export const useBirthProfileStore = create<BirthProfileState>((set, get) => ({
       await AsyncStorage.setItem(storageKey, JSON.stringify(updatedList));
       await AsyncStorage.setItem(STORAGE_PROFILES_KEY, JSON.stringify(updatedList));
 
-      // Sync active profile details to auth store so the entire app reflects it immediately
-      await useAuthStore.getState().updateUserProfile({
-        name: activatedProfile.name,
-        gender: activatedProfile.gender || 'Male',
-        dob: activatedProfile.dob,
-        tob: activatedProfile.time,
-        pob: activatedProfile.place,
-        profileType: activatedProfile.type,
-        zodiac: activatedProfile.zodiac || activatedProfile.sign,
-        moonSign: activatedProfile.moonSign,
-        nakshatra: activatedProfile.nakshatra,
-      });
-
       // Clear cached chart (memory + AsyncStorage) so fresh calculations run for this active profile
       clearKundliMemoryCache();
       await AsyncStorage.removeItem('astroparihar_cached_kundli');
       if (authUser?.uid) {
         await AsyncStorage.removeItem(`astroparihar_cached_kundli_${authUser.uid}`);
-        fetch(API_ENDPOINTS.birthProfiles, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ uid: authUser.uid, action: 'setActive', profileId }),
-        }).catch(() => {});
+        const cloudRes = await postBirthProfilesWithTimeout({
+          uid: authUser.uid,
+          action: 'setActive',
+          profileId,
+        });
+        if (!cloudRes.ok) {
+          await postBirthProfilesWithTimeout({
+            uid: authUser.uid,
+            action: 'syncAll',
+            profiles: updatedList,
+          });
+        }
+      }
+
+      if (mutationSeq === mySeq) {
+        // Sync active profile details to auth store AFTER Firestore birthProfiles persisted
+        await useAuthStore.getState().updateUserProfile({
+          name: activatedProfile.name,
+          gender: activatedProfile.gender || 'Male',
+          dob: activatedProfile.dob,
+          tob: activatedProfile.time,
+          pob: activatedProfile.place,
+          profileType: activatedProfile.type,
+          zodiac: activatedProfile.zodiac || activatedProfile.sign,
+          moonSign: activatedProfile.moonSign,
+          nakshatra: activatedProfile.nakshatra,
+        });
       }
     } catch (e: any) {
       console.warn('Error setting active birth profile:', e?.message);
@@ -306,6 +359,7 @@ export const useBirthProfileStore = create<BirthProfileState>((set, get) => ({
       updatedAt: new Date().toISOString(),
     };
 
+    const mySeq = ++mutationSeq;
     const currentProfiles = get().profiles;
     let nextList: BirthProfile[];
 
@@ -325,7 +379,24 @@ export const useBirthProfileStore = create<BirthProfileState>((set, get) => ({
       await AsyncStorage.setItem(storageKey, JSON.stringify(nextList));
       await AsyncStorage.setItem(STORAGE_PROFILES_KEY, JSON.stringify(nextList));
 
-      if (newProfile.active) {
+      if (authUser?.uid) {
+        const cloudRes = await postBirthProfilesWithTimeout({
+          uid: authUser.uid,
+          action: 'add',
+          profile: newProfile,
+        });
+        if (!cloudRes.ok) {
+          await postBirthProfilesWithTimeout({
+            uid: authUser.uid,
+            action: 'syncAll',
+            profiles: nextList,
+          });
+        }
+      }
+
+      if (newProfile.active && mutationSeq === mySeq) {
+        await AsyncStorage.removeItem('astroparihar_cached_kundli');
+        clearKundliMemoryCache();
         await useAuthStore.getState().updateUserProfile({
           name: newProfile.name,
           gender: newProfile.gender,
@@ -337,16 +408,6 @@ export const useBirthProfileStore = create<BirthProfileState>((set, get) => ({
           moonSign: newProfile.moonSign,
           nakshatra: newProfile.nakshatra,
         });
-        await AsyncStorage.removeItem('astroparihar_cached_kundli');
-        clearKundliMemoryCache();
-      }
-
-      if (authUser?.uid) {
-        fetch(API_ENDPOINTS.birthProfiles, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ uid: authUser.uid, action: 'add', profile: newProfile }),
-        }).catch(() => {});
       }
     } catch (e: any) {
       console.warn('Error saving added birth profile:', e?.message);
@@ -409,6 +470,7 @@ export const useBirthProfileStore = create<BirthProfileState>((set, get) => ({
       updatedAt: new Date().toISOString(),
     };
 
+    const mySeq = ++mutationSeq;
     const nextList = [...profiles];
     nextList[index] = updatedProfile;
 
@@ -425,6 +487,31 @@ export const useBirthProfileStore = create<BirthProfileState>((set, get) => ({
       await AsyncStorage.setItem(STORAGE_PROFILES_KEY, JSON.stringify(nextList));
 
       if (updatedProfile.active) {
+        await AsyncStorage.removeItem('astroparihar_cached_kundli');
+        if (authUser?.uid) {
+          await AsyncStorage.removeItem(`astroparihar_cached_kundli_${authUser.uid}`);
+        }
+        clearKundliMemoryCache();
+      }
+
+      if (authUser?.uid) {
+        const cloudRes = await postBirthProfilesWithTimeout({
+          uid: authUser.uid,
+          action: 'update',
+          profileId,
+          profile: updatedProfile,
+        });
+        // Fallback: if update returned 404 on mismatched profileId or stale server list, force full sync
+        if (!cloudRes.ok) {
+          await postBirthProfilesWithTimeout({
+            uid: authUser.uid,
+            action: 'syncAll',
+            profiles: nextList,
+          });
+        }
+      }
+
+      if (updatedProfile.active && mutationSeq === mySeq) {
         await useAuthStore.getState().updateUserProfile({
           name: updatedProfile.name,
           gender: updatedProfile.gender,
@@ -436,21 +523,6 @@ export const useBirthProfileStore = create<BirthProfileState>((set, get) => ({
           moonSign: updatedProfile.moonSign,
           nakshatra: updatedProfile.nakshatra,
         });
-        await AsyncStorage.removeItem('astroparihar_cached_kundli');
-        clearKundliMemoryCache();
-      }
-
-      if (authUser?.uid) {
-        fetch(API_ENDPOINTS.birthProfiles, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            uid: authUser.uid,
-            action: 'update',
-            profileId,
-            profile: updatedProfile,
-          }),
-        }).catch(() => {});
       }
     } catch (e: any) {
       console.warn('Error updating birth profile:', e?.message);
@@ -465,6 +537,7 @@ export const useBirthProfileStore = create<BirthProfileState>((set, get) => ({
       return; // Keep at least one profile
     }
 
+    const mySeq = ++mutationSeq;
     const nextList = profiles.filter((p) => p.id !== profileId);
     let nextActive = activeProfile;
 
@@ -481,7 +554,24 @@ export const useBirthProfileStore = create<BirthProfileState>((set, get) => ({
       await AsyncStorage.setItem(storageKey, JSON.stringify(nextList));
       await AsyncStorage.setItem(STORAGE_PROFILES_KEY, JSON.stringify(nextList));
 
-      if (nextActive && activeProfile?.id === profileId) {
+      if (authUser?.uid) {
+        const cloudRes = await postBirthProfilesWithTimeout({
+          uid: authUser.uid,
+          action: 'delete',
+          profileId,
+        });
+        if (!cloudRes.ok) {
+          await postBirthProfilesWithTimeout({
+            uid: authUser.uid,
+            action: 'syncAll',
+            profiles: nextList,
+          });
+        }
+      }
+
+      if (nextActive && activeProfile?.id === profileId && mutationSeq === mySeq) {
+        await AsyncStorage.removeItem('astroparihar_cached_kundli');
+        clearKundliMemoryCache();
         await useAuthStore.getState().updateUserProfile({
           name: nextActive.name,
           gender: nextActive.gender,
@@ -493,16 +583,6 @@ export const useBirthProfileStore = create<BirthProfileState>((set, get) => ({
           moonSign: nextActive.moonSign,
           nakshatra: nextActive.nakshatra,
         });
-        await AsyncStorage.removeItem('astroparihar_cached_kundli');
-        clearKundliMemoryCache();
-      }
-
-      if (authUser?.uid) {
-        fetch(API_ENDPOINTS.birthProfiles, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ uid: authUser.uid, action: 'delete', profileId }),
-        }).catch(() => {});
       }
     } catch (e: any) {
       console.warn('Error deleting birth profile:', e?.message);

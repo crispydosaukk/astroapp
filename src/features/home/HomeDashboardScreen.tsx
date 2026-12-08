@@ -6,7 +6,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useFocusEffect } from '@react-navigation/native';
 import { LinearGradient } from 'expo-linear-gradient';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, AppState, FlatList, Modal, Pressable, RefreshControl, ScrollView, View } from 'react-native';
+import { ActivityIndicator, AppState, FlatList, Modal, Pressable, RefreshControl, ScrollView, View } from 'react-native';
 import Animated from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AnimatedPressable, switcherEntering } from '@/components/AnimatedBox';
@@ -14,6 +14,7 @@ import { AppIcon } from '@/components/AppIcon';
 import { AppImage } from '@/components/AppImage';
 import { ProgressRing } from '@/components/common';
 import { FamilyProfileSwitcherModal } from '@/components/FamilyProfileSwitcherModal';
+import { showConfirmDialog } from '@/components/overlays';
 import { lh, Text, TextInput } from '@/components/Text';
 import { API_ENDPOINTS } from '@/config/api';
 import { REMEDIES, Remedy } from '@/data/remedies';
@@ -107,16 +108,18 @@ function HomeHeader() {
   const displayCity = location?.city || activeProfile?.place?.split(',')[0].trim() || user?.pob?.split(',')[0].trim() || homeCms.defaultCity || 'Mumbai';
 
   const handleLocationPress = () => {
-    Alert.alert(
-      homeCms.locationAlertTitle,
-      location.formattedAddress
+    showConfirmDialog({
+      title: homeCms.locationAlertTitle,
+      message: location.formattedAddress
         ? `${location.formattedAddress}\n\n${homeCms.locationAlertSourceNote}`
         : `${displayCity}\n\n${homeCms.locationAlertSourceNote}`,
-      [
+      icon: 'location_on_outlined',
+      tone: 'gold',
+      buttons: [
         { text: homeCms.locationAlertCancel, style: 'cancel' },
-        { text: homeCms.locationAlertRefresh, onPress: () => detectLocation(true) },
-      ]
-    );
+        { text: homeCms.locationAlertRefresh, onPress: () => { void detectLocation(true); } },
+      ],
+    });
   };
 
   return (
@@ -657,7 +660,10 @@ function CosmicInsightsCarousel({ refreshKey }: { refreshKey?: number }) {
                 <View style={{ flexDirection: 'row', alignItems: 'center', marginTop: 8 }}>
                   <Pressable
                     testID={`home.dailyInsight.guidance.${i}`}
-                    onPress={() => push(targetRoute)}
+                    onPress={(e: any) => {
+                      e?.stopPropagation?.();
+                      push(targetRoute);
+                    }}
                     style={{
                       flexDirection: 'row',
                       alignItems: 'center',
@@ -1082,9 +1088,13 @@ function HoroscopeCards({ refreshKey }: { refreshKey?: number }) {
       push(AppRoutes.signInScreen);
       return;
     }
+    const effectiveName = activeProfile?.name?.trim() || authUser?.name?.trim();
+    const effectiveDob = activeProfile?.dob || authUser?.dob;
+    const effectiveTob = activeProfile?.time || authUser?.tob;
+    const effectivePob = activeProfile?.place || authUser?.pob;
     const userDetailTag = [
-      authUser?.name ? `for ${authUser.name}` : '',
-      authUser?.dob ? `(Born: ${authUser.dob}${authUser.tob ? ` at ${authUser.tob}` : ''}${authUser.pob ? ` in ${authUser.pob}` : ''})` : '',
+      effectiveName ? `for ${effectiveName}` : '',
+      effectiveDob ? `(Born: ${effectiveDob}${effectiveTob ? ` at ${effectiveTob}` : ''}${effectivePob ? ` in ${effectivePob}` : ''})` : '',
       activeSign ? `[Sign: ${activeSign}]` : '',
     ].filter(Boolean).join(' ');
 
@@ -2170,7 +2180,10 @@ function PromotionsOffersSection({ refreshKey }: { refreshKey?: number }) {
 
                   <Pressable
                     testID={`home.promo.claim.${promo.id}`}
-                    onPress={() => push(targetRoute)}
+                    onPress={(e: any) => {
+                      e?.stopPropagation?.();
+                      push(targetRoute);
+                    }}
                     style={({ pressed }) => ({
                       paddingHorizontal: 14,
                       paddingVertical: 7,
@@ -2366,12 +2379,17 @@ export default function HomeDashboardScreen() {
   }, []);
 
   const hasMountedHomeRef = useRef(false);
+  const lastHomeFocusRefreshRef = useRef(0);
   useFocusEffect(
     useCallback(() => {
       if (!hasMountedHomeRef.current) {
         hasMountedHomeRef.current = true;
+        lastHomeFocusRefreshRef.current = Date.now();
         return;
       }
+      const now = Date.now();
+      if (now - lastHomeFocusRefreshRef.current < 15000) return;
+      lastHomeFocusRefreshRef.current = now;
       setRefreshKey((k) => k + 1);
       useAppScreensCmsStore.getState().fetchConfig(true);
     }, [])

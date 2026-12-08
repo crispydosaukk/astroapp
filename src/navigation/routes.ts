@@ -70,20 +70,41 @@ export const TAB_ROUTES: readonly string[] = [
   AppRoutes.profileScreen,
 ];
 
-/** context.push(route, extra: payload) */
+let lastPushTs = 0;
+let lastPushKey = '';
+let lastGoTs = 0;
+let lastGoKey = '';
+let lastPopTs = 0;
+
+/** context.push(route, extra: payload) — guarded against rapid multi-tap cascades under heavy load. */
 export function push(route: AppRoute | string, extra?: unknown) {
+  const now = Date.now();
+  const key = `${route}:${extra === undefined ? '' : JSON.stringify(extra)}`;
+  if (key === lastPushKey && now - lastPushTs < 650) return;
+  if (now - lastPushTs < 380) return;
+  lastPushTs = now;
+  lastPushKey = key;
   if (extra === undefined) router.push(route as Href);
   else router.push({ pathname: route as never, params: { extra: JSON.stringify(extra) } } as Href);
 }
 
 /** context.go(route) — replaces the stack (GoRouter `go` discards the previous page stack). */
 export function go(route: AppRoute | string) {
+  const now = Date.now();
+  const key = String(route);
+  if (key === lastGoKey && now - lastGoTs < 400) return;
+  lastGoTs = now;
+  lastGoKey = key;
+  lastPushTs = now;
   if (router.canDismiss()) router.dismissAll();
   router.replace(route as Href);
 }
 
 /** context.pop() */
 export function pop() {
+  const now = Date.now();
+  if (now - lastPopTs < 300) return;
+  lastPopTs = now;
   if (router.canGoBack()) router.back();
 }
 

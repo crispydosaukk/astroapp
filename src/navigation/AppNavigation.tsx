@@ -105,7 +105,11 @@ export function AppNavigation({ state, navigation }: BottomTabBarProps) {
 
   if (isKeyboardVisible || currentName === 'ai-chat-screen') return null;
 
+  const lastTabTapRef = React.useRef(0);
   const onTabTap = (spec: TabSpec) => {
+    const now = Date.now();
+    if (now - lastTabTapRef.current < 260) return;
+    lastTabTapRef.current = now;
     const route = state.routes.find((r) => r.name === spec.route);
     if (!route) return;
     const isActive = currentName === spec.route;

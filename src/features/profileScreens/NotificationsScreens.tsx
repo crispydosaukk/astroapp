@@ -7,7 +7,6 @@ import { LinearGradient } from 'expo-linear-gradient';
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
-  Alert,
   Linking,
   Platform,
   Pressable,
@@ -20,7 +19,7 @@ import { AppBar } from '@/components/AppBar';
 import { AppIcon } from '@/components/AppIcon';
 import { AppImage } from '@/components/AppImage';
 import { ElevatedButton } from '@/components/common';
-import { showSnackBar } from '@/components/overlays';
+import { showConfirmDialog, showSnackBar } from '@/components/overlays';
 import { lh, Text } from '@/components/Text';
 import { IconBadge, SettingsCard, SwitchTile, TileDivider } from '@/components/tiles';
 import { AppRoutes, go, pop, push } from '@/navigation/routes';
@@ -208,10 +207,12 @@ export function NotificationsScreen() {
 
   const handleClearAll = () => {
     if (notifications.length === 0) return;
-    Alert.alert(
-      inboxMicro.clearDialogTitle,
-      inboxMicro.clearDialogMessage,
-      [
+    showConfirmDialog({
+      title: inboxMicro.clearDialogTitle,
+      message: inboxMicro.clearDialogMessage,
+      icon: 'notifications_off_outlined',
+      tone: 'danger',
+      buttons: [
         { text: inboxMicro.cancelBtn, style: 'cancel' },
         {
           text: inboxMicro.confirmClearBtn,
@@ -221,8 +222,8 @@ export function NotificationsScreen() {
             showSnackBar('Notifications cleared', colors.surfaceVariant);
           },
         },
-      ]
-    );
+      ],
+    });
   };
 
   if (!isAuth) {

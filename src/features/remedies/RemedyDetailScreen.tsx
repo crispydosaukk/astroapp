@@ -8,9 +8,10 @@
  */
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { LinearGradient } from 'expo-linear-gradient';
-import { router } from 'expo-router';
-import React, { useEffect, useState } from 'react';
-import { ScrollView, View } from 'react-native';
+import { router, useNavigation } from 'expo-router';
+import { useFocusEffect, useIsFocused } from '@react-navigation/native';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { AppState, Pressable, ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AppBar, BoxBackButton } from '@/components/AppBar';
 import { AppIcon } from '@/components/AppIcon';
@@ -31,8 +32,12 @@ import {
   YANTRAS,
 } from '@/data/remedies';
 import { AppRoutes, push, useExtra } from '@/navigation/routes';
+import { useAuthStore } from '@/features/auth/authStore';
 import { useAppScreensCmsStore } from '@/services/appScreensCmsStore';
+import { useBirthProfileStore } from '@/services/birthProfileStore';
+import { speakAstrologerText, stopAstrologerSpeech } from '@/services/speechService';
 import { withAlpha } from '@/theme/colors';
+import { useLanguageStore } from '@/theme/languageStore';
 import { useThemeColors } from '@/theme/themeStore';
 
 const STORAGE_REMEDY_PAYLOAD_CACHE = 'astroparihar_dynamic_remedies_payload';
@@ -43,6 +48,9 @@ function Chip({ label, color }: { label: string; color?: string }) {
   return (
     <View
       style={{
+        alignSelf: 'flex-start',
+        maxWidth: '100%',
+        flexShrink: 1,
         paddingHorizontal: 9,
         paddingVertical: 3.5,
         borderRadius: 8,
@@ -51,7 +59,7 @@ function Chip({ label, color }: { label: string; color?: string }) {
         borderColor: withAlpha(baseColor, colors.isLight ? 45 : 65),
       }}
     >
-      <Text style={{ color: colors.textPrimary, fontSize: 11, fontWeight: '700' }}>
+      <Text style={{ color: colors.textPrimary, fontSize: 11, fontWeight: '700', lineHeight: 15 }}>
         {label}
       </Text>
     </View>
@@ -156,7 +164,17 @@ function SectionCard({
  * Renders dynamic specific content for each of the 8 remedies
  * using live data from the backend when available.
  */
-function SpecificContent({ name, dynamicData }: { name: string; dynamicData?: any }) {
+function SpecificContent({
+  name,
+  dynamicData,
+  speakingId,
+  onToggleSpeak,
+}: {
+  name: string;
+  dynamicData?: any;
+  speakingId: string | null;
+  onToggleSpeak: (id: string, text: string) => void;
+}) {
   const [gridW, setGridW] = useState(0);
   const colors = useThemeColors();
   const headers = useAppScreensCmsStore((s) => s.config.remedies.detailHeaders);
@@ -186,25 +204,54 @@ function SpecificContent({ name, dynamicData }: { name: string; dynamicData?: an
               <Heading text={headers.liveMantras} icon="🕉️" />
               {liveMantras.map((m: any, idx: number) => (
                 <Card key={m.id || idx} padding={16} mb={10}>
-                  <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-                    <Text style={{ color: colors.textPrimary, fontSize: 14.5, fontWeight: '800', flex: 1 }}>
-                      {m.title || m.name}
-                    </Text>
-                    {m.deity && <Chip label={m.deity} />}
-                  </View>
+                  <Text style={{ color: colors.textPrimary, fontSize: 14.5, fontWeight: '800', lineHeight: 20 }}>
+                    {m.title || m.name}
+                  </Text>
+                  {m.deity ? (
+                    <View style={{ flexDirection: 'row', flexWrap: 'wrap', marginTop: 6 }}>
+                      <Chip label={m.deity} />
+                    </View>
+                  ) : null}
 
                   {m.sanskrit ? (
-                    <Text
-                      style={{
-                        marginTop: 10,
-                        color: colors.goldAccent,
-                        fontSize: 14,
-                        fontWeight: '700',
-                        lineHeight: 22,
-                      }}
-                    >
-                      {m.sanskrit}
-                    </Text>
+                    <View style={{ marginTop: 10 }}>
+                      <Text
+                        style={{
+                          color: colors.goldAccent,
+                          fontSize: 14,
+                          fontWeight: '700',
+                          lineHeight: 22,
+                        }}
+                      >
+                        {m.sanskrit}
+                      </Text>
+                      <Pressable
+                        testID={`remedyDetail.mantra.listen.${m.id || idx}`}
+                        onPress={() => onToggleSpeak(`mantra_${m.id || idx}`, m.transliteration || m.sanskrit)}
+                        style={({ pressed }) => ({
+                          alignSelf: 'flex-start',
+                          marginTop: 8,
+                          flexDirection: 'row',
+                          alignItems: 'center',
+                          paddingHorizontal: 10,
+                          paddingVertical: 5,
+                          borderRadius: 100,
+                          backgroundColor: speakingId === `mantra_${m.id || idx}` ? '#713B32' : withAlpha(colors.goldAccent, 18),
+                          borderWidth: 1,
+                          borderColor: speakingId === `mantra_${m.id || idx}` ? '#713B32' : colors.goldAccent,
+                          opacity: pressed ? 0.8 : 1,
+                        })}
+                      >
+                        <AppIcon
+                          name={speakingId === `mantra_${m.id || idx}` ? 'stop_circle_outlined' : 'volume_up_rounded'}
+                          size={14}
+                          color={speakingId === `mantra_${m.id || idx}` ? '#FFFFFF' : colors.goldAccent}
+                        />
+                        <Text style={{ marginLeft: 5, fontSize: 11, fontWeight: '700', color: speakingId === `mantra_${m.id || idx}` ? '#FFFFFF' : colors.textPrimary }}>
+                          {speakingId === `mantra_${m.id || idx}` ? 'Stop Audio' : 'Listen Mantra'}
+                        </Text>
+                      </Pressable>
+                    </View>
                   ) : null}
 
                   {m.transliteration ? (
@@ -248,11 +295,11 @@ function SpecificContent({ name, dynamicData }: { name: string; dynamicData?: an
           <Heading text={headers.navagrahaMantras} icon="✨" />
           {navagrahaList.map((m: any, idx: number) => (
             <Card key={m.planet || idx}>
-              <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
                 <Text style={{ color: colors.textPrimary, fontSize: 14, fontWeight: '700' }}>
                   {m.planet}
                 </Text>
-                <View style={{ flexDirection: 'row', gap: 6 }}>
+                <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
                   <Chip label={`${m.count} times`} />
                   <Chip label={m.time} />
                 </View>
@@ -298,7 +345,7 @@ function SpecificContent({ name, dynamicData }: { name: string; dynamicData?: an
               >
                 <Text style={{ fontSize: 20 }}>⬡</Text>
               </View>
-              <View style={{ flex: 1, marginLeft: 12 }}>
+              <View style={{ flex: 1, minWidth: 0, marginLeft: 12, marginRight: 8 }}>
                 <Text style={{ color: colors.textPrimary, fontSize: 14, fontWeight: '700' }}>
                   {y.name}
                 </Text>
@@ -306,7 +353,9 @@ function SpecificContent({ name, dynamicData }: { name: string; dynamicData?: an
                   {y.purpose}
                 </Text>
               </View>
-              <Chip label={y.planet} />
+              <View style={{ flexShrink: 1, maxWidth: '38%' }}>
+                <Chip label={y.planet} />
+              </View>
             </Card>
           ))}
         </View>
@@ -315,42 +364,112 @@ function SpecificContent({ name, dynamicData }: { name: string; dynamicData?: an
 
     case 'Homa': {
       const liveHomams: any[] = dynamicData?.homams ? Object.values(dynamicData.homams) : [];
-      const classicalList: any[] =
+      const rawClassical: any[] =
         Array.isArray(dynamicData?.classicalHomams) && dynamicData.classicalHomams.length > 0
           ? dynamicData.classicalHomams
           : HOMAS;
+      const liveNamesLower = liveHomams.map((h: any) => String(h.name || '').toLowerCase());
+      const classicalList = liveHomams.length > 0
+        ? rawClassical.filter((ch: any) => {
+            const cFirst = String(ch.name || '').toLowerCase().split(/\s+/)[0];
+            return !liveNamesLower.some((ln) => cFirst && ln.includes(cFirst));
+          })
+        : rawClassical;
+      const chartMeta = dynamicData?.personalizedChart;
       return (
         <View>
+          {chartMeta ? (
+            <Card padding={14} mb={12} style={{ borderColor: colors.goldAccent, backgroundColor: withAlpha(colors.goldAccent, colors.isLight ? 12 : 18) }}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 4 }}>
+                <AppIcon name="auto_awesome" size={15} color={colors.goldAccent} style={{ marginRight: 6 }} />
+                <Text style={{ color: colors.textPrimary, fontSize: 13.5, fontWeight: '800', flex: 1 }}>
+                  {`Tailored for ${chartMeta.name || 'Your Chart'}`}
+                </Text>
+              </View>
+              <Text style={{ color: colors.textSecondary, fontSize: 12, lineHeight: 18 }}>
+                {`${chartMeta.lagna} Lagna · ${chartMeta.moonSign} Rashi (${chartMeta.nakshatra}) · ${chartMeta.dasha}${chartMeta.sadeSatiActive ? ' · Shani Sade Sati Active' : ''}`}
+              </Text>
+            </Card>
+          ) : null}
+
           {liveHomams.length > 0 ? (
             <View style={{ marginBottom: 14 }}>
               <Heading text={headers.liveHomams} icon="🔥" />
-              {liveHomams.map((h: any, idx: number) => (
-                <Card key={h.id || idx} padding={16} mb={12}>
-                  <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-                    <Text style={{ color: colors.textPrimary, fontSize: 15, fontWeight: '800', flex: 1 }}>
-                      {h.name}
-                    </Text>
-                    {h.deity && <Chip label={h.deity} />}
-                  </View>
+              {liveHomams.map((h: any, idx: number) => {
+                const audioKey = `homa_${h.id || idx}`;
+                const isThisPlaying = speakingId === audioKey;
+                const speakText = h.mantraTransliteration || h.ahutiMantra || `${h.name}. ${h.purpose || ''}`;
+                return (
+                <Card key={h.id || idx} padding={16} mb={12} style={h.isPrescribed ? { borderColor: colors.goldAccent, borderWidth: 1.5 } : undefined}>
+                  {h.isPrescribed ? (
+                    <View style={{ flexDirection: 'row', flexWrap: 'wrap', marginBottom: 6 }}>
+                      <Chip
+                        label={h.prescriptionTier === 'primary' ? '✨ Primary Chart Prescription' : '⭐ Supporting Planetary Homam'}
+                        color={colors.goldAccent}
+                      />
+                    </View>
+                  ) : null}
+
+                  <Text style={{ color: colors.textPrimary, fontSize: 15.5, fontWeight: '800', lineHeight: 22 }}>
+                    {h.name}
+                  </Text>
 
                   {h.sanskritName ? (
-                    <Text style={{ marginTop: 2, color: colors.goldAccent, fontSize: 13, fontWeight: '700' }}>
+                    <Text style={{ marginTop: 3, color: colors.goldAccent, fontSize: 13, fontWeight: '700', lineHeight: 19 }}>
                       {h.sanskritName}
                     </Text>
                   ) : null}
 
+                  {h.deity ? (
+                    <View style={{ flexDirection: 'row', flexWrap: 'wrap', marginTop: 8 }}>
+                      <Chip label={h.deity} />
+                    </View>
+                  ) : null}
+
+                  {h.prescribedReason ? (
+                    <Text style={{ marginTop: 6, color: colors.goldAccent, fontSize: 11.5, fontWeight: '700', lineHeight: 17 }}>
+                      {h.prescribedReason}
+                    </Text>
+                  ) : null}
+
                   {h.purpose ? (
-                    <Text style={{ marginTop: 6, color: colors.textSecondary, fontSize: 12.5, lineHeight: 18 }}>
+                    <Text style={{ marginTop: 8, color: colors.textSecondary, fontSize: 12.5, lineHeight: 18 }}>
                       {h.purpose}
                     </Text>
                   ) : null}
 
                   {h.ahutiMantra ? (
                     <View style={{ marginTop: 10, padding: 10, borderRadius: 12, backgroundColor: withAlpha(colors.goldAccent, 14), borderWidth: 1, borderColor: withAlpha(colors.goldAccent, 35) }}>
-                      <Text style={{ color: colors.goldAccent, fontSize: 10, fontWeight: '700', textTransform: 'uppercase' }}>
-                        Ahuti Mantra
-                      </Text>
-                      <Text style={{ marginTop: 4, color: colors.textPrimary, fontSize: 13, fontWeight: '700', lineHeight: 20 }}>
+                      <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                        <Text style={{ color: colors.goldAccent, fontSize: 10, fontWeight: '700', textTransform: 'uppercase' }}>
+                          Ahuti Mantra
+                        </Text>
+                        <Pressable
+                          testID={`remedyDetail.homa.listen.${h.id || idx}`}
+                          onPress={() => onToggleSpeak(audioKey, speakText)}
+                          style={({ pressed }) => ({
+                            flexDirection: 'row',
+                            alignItems: 'center',
+                            paddingHorizontal: 9,
+                            paddingVertical: 4,
+                            borderRadius: 100,
+                            backgroundColor: isThisPlaying ? '#713B32' : withAlpha(colors.goldAccent, 22),
+                            borderWidth: 1,
+                            borderColor: isThisPlaying ? '#713B32' : colors.goldAccent,
+                            opacity: pressed ? 0.8 : 1,
+                          })}
+                        >
+                          <AppIcon
+                            name={isThisPlaying ? 'stop_circle_outlined' : 'volume_up_rounded'}
+                            size={13}
+                            color={isThisPlaying ? '#FFFFFF' : colors.goldAccent}
+                          />
+                          <Text style={{ marginLeft: 4, fontSize: 10.5, fontWeight: '700', color: isThisPlaying ? '#FFFFFF' : colors.textPrimary }}>
+                            {isThisPlaying ? 'Stop' : 'Listen Mantra'}
+                          </Text>
+                        </Pressable>
+                      </View>
+                      <Text style={{ marginTop: 6, color: colors.textPrimary, fontSize: 13, fontWeight: '700', lineHeight: 20 }}>
                         {h.ahutiMantra}
                       </Text>
                       {h.mantraTransliteration ? (
@@ -368,25 +487,28 @@ function SpecificContent({ name, dynamicData }: { name: string; dynamicData?: an
                   </View>
 
                   {h.materials ? (
-                    <Text style={{ marginTop: 8, color: colors.textMuted, fontSize: 11 }}>
+                    <Text style={{ marginTop: 8, color: colors.textMuted, fontSize: 11, lineHeight: 16 }}>
                       {`Materials: ${h.materials}`}
                     </Text>
                   ) : null}
 
                   {h.benefits ? (
                     <View style={{ marginTop: 8, paddingTop: 8, borderTopWidth: 1, borderTopColor: colors.cardBorder }}>
-                      <Text style={{ color: colors.goldAccent, fontSize: 11, fontWeight: '700' }}>
+                      <Text style={{ color: colors.goldAccent, fontSize: 11, fontWeight: '700', lineHeight: 16 }}>
                         {`Benefits: ${h.benefits}`}
                       </Text>
                     </View>
                   ) : null}
                 </Card>
-              ))}
+                );
+              })}
             </View>
           ) : null}
 
-          <Heading text={headers.classicalHomams} icon="🔥" />
-          {classicalList.map((h: any, idx: number) => (
+          {classicalList.length > 0 ? (
+            <>
+              <Heading text={headers.classicalHomams} icon="🔥" />
+              {classicalList.map((h: any, idx: number) => (
             <Card key={h.name || idx} padding={14} style={{ flexDirection: 'row', alignItems: 'center' }}>
               <View
                 style={{
@@ -402,7 +524,7 @@ function SpecificContent({ name, dynamicData }: { name: string; dynamicData?: an
               >
                 <Text style={{ fontSize: 20 }}>🔥</Text>
               </View>
-              <View style={{ flex: 1, marginLeft: 12 }}>
+              <View style={{ flex: 1, minWidth: 0, marginLeft: 12, marginRight: 8 }}>
                 <Text style={{ color: colors.textPrimary, fontSize: 14, fontWeight: '700' }}>
                   {h.name}
                 </Text>
@@ -410,12 +532,14 @@ function SpecificContent({ name, dynamicData }: { name: string; dynamicData?: an
                   {h.purpose}
                 </Text>
               </View>
-              <View style={{ alignItems: 'flex-end', gap: 4 }}>
+              <View style={{ alignItems: 'flex-end', flexShrink: 1, maxWidth: '40%', gap: 4 }}>
                 <Chip label={h.day} />
                 <Text style={{ color: colors.textMuted, fontSize: 10 }}>{h.duration}</Text>
               </View>
             </Card>
           ))}
+            </>
+          ) : null}
         </View>
       );
     }
@@ -509,7 +633,7 @@ function SpecificContent({ name, dynamicData }: { name: string; dynamicData?: an
               >
                 <Text style={{ fontSize: 20 }}>💎</Text>
               </View>
-              <View style={{ flex: 1, marginLeft: 12 }}>
+              <View style={{ flex: 1, minWidth: 0, marginLeft: 12, marginRight: 8 }}>
                 <Text style={{ color: colors.textPrimary, fontSize: 14, fontWeight: '700' }}>
                   {`${g.gem} (${g.planet})`}
                 </Text>
@@ -517,7 +641,9 @@ function SpecificContent({ name, dynamicData }: { name: string; dynamicData?: an
                   {`Metal: ${g.metal} • Finger: ${g.finger}`}
                 </Text>
               </View>
-              <Chip label={g.day} />
+              <View style={{ flexShrink: 1, maxWidth: '38%' }}>
+                <Chip label={g.day} />
+              </View>
             </Card>
           ))}
         </View>
@@ -534,12 +660,14 @@ function SpecificContent({ name, dynamicData }: { name: string; dynamicData?: an
           <Heading text={headers.rudraksha} icon="📿" />
           {mukhisList.map((m: any, idx: number) => (
             <Card key={m.mukhi || idx}>
-              <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-                <Text style={{ color: colors.textPrimary, fontSize: 14, fontWeight: '700' }}>
-                  {`${m.mukhi} Mukhi Rudraksha`}
-                </Text>
-                <Chip label={m.deity} />
-              </View>
+              <Text style={{ color: colors.textPrimary, fontSize: 14.5, fontWeight: '800' }}>
+                {`${m.mukhi} Mukhi Rudraksha`}
+              </Text>
+              {m.deity ? (
+                <View style={{ flexDirection: 'row', flexWrap: 'wrap', marginTop: 6 }}>
+                  <Chip label={m.deity} />
+                </View>
+              ) : null}
               <Text
                 style={{
                   marginTop: 6,
@@ -576,8 +704,8 @@ function SpecificContent({ name, dynamicData }: { name: string; dynamicData?: an
 
             return (
               <Card key={dirLabel} padding={14} mb={10}>
-                <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-                  <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+                <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', flex: 1, minWidth: 160 }}>
                     <View
                       style={{
                         width: 38,
@@ -593,7 +721,7 @@ function SpecificContent({ name, dynamicData }: { name: string; dynamicData?: an
                         {dirLabel.substring(0, 1)}
                       </Text>
                     </View>
-                    <View>
+                    <View style={{ flex: 1, minWidth: 0 }}>
                       <Text style={{ color: colors.textPrimary, fontSize: 14, fontWeight: '700' }}>
                         {dirLabel}
                       </Text>
@@ -693,10 +821,10 @@ function MandalaProtocolCard({ protocol }: { protocol: any }) {
         elevation: 3,
       }}
     >
-      <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6 }}>
-        <View style={{ flexDirection: 'row', alignItems: 'center', flex: 1 }}>
+      <View style={{ flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', gap: 8, marginBottom: 6 }}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', flex: 1, minWidth: 0 }}>
           <Text style={{ fontSize: 20, marginRight: 8 }}>📜</Text>
-          <Text style={{ color: colors.textPrimary, fontSize: 15, fontWeight: '800' }}>
+          <Text style={{ color: colors.textPrimary, fontSize: 15, fontWeight: '800', flex: 1, lineHeight: 20 }}>
             {protocol.title || headers.mandalaDefaultTitle}
           </Text>
         </View>
@@ -756,17 +884,105 @@ function MandalaProtocolCard({ protocol }: { protocol: any }) {
 export default function RemedyDetailScreen() {
   const insets = useSafeAreaInsets();
   const colors = useThemeColors();
+  const navigation = useNavigation();
+  const isFocused = useIsFocused();
+  const mountedRef = useRef(true);
+  const isFocusedRef = useRef(isFocused);
+  isFocusedRef.current = isFocused;
+  const audioSeqRef = useRef(0);
+  const [speakingAudioId, setSpeakingAudioId] = useState<string | null>(null);
+
   const rawRemedy = useExtra<Remedy>();
   const remedy = rawRemedy || REMEDIES[0];
   const { name } = remedy;
 
+  const authUser = useAuthStore((s) => s.user);
+  const activeProfile = useBirthProfileStore((s) => s.activeProfile);
+  const selectedLanguage = useLanguageStore((s) => s.selectedLanguage);
+
   const [dynamicPayload, setDynamicPayload] = useState<any>(null);
+
+  const stopRemedyAudio = useCallback(() => {
+    audioSeqRef.current += 1;
+    stopAstrologerSpeech();
+    if (mountedRef.current) setSpeakingAudioId(null);
+  }, []);
+
+  useFocusEffect(
+    useCallback(() => {
+      isFocusedRef.current = true;
+      return () => {
+        isFocusedRef.current = false;
+        stopRemedyAudio();
+      };
+    }, [stopRemedyAudio])
+  );
+
+  useEffect(() => {
+    const unsubBeforeRemove = navigation.addListener('beforeRemove', () => {
+      isFocusedRef.current = false;
+      stopRemedyAudio();
+    });
+    const appSub = AppState.addEventListener('change', (state) => {
+      if (state !== 'active') stopRemedyAudio();
+    });
+    return () => {
+      unsubBeforeRemove();
+      appSub.remove();
+      mountedRef.current = false;
+      isFocusedRef.current = false;
+      stopRemedyAudio();
+    };
+  }, [navigation, stopRemedyAudio]);
+
+  const handleToggleSpeakRemedyAudio = useCallback(
+    async (id: string, textToSpeak: string) => {
+      const seq = ++audioSeqRef.current;
+      if (speakingAudioId === id) {
+        await stopAstrologerSpeech();
+        if (mountedRef.current && seq === audioSeqRef.current) setSpeakingAudioId(null);
+        return;
+      }
+      await stopAstrologerSpeech();
+      if (!mountedRef.current || !isFocusedRef.current || seq !== audioSeqRef.current) return;
+      setSpeakingAudioId(id);
+      speakAstrologerText(textToSpeak, {
+        language: selectedLanguage,
+        astrologerName: 'Acharya Devavrat Shastri',
+        astrologerId: 'acharya-devavrat',
+        gender: 'male',
+        onStart: () => {
+          if (mountedRef.current && isFocusedRef.current && seq === audioSeqRef.current) setSpeakingAudioId(id);
+        },
+        onDone: () => {
+          if (mountedRef.current && seq === audioSeqRef.current) setSpeakingAudioId(null);
+        },
+        onError: () => {
+          if (mountedRef.current && seq === audioSeqRef.current) setSpeakingAudioId(null);
+        },
+      });
+    },
+    [speakingAudioId, selectedLanguage]
+  );
 
   useEffect(() => {
     let isMounted = true;
+    const controller = new AbortController();
+
+    const profileDob = activeProfile?.dob || authUser?.dob || '';
+    const profileTob = activeProfile?.time || authUser?.tob || '12:00 PM';
+    const profilePob = activeProfile?.place || authUser?.pob || 'New Delhi, India';
+    const profileName = activeProfile?.name || authUser?.name || '';
+    const profileGender = activeProfile?.gender || authUser?.gender || 'Male';
+    const domainHint =
+      name.toLowerCase().includes('homa')
+        ? 'Career, Prosperity & Planetary Peace Homam'
+        : `${name} Vedic Remedy`;
+    const cacheTag = `${name}_${profileDob}_${profilePob}`.replace(/[^a-zA-Z0-9]/g, '').slice(0, 48) || 'default';
+    const scopedCacheKey = `${STORAGE_REMEDY_PAYLOAD_CACHE}_${cacheTag}`;
 
     // 1. Load cached payload instantly
-    AsyncStorage.getItem(STORAGE_REMEDY_PAYLOAD_CACHE)
+    AsyncStorage.getItem(scopedCacheKey)
       .then((cached) => {
         if (cached && isMounted) {
           try {
@@ -776,17 +992,27 @@ export default function RemedyDetailScreen() {
       })
       .catch(() => {});
 
-    // 2. Fetch live data from backend remedies & services APIs
+    // 2. Fetch live chart-personalized data from backend remedies & services APIs
     async function loadLiveData() {
       try {
-        const controller = new AbortController();
-        const timer = setTimeout(() => controller.abort(), 6000);
+        const timer = setTimeout(() => controller.abort(), 7000);
+        const remQuery = new URLSearchParams();
+        remQuery.set('domain', domainHint);
+        remQuery.set('language', selectedLanguage || 'English');
+        if (profileDob) {
+          remQuery.set('dob', profileDob);
+          remQuery.set('tob', profileTob);
+          remQuery.set('pob', profilePob);
+          if (profileName) remQuery.set('name', profileName);
+          if (profileGender) remQuery.set('gender', profileGender);
+        }
 
         const [remRes, servRes] = await Promise.all([
-          fetch(API_ENDPOINTS.remedies, { signal: controller.signal }).catch(() => null),
+          fetch(`${API_ENDPOINTS.remedies}?${remQuery.toString()}`, { signal: controller.signal }).catch(() => null),
           fetch(API_ENDPOINTS.services, { signal: controller.signal }).catch(() => null),
         ]);
         clearTimeout(timer);
+        if (!isMounted || controller.signal.aborted) return;
 
         let combined: any = {};
         if (remRes && remRes.ok) {
@@ -805,7 +1031,7 @@ export default function RemedyDetailScreen() {
 
         if (isMounted && Object.keys(combined).length > 0) {
           setDynamicPayload(combined);
-          AsyncStorage.setItem(STORAGE_REMEDY_PAYLOAD_CACHE, JSON.stringify(combined)).catch(() => {});
+          AsyncStorage.setItem(scopedCacheKey, JSON.stringify(combined)).catch(() => {});
         }
       } catch {}
     }
@@ -813,19 +1039,26 @@ export default function RemedyDetailScreen() {
     loadLiveData();
     return () => {
       isMounted = false;
+      controller.abort();
     };
-  }, []);
+  }, [name, activeProfile?.dob, activeProfile?.time, activeProfile?.place, activeProfile?.name, activeProfile?.gender, authUser?.dob, authUser?.tob, authUser?.pob, authUser?.name, authUser?.gender, selectedLanguage]);
 
-  // Match live remedy metadata from backend remedyProfiles or cat-remedies items if available
+  // Match live remedy metadata from backend remedyProfiles (supports array or Record map) or cat-remedies items
   const headers = useAppScreensCmsStore((s) => s.config.remedies.detailHeaders);
-  const liveProfile = Array.isArray(dynamicPayload?.remedyProfiles)
-    ? dynamicPayload.remedyProfiles.find(
-        (rp: any) =>
-          rp.name?.toLowerCase().includes(name.toLowerCase().split(' ')[0]) ||
-          rp.key?.toLowerCase().includes(name.toLowerCase().split(' ')[0]) ||
-          rp.direction?.toLowerCase() === remedy.direction?.toLowerCase()
-      )
-    : null;
+  const remedyProfilesList: any[] = Array.isArray(dynamicPayload?.remedyProfiles)
+    ? dynamicPayload.remedyProfiles
+    : (dynamicPayload?.remedyProfiles && typeof dynamicPayload.remedyProfiles === 'object'
+        ? Object.entries(dynamicPayload.remedyProfiles).map(([key, val]: [string, any]) => ({
+            key,
+            ...(val || {}),
+          }))
+        : []);
+  const liveProfile = remedyProfilesList.find(
+    (rp: any) =>
+      rp.name?.toLowerCase().includes(name.toLowerCase().split(' ')[0]) ||
+      rp.key?.toLowerCase().includes(name.toLowerCase().split(' ')[0]) ||
+      (remedy.direction && rp.direction?.toLowerCase() === remedy.direction.toLowerCase())
+  ) || null;
   const liveRemedyItem = dynamicPayload?.categoryRemedies?.items?.find(
     (it: any) =>
       it.name?.toLowerCase().includes(name.toLowerCase().split(' ')[0]) ||
@@ -1032,7 +1265,12 @@ export default function RemedyDetailScreen() {
           />
 
           {/* Specific Content for this Remedy (Mantras, Homams, Vastu Directions, etc.) */}
-          <SpecificContent name={name} dynamicData={dynamicPayload} />
+          <SpecificContent
+            name={name}
+            dynamicData={dynamicPayload}
+            speakingId={speakingAudioId}
+            onToggleSpeak={handleToggleSpeakRemedyAudio}
+          />
 
           {/* 48-Day Sacred Mandala Parihar Protocol */}
           <MandalaProtocolCard protocol={dynamicPayload?.protocol} />

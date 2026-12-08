@@ -202,12 +202,12 @@ export const YANTRAS = [
   { name: 'Kuber Yantra', purpose: 'Financial Growth', planet: 'Jupiter' },
 ];
 export const HOMAS = [
-  { name: 'Navagraha Shanti', purpose: 'Planetary harmony', day: 'Sunday', duration: '3-4 hours' },
-  { name: 'Ganapathi Homam', purpose: 'Remove obstacles', day: 'Wednesday', duration: '2-3 hours' },
-  { name: 'Sudarshana Homam', purpose: 'Protection & victory', day: 'Saturday', duration: '4-5 hours' },
-  { name: 'Mrityunjaya Homam', purpose: 'Health & longevity', day: 'Monday', duration: '3-4 hours' },
-  { name: 'Lakshmi Kubera Homam', purpose: 'Wealth & prosperity', day: 'Friday', duration: '3-4 hours' },
-  { name: 'Ayush Homam', purpose: 'Long life & vitality', day: 'Birthday', duration: '2-3 hours' },
+  { name: 'Navagraha Homam', purpose: 'Planetary harmony & transit dosha relief', day: 'Saturday or Sunday', duration: '3–4 hours' },
+  { name: 'Ganapathi Homam', purpose: 'Remove obstacles & career hurdles', day: 'Wednesday or Shukla Chaturthi', duration: '2–3 hours' },
+  { name: 'Lakshmi Kubera Homam', purpose: 'Wealth, debt relief & prosperity', day: 'Friday or Purnima', duration: '2–3 hours' },
+  { name: 'Mrityunjaya Homam', purpose: 'Health restoration & longevity', day: 'Monday or Pradosham', duration: '3–4 hours' },
+  { name: 'Sudarshana Homam', purpose: 'Supreme protection & negative barrier relief', day: 'Wednesday or Shukla Ekadashi', duration: '3–4 hours' },
+  { name: 'Ayush Homam', purpose: 'Long life & biological vitality', day: 'Birthday or Janma Nakshatra', duration: '2–3 hours' },
 ];
 export const DEITIES = [
   { name: 'Lord Shiva', emoji: '🔱', planet: 'Saturn/Ketu', quality: 'Transformation' },

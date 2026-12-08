@@ -14,6 +14,7 @@
  */
 
 import * as Speech from 'expo-speech';
+import { AppState } from 'react-native';
 import { API_ENDPOINTS } from '@/config/api';
 import {
   isNeuralAudioReady,
@@ -32,18 +33,31 @@ export interface AstrologerSpeechOptions {
   onError?: (error: any) => void;
 }
 
-// Global speech token & abort controller to guarantee rapid taps never overlap or leave ghost audio
+// Global speech token & abort controller set to guarantee rapid taps never overlap or leave ghost audio
 let activeSpeechId = 0;
-let activeFetchController: AbortController | null = null;
+const inFlightFetchControllers = new Set<AbortController>();
 let cachedVoices: Speech.Voice[] | null = null;
+let appStateSpeechWatcherAttached = false;
+
+function ensureAppStateStopsSpeech() {
+  if (appStateSpeechWatcherAttached) return;
+  appStateSpeechWatcherAttached = true;
+  try {
+    AppState.addEventListener('change', (nextState) => {
+      if (nextState !== 'active') {
+        stopAstrologerSpeech();
+      }
+    });
+  } catch {}
+}
 
 function cancelInFlightFetch() {
-  if (activeFetchController) {
+  for (const ctrl of inFlightFetchControllers) {
     try {
-      activeFetchController.abort();
+      ctrl.abort();
     } catch {}
-    activeFetchController = null;
   }
+  inFlightFetchControllers.clear();
 }
 
 // Universal regex to strip all emojis and pictorial symbols
@@ -441,8 +455,8 @@ async function fetchSmoothNeuralAudioChunk(params: {
 }): Promise<SmoothNeuralAudioResult | null> {
   if (params.speechToken !== activeSpeechId) return null;
   const controller = new AbortController();
-  activeFetchController = controller;
-  const timeout = setTimeout(() => controller.abort(), 9000);
+  inFlightFetchControllers.add(controller);
+  const timeout = setTimeout(() => controller.abort(), 18000);
   try {
     const res = await fetch(API_ENDPOINTS.tts, {
       method: 'POST',
@@ -459,7 +473,7 @@ async function fetchSmoothNeuralAudioChunk(params: {
       signal: controller.signal,
     });
     clearTimeout(timeout);
-    if (activeFetchController === controller) activeFetchController = null;
+    inFlightFetchControllers.delete(controller);
     if (params.speechToken !== activeSpeechId) return null;
     if (!res.ok) return null;
     const data = await res.json();
@@ -484,7 +498,7 @@ async function fetchSmoothNeuralAudioChunk(params: {
     return null;
   } catch {
     clearTimeout(timeout);
-    if (activeFetchController === controller) activeFetchController = null;
+    inFlightFetchControllers.delete(controller);
     return null;
   }
 }
@@ -536,7 +550,10 @@ async function speakWithDeviceFallback(
   let hasRetriedCurrentChunk = false;
 
   const speakNext = () => {
-    if (currentToken !== activeSpeechId) return;
+    if (currentToken !== activeSpeechId || AppState.currentState !== 'active') {
+      Speech.stop().catch(() => {});
+      return;
+    }
     if (chunkIndex >= chunks.length) {
       options.onDone?.();
       return;
@@ -548,6 +565,11 @@ async function speakWithDeviceFallback(
       voice: currentVoiceId,
       pitch,
       rate,
+      onStart: () => {
+        if (currentToken !== activeSpeechId) {
+          Speech.stop().catch(() => {});
+        }
+      },
       onDone: () => {
         if (currentToken === activeSpeechId) {
           chunkIndex += 1;
@@ -591,8 +613,9 @@ export async function speakAstrologerText(
   text: string,
   options: AstrologerSpeechOptions = {}
 ): Promise<void> {
+  ensureAppStateStopsSpeech();
   const clean = cleanTextForSpeech(text, options.language);
-  if (!clean) {
+  if (!clean || AppState.currentState !== 'active') {
     options.onDone?.();
     return;
   }
@@ -615,8 +638,9 @@ export async function speakAstrologerText(
   const resolvedGender: 'male' | 'female' = isFemale ? 'female' : 'male';
 
   // Primary Path: Smooth ChatGPT-Style Studio Neural Voice (/api/tts)
+  // Send up to 1800 chars in one request so responses speak in ONE seamless studio voice without mid-reply voice switches.
   if (isNeuralAudioReady()) {
-    const neuralChunks = splitIntoSpeechChunks(clean, 420);
+    const neuralChunks = splitIntoSpeechChunks(clean, 1800);
     if (neuralChunks.length > 0) {
       let hasNotifiedStart = false;
 
@@ -632,10 +656,27 @@ export async function speakAstrologerText(
       });
 
       for (let i = 0; i < neuralChunks.length; i++) {
+        if (currentToken !== activeSpeechId || AppState.currentState !== 'active') {
+          stopAstrologerSpeech();
+          return;
+        }
+
+        let chunkResult = nextFetchPromise ? await nextFetchPromise : null;
         if (currentToken !== activeSpeechId) return;
 
-        const chunkResult = nextFetchPromise ? await nextFetchPromise : null;
-        if (currentToken !== activeSpeechId) return;
+        // If a multi-chunk neural stream hit a transient blip on chunk i>0, retry once so we stay in the same studio voice
+        if (!chunkResult && i > 0) {
+          chunkResult = await fetchSmoothNeuralAudioChunk({
+            text: neuralChunks[i],
+            lang: meta.iso2,
+            gender: resolvedGender,
+            voiceId: options.voiceId,
+            astrologerId: options.astrologerId,
+            astrologerName: options.astrologerName,
+            speechToken: currentToken,
+          });
+          if (currentToken !== activeSpeechId) return;
+        }
 
         // Pre-fetch chunk i+1 in parallel while chunk i plays for seamless ChatGPT-like flow
         if (i + 1 < neuralChunks.length) {
@@ -654,7 +695,7 @@ export async function speakAstrologerText(
 
         if (!chunkResult) {
           if (currentToken !== activeSpeechId) return;
-          // Smoothly finish remaining text using device fallback so speech never cuts off
+          stopNeuralAudio();
           const remaining = neuralChunks.slice(i).join(' ');
           await speakWithDeviceFallback(
             remaining,
@@ -669,6 +710,10 @@ export async function speakAstrologerText(
 
         const isMaleFallback = !isFemale && Boolean(chunkResult.voiceUsed && chunkResult.voiceUsed.startsWith('fallback:'));
         const pitchShift = isMaleFallback ? 0.87 : 1.0;
+
+        // Always silence any native TTS right before playing neural audio so two voices can never overlap
+        try { await Speech.stop().catch(() => {}); } catch {}
+        if (currentToken !== activeSpeechId) return;
 
         const played = await playNeuralAudioBase64(
           chunkResult.audioBase64,
@@ -686,6 +731,7 @@ export async function speakAstrologerText(
         if (currentToken !== activeSpeechId) return;
 
         if (!played) {
+          stopNeuralAudio();
           const remaining = neuralChunks.slice(i).join(' ');
           await speakWithDeviceFallback(
             remaining,

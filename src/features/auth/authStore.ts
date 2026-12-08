@@ -155,20 +155,33 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     } catch {}
     // Sync updated Name/DOB/TOB/POB to Firestore backend so server-side AI Chat & Remedies immediately use new profile
     if (updated.uid) {
-      fetch(API_ENDPOINTS.saveProfile, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          uid: updated.uid,
-          phone: updated.phone,
-          name: updated.name,
-          gender: updated.gender,
-          dob: updated.dob,
-          tob: updated.tob,
-          pob: updated.pob,
-          profileType: updated.profileType || 'Myself',
-        }),
-      }).catch(() => {});
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 8000);
+      try {
+        await fetch(API_ENDPOINTS.saveProfile, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            uid: updated.uid,
+            phone: updated.phone,
+            email: updated.email,
+            name: updated.name,
+            gender: updated.gender,
+            dob: updated.dob,
+            tob: updated.tob,
+            pob: updated.pob,
+            profileType: updated.profileType || 'Myself',
+            zodiac: updated.zodiac,
+            moonSign: updated.moonSign,
+            nakshatra: updated.nakshatra,
+          }),
+          signal: controller.signal,
+        });
+      } catch {
+        // Offline / timeout fallback already saved in AsyncStorage
+      } finally {
+        clearTimeout(timeoutId);
+      }
     }
   },
 

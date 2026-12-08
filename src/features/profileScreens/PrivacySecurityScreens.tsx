@@ -5,12 +5,12 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { LinearGradient } from 'expo-linear-gradient';
 import React, { useCallback, useEffect, useState } from 'react';
-import { ActivityIndicator, Alert, Pressable, RefreshControl, ScrollView, View } from 'react-native';
+import { ActivityIndicator, Pressable, RefreshControl, ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AppBar } from '@/components/AppBar';
 import { AppIcon } from '@/components/AppIcon';
 import { ElevatedButton } from '@/components/common';
-import { showSnackBar } from '@/components/overlays';
+import { showConfirmDialog, showSnackBar } from '@/components/overlays';
 import { Text } from '@/components/Text';
 import { IconBadge, ListTile, SettingsCard, SwitchTile, TileDivider } from '@/components/tiles';
 import { useAuthStore } from '@/features/auth/authStore';
@@ -176,11 +176,15 @@ export function PrivacyScreen() {
               subtitle={privacy.deleteAccountSubtitle || 'Permanently remove your account and all data'}
               trailing="chevron"
               onPress={() => {
-                Alert.alert(
-                  privacy.deleteAccountConfirmTitle || 'Delete Account Permanently?',
-                  privacy.deleteAccountConfirmMessage ||
+                showConfirmDialog({
+                  title: privacy.deleteAccountConfirmTitle || 'Delete Account Permanently?',
+                  message:
+                    privacy.deleteAccountConfirmMessage ||
                     'Are you sure you want to permanently delete your AstroParihar account?\n\nAll your Janam Kundli charts, consultations, wallet balance, and birth profiles will be erased forever.\n\nOnce deleted, this phone number cannot be reused to log in.',
-                  [
+                  icon: 'delete_forever_rounded',
+                  tone: 'danger',
+                  cancelable: true,
+                  buttons: [
                     { text: privacy.cancelButtonText || 'Cancel', style: 'cancel' },
                     {
                       text: privacy.confirmDeleteButtonText || 'Delete Account',
@@ -188,11 +192,14 @@ export function PrivacyScreen() {
                       onPress: async () => {
                         try {
                           await requestPermanentAccountDeletion();
-                          Alert.alert(
-                            privacy.deleteAccountSuccessTitle || 'Account Deleted',
-                            privacy.deleteAccountSuccessMessage ||
-                              'Your account has been deleted. You can no longer log in with this phone number.'
-                          );
+                          showConfirmDialog({
+                            title: privacy.deleteAccountSuccessTitle || 'Account Deleted',
+                            message:
+                              privacy.deleteAccountSuccessMessage ||
+                              'Your account has been deleted. You can no longer log in with this phone number.',
+                            icon: 'check_circle_outline_rounded',
+                            tone: 'info',
+                          });
                           showSnackBar(privacy.deleteAccountSuccessTitle || 'Account deleted permanently', '#CF4444');
                           go(AppRoutes.initial);
                         } catch (err: any) {
@@ -201,8 +208,7 @@ export function PrivacyScreen() {
                       },
                     },
                   ],
-                  { cancelable: true }
-                );
+                });
               }}
             />
           </SettingsCard>
@@ -302,10 +308,12 @@ export function SecurityScreen() {
   };
 
   const handleChangeMobileNumber = () => {
-    Alert.alert(
-      'Change Mobile Number?',
-      'To switch to a different mobile number, you will be signed out of this session and asked to verify your new number via OTP.',
-      [
+    showConfirmDialog({
+      title: 'Change Mobile Number?',
+      message: 'To switch to a different mobile number, you will be signed out of this session and asked to verify your new number via OTP.',
+      icon: 'phone_android_rounded',
+      tone: 'gold',
+      buttons: [
         { text: 'Cancel', style: 'cancel' },
         {
           text: 'Verify New Number',
@@ -314,15 +322,17 @@ export function SecurityScreen() {
             go(AppRoutes.signInScreen);
           },
         },
-      ]
-    );
+      ],
+    });
   };
 
   const handleRevokeSession = (session: ActiveDeviceSession) => {
-    Alert.alert(
-      'Revoke Device Session?',
-      `Sign out "${session.deviceName}" from your AstroParihar account?`,
-      [
+    showConfirmDialog({
+      title: 'Revoke Device Session?',
+      message: `Sign out "${session.deviceName}" from your AstroParihar account?`,
+      icon: 'devices_rounded',
+      tone: 'danger',
+      buttons: [
         { text: 'Cancel', style: 'cancel' },
         {
           text: sec.revokeButtonText || 'Revoke',
@@ -339,18 +349,20 @@ export function SecurityScreen() {
             }
           },
         },
-      ]
-    );
+      ],
+    });
   };
 
   const handleRevokeAllOtherSessions = () => {
     const otherCount = sessions.filter((s) => !s.isCurrent).length;
     if (otherCount === 0 || !currentSessionId) return;
 
-    Alert.alert(
-      'Sign Out Other Devices?',
-      `This will immediately revoke ${otherCount} other active ${otherCount === 1 ? 'session' : 'sessions'} while keeping this device signed in.`,
-      [
+    showConfirmDialog({
+      title: 'Sign Out Other Devices?',
+      message: `This will immediately revoke ${otherCount} other active ${otherCount === 1 ? 'session' : 'sessions'} while keeping this device signed in.`,
+      icon: 'logout_rounded',
+      tone: 'danger',
+      buttons: [
         { text: 'Cancel', style: 'cancel' },
         {
           text: 'Sign Out Others',
@@ -367,8 +379,8 @@ export function SecurityScreen() {
             }
           },
         },
-      ]
-    );
+      ],
+    });
   };
 
   const otherSessionsCount = sessions.filter((s) => !s.isCurrent).length;

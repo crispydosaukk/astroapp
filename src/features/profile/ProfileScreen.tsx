@@ -10,7 +10,6 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useFocusEffect } from '@react-navigation/native';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  Alert,
   AppState,
   Keyboard,
   Modal,
@@ -24,7 +23,7 @@ import Constants from 'expo-constants';
 import { AppBar } from '@/components/AppBar';
 import { AppIcon } from '@/components/AppIcon';
 import { ElevatedButton } from '@/components/common';
-import { BottomSheet, showSnackBar } from '@/components/overlays';
+import { BottomSheet, showConfirmDialog, showSnackBar } from '@/components/overlays';
 import { FamilyProfileSwitcherModal } from '@/components/FamilyProfileSwitcherModal';
 import { LocationSearchInput } from '@/components/LocationSearchInput';
 import { formatDobToDDMMYYYY, formatTimeOfDay, parseDobToDate, parseTimeToDate, pickDate, pickTime } from '@/components/pickers';
@@ -685,7 +684,8 @@ export default function ProfileScreen() {
   useFocusEffect(
     useCallback(() => {
       fetchDynamicProfileConfig(true);
-    }, [fetchDynamicProfileConfig])
+      loadUserData();
+    }, [fetchDynamicProfileConfig, isAuth, activeProfile?.id, activeProfile?.dob, authUser?.dob])
   );
 
   useEffect(() => {
@@ -697,6 +697,7 @@ export default function ProfileScreen() {
     return () => sub.remove();
   }, [fetchDynamicProfileConfig]);
 
+  // Load cloud birth profiles only on mount / account switch (never re-fetch over in-flight profile edits)
   useEffect(() => {
     if (isAuthenticated) {
       loadProfiles().then(() => loadUserData()).catch(() => loadUserData());
@@ -706,7 +707,29 @@ export default function ProfileScreen() {
     getWalletBalance().then(setWalletBalance);
     const unsub = subscribeWallet(setWalletBalance);
     return () => unsub();
-  }, [authUser?.uid, authUser?.phone, authUser?.dob, authUser?.tob, authUser?.pob, authUser?.name, isAuthenticated, activeProfile?.id, activeProfile?.name]);
+  }, [authUser?.uid, authUser?.phone, isAuthenticated]);
+
+  // Recompute displayed profile card + signs whenever active profile or authUser details update
+  useEffect(() => {
+    loadUserData();
+  }, [
+    authUser?.uid,
+    authUser?.phone,
+    authUser?.dob,
+    authUser?.tob,
+    authUser?.pob,
+    authUser?.name,
+    authUser?.email,
+    isAuthenticated,
+    activeProfile?.id,
+    activeProfile?.name,
+    activeProfile?.dob,
+    activeProfile?.time,
+    activeProfile?.place,
+    activeProfile?.zodiac,
+    activeProfile?.moonSign,
+    activeProfile?.nakshatra,
+  ]);
 
   const onRefresh = async () => {
     setRefreshing(true);
@@ -769,20 +792,25 @@ export default function ProfileScreen() {
         pob: editPob.trim() || (profileData.pob !== 'Not specified' ? profileData.pob : ''),
       };
 
-      if (activeProfile?.id) {
-        await updateProfile(activeProfile.id, {
+      const currentActive = useBirthProfileStore.getState().activeProfile || activeProfile;
+      if (currentActive?.id) {
+        const savedBp = await updateProfile(currentActive.id, {
           name: updated.name,
           dob: updated.dob,
           time: updated.tob,
           place: updated.pob,
         });
         const isSelfProfile =
-          !activeProfile.type ||
-          activeProfile.type === 'Myself' ||
-          activeProfile.id === 'self_profile';
-        if (isSelfProfile) {
+          !currentActive.type ||
+          currentActive.type === 'Myself' ||
+          currentActive.id === 'self_profile';
+        if (!savedBp || !savedBp.active) {
           await updateUserProfile(updated);
-        } else if (updated.email !== profileData.email) {
+        } else if (
+          updated.email &&
+          updated.email !== profileData.email &&
+          (isSelfProfile || updated.email !== authUser?.email)
+        ) {
           await updateUserProfile({ email: updated.email });
         }
       } else {
@@ -795,7 +823,7 @@ export default function ProfileScreen() {
       Keyboard.dismiss();
       setEditSheetOpen(false);
       showSnackBar('Profile details saved successfully!', colors.surfaceVariant);
-      loadUserData();
+      await loadUserData();
     } finally {
       setSavingProfile(false);
     }
@@ -821,23 +849,29 @@ export default function ProfileScreen() {
   };
 
   const handleSignOutPress = () => {
-    Alert.alert(
-      config.signOutConfirmTitle || t('profile.signOut', 'Sign Out'),
-      config.signOutConfirmMessage || t('profile.signOutConfirm', 'Are you sure you want to sign out? Your astrological charts will remain securely saved.'),
-      [
+    showConfirmDialog({
+      title: config.signOutConfirmTitle || t('profile.signOut', 'Sign Out'),
+      message: config.signOutConfirmMessage || t('profile.signOutConfirm', 'Are you sure you want to sign out? Your astrological charts will remain securely saved.'),
+      icon: 'logout_rounded',
+      tone: 'danger',
+      cancelable: true,
+      buttons: [
         { text: config.cancelButtonText || t('profile.cancel', 'Cancel'), style: 'cancel' },
         { text: config.signOutButtonText || t('profile.signOut', 'Sign Out'), style: 'destructive', onPress: handleConfirmSignOut },
       ],
-      { cancelable: true }
-    );
+    });
   };
 
   const handleDeleteAccountPress = () => {
-    Alert.alert(
-      config.deleteAccountConfirmTitle || 'Delete Account Permanently?',
-      config.deleteAccountConfirmMessage ||
+    showConfirmDialog({
+      title: config.deleteAccountConfirmTitle || 'Delete Account Permanently?',
+      message:
+        config.deleteAccountConfirmMessage ||
         'Are you sure you want to permanently delete your AstroParihar account?\n\nAll your Janam Kundli charts, consultations, wallet balance, and birth profiles will be erased forever.\n\nOnce deleted, this phone number cannot be reused to log in.',
-      [
+      icon: 'delete_forever_rounded',
+      tone: 'danger',
+      cancelable: true,
+      buttons: [
         { text: config.cancelButtonText || 'Cancel', style: 'cancel' },
         {
           text: config.deleteAccountButtonText || 'Delete Account',
@@ -860,11 +894,14 @@ export default function ProfileScreen() {
                 moonSymbol: getZodiacSymbol(config.defaultMoonSign),
                 nakshatra: config.defaultNakshatra,
               });
-              Alert.alert(
-                config.deleteAccountSuccessTitle || 'Account Deleted',
-                config.deleteAccountSuccessMessage ||
-                  'Your account has been deleted. You can no longer log in with this phone number.'
-              );
+              showConfirmDialog({
+                title: config.deleteAccountSuccessTitle || 'Account Deleted',
+                message:
+                  config.deleteAccountSuccessMessage ||
+                  'Your account has been deleted. You can no longer log in with this phone number.',
+                icon: 'check_circle_outline_rounded',
+                tone: 'info',
+              });
               showSnackBar(config.deleteAccountSuccessTitle || 'Account deleted permanently', '#CF4444');
               go(AppRoutes.initial);
             } catch (err: any) {
@@ -873,8 +910,7 @@ export default function ProfileScreen() {
           },
         },
       ],
-      { cancelable: true }
-    );
+    });
   };
 
   const handleMenuItemPress = (it: DynamicProfileMenuItem) => {

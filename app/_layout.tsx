@@ -20,6 +20,7 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { AppErrorBoundary } from '@/components/ErrorBoundary';
 import { AppUpdateModal } from '@/components/AppUpdateModal';
 import { NeuralAudioHost } from '@/components/NeuralAudioHost';
+import { stopAstrologerSpeech } from '@/services/speechService';
 import { OverlayHost, SnackbarHost } from '@/components/overlays';
 import { PickerHost } from '@/components/pickers';
 import { useAuthStore } from '@/features/auth/authStore';
@@ -51,15 +52,19 @@ const PUSH_ROUTES = [
 export default function RootLayout() {
   const [fontsLoaded] = useFonts(fontAssets);
   const hydrated = useThemeStore((s) => s.hydrated);
+  const authHydrated = useAuthStore((s) => s.hydrated);
   const loadTheme = useThemeStore((s) => s.load);
   const loadLanguage = useLanguageStore((s) => s.load);
+  const loadAuth = useAuthStore((s) => s.load);
   const authUid = useAuthStore((s) => s.user?.uid);
   const authPhone = useAuthStore((s) => s.user?.phone);
   const colors = useThemeColors();
 
   useEffect(() => {
+    stopAstrologerSpeech().catch(() => {});
     loadTheme();
     loadLanguage();
+    loadAuth();
     configureForegroundNotificationHandler();
     useNotificationStore.getState().hydrate();
     useAppScreensCmsStore.getState().hydrate();
@@ -67,7 +72,7 @@ export default function RootLayout() {
     if (Platform.OS !== 'web') {
       ScreenOrientation.lockAsync(ScreenOrientation.OrientationLock.PORTRAIT_UP).catch(() => {});
     }
-  }, [loadTheme, loadLanguage]);
+  }, [loadTheme, loadLanguage, loadAuth]);
 
   // Register push token & refresh inbox ONLY when signed in; clear everything for Guests
   useEffect(() => {
@@ -137,6 +142,9 @@ export default function RootLayout() {
     }
 
     const handleResponse = async (response: Notifications.NotificationResponse | null | undefined) => {
+      if (!useAuthStore.getState().hydrated) {
+        await useAuthStore.getState().load();
+      }
       const data = response?.notification?.request?.content?.data as Record<string, any> | undefined;
       const notifId = typeof data?.notificationId === 'string' ? data.notificationId : '';
       const actionRoute = typeof data?.actionRoute === 'string' ? data.actionRoute : '';
@@ -188,10 +196,10 @@ export default function RootLayout() {
   }, []);
 
   useEffect(() => {
-    if (fontsLoaded && hydrated) SplashScreen.hideAsync().catch(() => {});
-  }, [fontsLoaded, hydrated]);
+    if (fontsLoaded && hydrated && authHydrated) SplashScreen.hideAsync().catch(() => {});
+  }, [fontsLoaded, hydrated, authHydrated]);
 
-  if (!fontsLoaded || !hydrated) {
+  if (!fontsLoaded || !hydrated || !authHydrated) {
     return <View style={{ flex: 1, backgroundColor: colors.background }} />;
   }
 
@@ -208,7 +216,15 @@ export default function RootLayout() {
             <Stack.Screen name="birth-profile-setup-screen" options={{ animation: 'fade', animationDuration: 320, contentStyle: { backgroundColor: colors.background } }} />
             <Stack.Screen name="(tabs)" options={{ animation: 'fade', contentStyle: { backgroundColor: colors.background } }} />
             {PUSH_ROUTES.map((r) => (
-              <Stack.Screen key={r} name={r} options={PUSH} />
+              <Stack.Screen
+                key={r}
+                name={r}
+                options={
+                  r === 'consultation-screen'
+                    ? { ...PUSH, contentStyle: { backgroundColor: '#080D1A' } }
+                    : PUSH
+                }
+              />
             ))}
           </Stack>
         </AppErrorBoundary>

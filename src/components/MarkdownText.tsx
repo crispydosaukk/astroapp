@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import { StyleProp, TextStyle, View } from 'react-native';
 import { lh, Text } from '@/components/Text';
 
@@ -69,25 +69,28 @@ function renderInlineTokens(
   return nodes.length > 0 ? nodes : [raw.replace(/\*\*/g, '').replace(/\*/g, '')];
 }
 
-export function MarkdownText({
+export const MarkdownText = React.memo(function MarkdownText({
   content,
   baseStyle,
   boldColor = '#075E54',
   headingColor = '#075E54',
   bulletColor = '#008069',
 }: MarkdownTextProps) {
-  if (!content) return null;
+  const blocks = useMemo(() => {
+    if (!content) return [];
+    const normalized = content
+      .replace(/\r\n/g, '\n')
+      .replace(/^#+\s*$/gm, '')
+      .replace(/([^\n])\n(###?\s+)/g, '$1\n\n$2')
+      .trim();
 
-  const normalized = content
-    .replace(/\r\n/g, '\n')
-    .replace(/^#+\s*$/gm, '')
-    .replace(/([^\n])\n(###?\s+)/g, '$1\n\n$2')
-    .trim();
+    return normalized
+      .split(/\n{2,}/)
+      .map((b) => b.trim())
+      .filter(Boolean);
+  }, [content]);
 
-  const blocks = normalized
-    .split(/\n{2,}/)
-    .map((b) => b.trim())
-    .filter(Boolean);
+  if (!content || blocks.length === 0) return null;
 
   return (
     <View style={{ gap: 6 }}>
@@ -184,4 +187,4 @@ export function MarkdownText({
       })}
     </View>
   );
-}
+});

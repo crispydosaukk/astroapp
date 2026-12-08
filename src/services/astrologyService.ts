@@ -780,6 +780,7 @@ export async function sendLiveAIChatMessage(params: {
   modelPreference?: 'vedika-ai' | 'openai-gpt4o' | 'auto';
   userInfo?: any;
   userId?: string;
+  signal?: AbortSignal;
 }): Promise<AIChatResponse> {
   const lang = params.language || 'English';
   const astroId = params.astrologerId || 'acharya-devavrat';
@@ -848,6 +849,11 @@ export async function sendLiveAIChatMessage(params: {
   try {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 45000);
+    const onExternalAbort = () => controller.abort();
+    if (params.signal) {
+      if (params.signal.aborted) controller.abort();
+      else params.signal.addEventListener('abort', onExternalAbort, { once: true });
+    }
     const res = await fetch(`${API_BASE_URL}/ai-chat`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -862,6 +868,9 @@ export async function sendLiveAIChatMessage(params: {
       signal: controller.signal,
     });
     clearTimeout(timer);
+    if (params.signal) {
+      params.signal.removeEventListener('abort', onExternalAbort);
+    }
 
     if (res.ok) {
       const data = await res.json();

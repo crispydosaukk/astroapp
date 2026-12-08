@@ -14,7 +14,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AppBar } from '@/components/AppBar';
 import { AppIcon } from '@/components/AppIcon';
 import { ElevatedButton } from '@/components/common';
-import { BottomSheet, PopupMenu, showSnackBar } from '@/components/overlays';
+import { BottomSheet, PopupMenu, showConfirmDialog, showSnackBar } from '@/components/overlays';
 import { formatTimeOfDay, parseDobToDate, parseTimeToDate, pickDate, pickTime } from '@/components/pickers';
 import { LocationSearchInput } from '@/components/LocationSearchInput';
 import { Text, TextInput } from '@/components/Text';
@@ -186,8 +186,23 @@ export default function BirthProfilesScreen() {
         showSnackBar('Cannot delete the only profile', '#CF4444');
         return;
       }
-      await deleteProfile(target.id);
-      showSnackBar(`${target.name} profile removed`);
+      showConfirmDialog({
+        title: 'Delete Birth Profile?',
+        message: `Remove "${target.name}" (${target.type}) from your saved family birth profiles?`,
+        icon: 'delete_outline_rounded',
+        tone: 'danger',
+        buttons: [
+          { text: 'Cancel', style: 'cancel' },
+          {
+            text: 'Delete',
+            style: 'destructive',
+            onPress: async () => {
+              await deleteProfile(target.id);
+              showSnackBar(`${target.name} profile removed`);
+            },
+          },
+        ],
+      });
     } else if (val === 'edit') {
       openEditSheet(target);
     }

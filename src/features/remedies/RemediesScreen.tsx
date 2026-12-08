@@ -9,12 +9,13 @@
  */
 import { LinearGradient } from 'expo-linear-gradient';
 import { router } from 'expo-router';
-import React, { useEffect, useRef, useState } from 'react';
+import { useFocusEffect } from '@react-navigation/native';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Animated as RNAnimated, Dimensions, Easing as RNEasing, Pressable, ScrollView, View } from 'react-native';
 import { Image } from 'expo-image';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import Animated, { Easing, useAnimatedStyle, useSharedValue, withRepeat, withTiming } from 'react-native-reanimated';
+import Animated, { cancelAnimation, Easing, useAnimatedStyle, useSharedValue, withRepeat, withTiming } from 'react-native-reanimated';
 import { AppBar, BoxBackButton } from '@/components/AppBar';
 import { AppIcon } from '@/components/AppIcon';
 import { ElevatedButton } from '@/components/common';
@@ -26,7 +27,7 @@ import { useAuthStore } from '@/features/auth/authStore';
 import { useBirthProfileStore } from '@/services/birthProfileStore';
 import { AppColors, withAlpha } from '@/theme/colors';
 import { useThemeColors } from '@/theme/themeStore';
-import { fetchLiveRemedies } from '@/services/astrologyService';
+import { useLanguageStore } from '@/theme/languageStore';
 import { useAppScreensCmsStore } from '@/services/appScreensCmsStore';
 
 const STORAGE_REMEDIES_CACHE = 'astroparihar_dynamic_remedies_cache';
@@ -40,6 +41,7 @@ export default function RemediesScreen() {
   const cms = useAppScreensCmsStore((s) => s.config.remedies);
   const authUser = useAuthStore((s) => s.user);
   const activeProfile = useBirthProfileStore((s) => s.activeProfile);
+  const selectedLanguage = useLanguageStore((s) => s.selectedLanguage);
   const pulse = useSharedValue(0.95);
   const [w, setW] = useState(Dimensions.get('window').width - 40);
   const [remediesList, setRemediesList] = useState<Remedy[]>(REMEDIES);
@@ -47,44 +49,62 @@ export default function RemediesScreen() {
   // Continuous smooth 360-degree rotation for the sacred Ashta Parihar Wheel (from SplashScreen)
   const spinAnim = useRef(new RNAnimated.Value(0)).current;
   const pulseAnim = useRef(new RNAnimated.Value(0.78)).current;
+  const spinLoopRef = useRef<RNAnimated.CompositeAnimation | null>(null);
+  const pulseLoopRef = useRef<RNAnimated.CompositeAnimation | null>(null);
+
+  useFocusEffect(
+    useCallback(() => {
+      pulse.value = withRepeat(withTiming(1.05, { duration: 1500, easing: Easing.inOut(Easing.ease) }), -1, true);
+      const spinLoop = RNAnimated.loop(
+        RNAnimated.timing(spinAnim, {
+          toValue: 1,
+          duration: 28000,
+          easing: RNEasing.linear,
+          useNativeDriver: true,
+        })
+      );
+      spinLoopRef.current = spinLoop;
+      spinLoop.start();
+
+      const pulseLoop = RNAnimated.loop(
+        RNAnimated.sequence([
+          RNAnimated.timing(pulseAnim, {
+            toValue: 1,
+            duration: 1800,
+            easing: RNEasing.inOut(RNEasing.sin),
+            useNativeDriver: true,
+          }),
+          RNAnimated.timing(pulseAnim, {
+            toValue: 0.78,
+            duration: 1800,
+            easing: RNEasing.inOut(RNEasing.sin),
+            useNativeDriver: true,
+          }),
+        ])
+      );
+      pulseLoopRef.current = pulseLoop;
+      pulseLoop.start();
+
+      return () => {
+        spinLoop.stop();
+        pulseLoop.stop();
+        cancelAnimation(pulse);
+      };
+    }, [pulse, pulseAnim, spinAnim])
+  );
 
   useEffect(() => {
-    pulse.value = withRepeat(withTiming(1.05, { duration: 1500, easing: Easing.inOut(Easing.ease) }), -1, true);
-
-    // 1. Infinite smooth rotation for the Ashta Wheel (28s loop for dignified sacred rotation)
-    const spinLoop = RNAnimated.loop(
-      RNAnimated.timing(spinAnim, {
-        toValue: 1,
-        duration: 28000,
-        easing: RNEasing.linear,
-        useNativeDriver: true,
-      })
-    );
-    spinLoop.start();
-
-    // 2. Ambient aura pulse
-    const pulseLoop = RNAnimated.loop(
-      RNAnimated.sequence([
-        RNAnimated.timing(pulseAnim, {
-          toValue: 1,
-          duration: 1800,
-          easing: RNEasing.inOut(RNEasing.sin),
-          useNativeDriver: true,
-        }),
-        RNAnimated.timing(pulseAnim, {
-          toValue: 0.78,
-          duration: 1800,
-          easing: RNEasing.inOut(RNEasing.sin),
-          useNativeDriver: true,
-        }),
-      ])
-    );
-    pulseLoop.start();
-
-    fetchLiveRemedies().catch(() => { });
-
     let isMounted = true;
-    AsyncStorage.getItem(STORAGE_REMEDIES_CACHE)
+    const controller = new AbortController();
+    const profileDob = activeProfile?.dob || authUser?.dob || '';
+    const profileTob = activeProfile?.time || authUser?.tob || '12:00 PM';
+    const profilePob = activeProfile?.place || authUser?.pob || 'New Delhi, India';
+    const profileName = activeProfile?.name || authUser?.name || '';
+    const profileGender = activeProfile?.gender || authUser?.gender || 'Male';
+    const cacheTag = `${profileDob}_${profilePob}`.replace(/[^a-zA-Z0-9]/g, '') || 'default';
+    const scopedCacheKey = `${STORAGE_REMEDIES_CACHE}_${cacheTag}`;
+
+    AsyncStorage.getItem(scopedCacheKey)
       .then((cached) => {
         if (cached && isMounted) {
           try {
@@ -97,13 +117,24 @@ export default function RemediesScreen() {
 
     async function loadDynamicRemedies() {
       try {
-        const controller = new AbortController();
-        const timer = setTimeout(() => controller.abort(), 6000);
+        const timer = setTimeout(() => controller.abort(), 7000);
+        const remQuery = new URLSearchParams();
+        if (profileDob) {
+          remQuery.set('dob', profileDob);
+          remQuery.set('tob', profileTob);
+          remQuery.set('pob', profilePob);
+          if (profileName) remQuery.set('name', profileName);
+          if (profileGender) remQuery.set('gender', profileGender);
+        }
+        remQuery.set('language', selectedLanguage || 'English');
+        const remUrl = `${API_ENDPOINTS.remedies}?${remQuery.toString()}`;
+
         const [res, remRes] = await Promise.all([
           fetch(API_ENDPOINTS.services, { signal: controller.signal }).catch(() => null),
-          fetch(API_ENDPOINTS.remedies, { signal: controller.signal }).catch(() => null),
+          fetch(remUrl, { signal: controller.signal }).catch(() => null),
         ]);
         clearTimeout(timer);
+        if (!isMounted || controller.signal.aborted) return;
 
         let activeItems: any[] = [];
         let ashtaDirections: any[] = [];
@@ -125,7 +156,14 @@ export default function RemediesScreen() {
           const rData = await remRes.json();
           if (rData && rData.success) {
             if (Array.isArray(rData.ashtaDirections)) ashtaDirections = rData.ashtaDirections;
-            if (Array.isArray(rData.remedyProfiles)) remedyProfiles = rData.remedyProfiles;
+            if (Array.isArray(rData.remedyProfiles)) {
+              remedyProfiles = rData.remedyProfiles;
+            } else if (rData.remedyProfiles && typeof rData.remedyProfiles === 'object') {
+              remedyProfiles = Object.entries(rData.remedyProfiles).map(([key, val]: [string, any]) => ({
+                key,
+                ...(val || {}),
+              }));
+            }
           }
         }
 
@@ -164,7 +202,7 @@ export default function RemediesScreen() {
 
           if (isMounted) {
             setRemediesList(hydrated);
-            AsyncStorage.setItem(STORAGE_REMEDIES_CACHE, JSON.stringify(hydrated)).catch(() => { });
+            AsyncStorage.setItem(scopedCacheKey, JSON.stringify(hydrated)).catch(() => { });
           }
         }
       } catch { }
@@ -173,8 +211,12 @@ export default function RemediesScreen() {
     loadDynamicRemedies();
     return () => {
       isMounted = false;
+      controller.abort();
+      spinLoopRef.current?.stop();
+      pulseLoopRef.current?.stop();
+      cancelAnimation(pulse);
     };
-  }, [pulse, pulseAnim, spinAnim]);
+  }, [activeProfile?.dob, activeProfile?.time, activeProfile?.place, activeProfile?.name, activeProfile?.gender, authUser?.dob, authUser?.tob, authUser?.pob, authUser?.name, authUser?.gender, selectedLanguage, pulse]);
 
   // Interpolate continuous 360-degree rotation for the Ashta Parihar Wheel
   const spin = spinAnim.interpolate({

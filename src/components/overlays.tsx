@@ -396,6 +396,201 @@ export function Dialog({
   return null;
 }
 
+export interface ThemedDialogButton {
+  text: string;
+  style?: 'cancel' | 'destructive' | 'default';
+  onPress?: () => unknown;
+}
+
+export interface ThemedDialogOptions {
+  title: string;
+  message: string;
+  icon?: string;
+  tone?: 'gold' | 'danger' | 'info';
+  cancelable?: boolean;
+  buttons?: ThemedDialogButton[];
+}
+
+const THEMED_ALERT_PORTAL_ID = '__app_themed_confirm_dialog__';
+
+function ThemedConfirmDialogOverlay({
+  options,
+  onDismiss,
+}: {
+  options: ThemedDialogOptions;
+  onDismiss: () => void;
+}) {
+  const colors = useThemeColors();
+  const isDanger =
+    options.tone === 'danger' ||
+    Boolean(options.buttons?.some((b) => b.style === 'destructive'));
+  const accentColor = isDanger ? '#CF4444' : colors.goldAccent;
+  const iconName =
+    options.icon ||
+    (isDanger ? 'warning_amber_rounded' : options.tone === 'info' ? 'info_outline_rounded' : 'auto_awesome');
+  const buttons: ThemedDialogButton[] =
+    options.buttons && options.buttons.length > 0
+      ? options.buttons
+      : [{ text: 'OK', style: 'default' }];
+
+  const dismissRef = useRef(onDismiss);
+  dismissRef.current = onDismiss;
+  const cancelable = options.cancelable !== false;
+
+  useEffect(() => {
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (cancelable) dismissRef.current();
+      return true;
+    });
+    return () => sub.remove();
+  }, [cancelable]);
+
+  return (
+    <View
+      style={[
+        StyleSheet.absoluteFill,
+        {
+          backgroundColor: 'rgba(6, 10, 20, 0.72)',
+          justifyContent: 'center',
+          alignItems: 'center',
+          padding: 24,
+        },
+      ]}
+    >
+      <Pressable
+        style={StyleSheet.absoluteFill}
+        onPress={cancelable ? onDismiss : undefined}
+      />
+      <View
+        testID="app.themedDialog"
+        style={{
+          width: '100%',
+          maxWidth: 380,
+          backgroundColor: colors.surface,
+          borderRadius: 24,
+          padding: 22,
+          borderWidth: 1.5,
+          borderColor: isDanger
+            ? (colors.isLight ? '#E8B4B4' : 'rgba(207, 68, 68, 0.5)')
+            : colors.cardBorder,
+          shadowColor: '#000',
+          shadowOpacity: colors.isLight ? 0.16 : 0.45,
+          shadowRadius: 20,
+          elevation: 24,
+        }}
+      >
+        {/* Top Icon Badge */}
+        <View style={{ alignItems: 'center', marginBottom: 14 }}>
+          <View
+            style={{
+              width: 52,
+              height: 52,
+              borderRadius: 26,
+              backgroundColor: isDanger
+                ? 'rgba(207, 68, 68, 0.14)'
+                : (colors.isLight ? 'rgba(201, 168, 76, 0.16)' : 'rgba(201, 168, 76, 0.22)'),
+              borderWidth: 1.2,
+              borderColor: isDanger ? 'rgba(207, 68, 68, 0.4)' : colors.goldAccent,
+              alignItems: 'center',
+              justifyContent: 'center',
+            }}
+          >
+            <AppIcon name={iconName} size={26} color={accentColor} />
+          </View>
+        </View>
+
+        <Text
+          style={{
+            color: colors.textPrimary,
+            fontSize: 17,
+            fontWeight: '800',
+            textAlign: 'center',
+            lineHeight: 23,
+          }}
+        >
+          {options.title}
+        </Text>
+
+        {Boolean(options.message) && (
+          <Text
+            style={{
+              marginTop: 8,
+              color: colors.textSecondary,
+              fontSize: 13.5,
+              lineHeight: 20,
+              textAlign: 'center',
+            }}
+          >
+            {options.message}
+          </Text>
+        )}
+
+        {/* Action Buttons Row (stacked cleanly if 3+ buttons) */}
+        <View
+          style={{
+            marginTop: 20,
+            flexDirection: buttons.length <= 2 ? 'row' : 'column',
+            gap: 10,
+          }}
+        >
+          {buttons.map((btn, idx) => {
+            const isCancel = btn.style === 'cancel';
+            const isDestructive = btn.style === 'destructive';
+            const bg = isCancel
+              ? colors.surfaceVariant
+              : isDestructive
+              ? '#CF4444'
+              : '#713B32';
+            const fg = isCancel ? colors.textPrimary : '#FFFFFF';
+            return (
+              <Pressable
+                key={`${btn.text}_${idx}`}
+                testID={`app.themedDialog.btn.${idx}`}
+                onPress={() => {
+                  onDismiss();
+                  Promise.resolve(btn.onPress?.()).catch(() => {});
+                }}
+                style={({ pressed }) => ({
+                  flex: buttons.length <= 2 ? 1 : undefined,
+                  paddingVertical: 12.5,
+                  paddingHorizontal: 14,
+                  borderRadius: 14,
+                  backgroundColor: bg,
+                  borderWidth: isCancel ? 1 : 0,
+                  borderColor: colors.cardBorder,
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  opacity: pressed ? 0.85 : 1,
+                })}
+              >
+                <Text
+                  style={{
+                    color: fg,
+                    fontSize: 13.5,
+                    fontWeight: isCancel ? '700' : '800',
+                    textAlign: 'center',
+                  }}
+                >
+                  {btn.text}
+                </Text>
+              </Pressable>
+            );
+          })}
+        </View>
+      </View>
+    </View>
+  );
+}
+
+/** App-wide consistent themed confirmation & info dialog replacing unstyled OS Alert.alert popups. */
+export function showConfirmDialog(options: ThemedDialogOptions): void {
+  const dismiss = () => removePortal(THEMED_ALERT_PORTAL_ID);
+  upsertPortal(
+    THEMED_ALERT_PORTAL_ID,
+    <ThemedConfirmDialogOverlay options={options} onDismiss={dismiss} />
+  );
+}
+
 /* --------------------------------------------------------------------- Snackbar */
 type SnackState = {
   message: string | null;

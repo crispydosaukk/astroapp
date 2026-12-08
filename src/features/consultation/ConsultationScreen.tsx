@@ -10,8 +10,9 @@
  */
 
 import { LinearGradient } from 'expo-linear-gradient';
-import { router, useFocusEffect } from 'expo-router';
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { router, useFocusEffect, useNavigation } from 'expo-router';
+import { useIsFocused } from '@react-navigation/native';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   AppState,
@@ -28,7 +29,7 @@ import {
   useWindowDimensions,
   View,
 } from 'react-native';
-import { WebView } from 'react-native-webview';
+import { WebView, WebViewMessageEvent } from 'react-native-webview';
 import Svg, { Line, Rect, Text as SvgText } from 'react-native-svg';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import Animated, { Easing, useAnimatedStyle, useSharedValue, withRepeat, withTiming } from 'react-native-reanimated';
@@ -422,6 +423,162 @@ const DEFAULT_KUNDLI_PLANETS = [
   { name: 'Ketu', symbol: '☋', sign: 'Sagittarius', house: 9, degree: "14°29'", color: '#CD853F' },
 ];
 
+const ConsultationTranscriptItem = React.memo(function ConsultationTranscriptItem({
+  m,
+  msgIdx,
+  isMsgSpeaking,
+  astroName,
+  selectedLanguage,
+  stopLabel,
+  listenLabel,
+  onToggleSpeak,
+}: {
+  m: Msg;
+  msgIdx: number;
+  isMsgSpeaking: boolean;
+  astroName: string;
+  selectedLanguage: string;
+  stopLabel: string;
+  listenLabel: string;
+  onToggleSpeak: (m: Msg, msgIdx: number, currentlySpeaking: boolean) => void;
+}) {
+  return (
+    <View
+      style={{
+        marginBottom: 8,
+        alignSelf: m.isUser ? 'flex-end' : 'flex-start',
+        maxWidth: '90%',
+      }}
+    >
+      <View
+        style={{
+          paddingHorizontal: 11,
+          paddingVertical: 7,
+          borderRadius: 14,
+          backgroundColor: m.isUser ? '#C9A84C' : 'rgba(255, 255, 255, 0.08)',
+          borderWidth: m.isUser ? 0 : 1,
+          borderColor: 'rgba(201, 168, 76, 0.3)',
+        }}
+      >
+        <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 2 }}>
+          <Text style={{ color: m.isUser ? '#0A0E1A' : '#FFD700', fontSize: 9.5, fontWeight: '800', flex: 1 }}>
+            {m.isUser ? 'You' : astroName} • {m.time}
+          </Text>
+          {!m.isUser ? (
+            <Pressable
+              onPress={() => onToggleSpeak(m, msgIdx, isMsgSpeaking)}
+              hitSlop={8}
+              style={{ flexDirection: 'row', alignItems: 'center', marginLeft: 8 }}
+            >
+              <AppIcon name={isMsgSpeaking ? 'stop_circle_outlined' : 'volume_up_rounded'} size={12} color="#FFD700" />
+              <Text style={{ color: '#FFD700', fontSize: 9, fontWeight: '700', marginLeft: 2 }}>
+                {isMsgSpeaking ? stopLabel : listenLabel}
+              </Text>
+            </Pressable>
+          ) : null}
+        </View>
+        {m.isUser ? (
+          <Text style={{ color: '#0A0E1A', fontSize: 12, lineHeight: 17, fontWeight: '700' }}>
+            {m.text}
+          </Text>
+        ) : (
+          <MarkdownText
+            content={m.text}
+            baseStyle={{ color: '#F8FAFC', fontSize: 12, lineHeight: 17, fontWeight: '500' }}
+            boldColor="#FFEBB3"
+            headingColor="#FFD700"
+            bulletColor="#FFD700"
+          />
+        )}
+
+        {!m.isUser ? (
+          <View style={{ flexDirection: 'row', alignItems: 'center', marginTop: 5, paddingTop: 4, borderTopWidth: 0.6, borderTopColor: 'rgba(201, 168, 76, 0.25)' }}>
+            <Text style={{ color: '#FFD700', fontSize: 9.5, fontWeight: '700' }}>
+              {selectedLanguage === 'Telugu'
+                ? '✨ వేద జ్యోతిష నివారణ • మళ్ళీ వినడానికి పైనున్న "వినండి" నొక్కండి'
+                : selectedLanguage === 'Hindi'
+                  ? '✨ वैदिक समाधान • पुनः सुनने के लिए "Listen" दबाएं'
+                  : '✨ Vedic Astrological Remedy • Tap "Listen" to replay voice'}
+            </Text>
+          </View>
+        ) : null}
+      </View>
+    </View>
+  );
+});
+
+const ConsultationComposer = React.memo(function ConsultationComposer({
+  selectedLanguage,
+  isChatKeypadOpen,
+  onSend,
+  onFocusScroll,
+  onKeyboardGone,
+}: {
+  selectedLanguage: string;
+  isChatKeypadOpen: boolean;
+  onSend: (text: string) => void;
+  onFocusScroll: () => void;
+  onKeyboardGone: () => void;
+}) {
+  const [input, setInput] = useState('');
+
+  const submit = () => {
+    const t = input.trim();
+    if (!t) return;
+    setInput('');
+    onSend(t);
+  };
+
+  return (
+    <View style={{ flexDirection: 'row', alignItems: 'center', marginTop: 2, paddingBottom: 2 }}>
+      <TextInput
+        value={input}
+        onChangeText={setInput}
+        onFocus={onFocusScroll}
+        onBlur={() => {
+          if (!Keyboard.isVisible()) {
+            onKeyboardGone();
+          }
+        }}
+        onSubmitEditing={submit}
+        placeholder={
+          selectedLanguage === 'Telugu'
+            ? 'తెలుగులో ప్రశ్న అడగండి... (Ask in Telugu)'
+            : selectedLanguage === 'Hindi'
+              ? 'वैदिक प्रश्न यहाँ पूछें... (Ask in Hindi)'
+              : 'Ask your question...'
+        }
+        placeholderTextColor="#94A3B8"
+        style={{
+          flex: 1,
+          height: 44,
+          borderRadius: 22,
+          backgroundColor: 'rgba(255, 255, 255, 0.1)',
+          borderWidth: 1.5,
+          borderColor: isChatKeypadOpen ? '#FFD700' : 'rgba(201, 168, 76, 0.4)',
+          paddingHorizontal: 16,
+          color: '#FFFFFF',
+          fontSize: 13,
+        }}
+      />
+      <Pressable
+        onPress={submit}
+        style={{
+          width: 44,
+          height: 44,
+          borderRadius: 22,
+          backgroundColor: '#C9A84C',
+          alignItems: 'center',
+          justifyContent: 'center',
+          marginLeft: 8,
+        }}
+      >
+        <AppIcon name="send_rounded" size={18} color="#0A0E1A" />
+      </Pressable>
+    </View>
+  );
+});
+
 export default function ConsultationScreen() {
   const colors = useThemeColors();
   const cms = useAppScreensCmsStore((s) => s.config.consultation);
@@ -561,7 +718,14 @@ export default function ConsultationScreen() {
   const [balance, setBalance] = useState(0);
   const [walletLoading, setWalletLoading] = useState(true);
   const [speakingMsgIdx, setSpeakingMsgIdx] = useState<number | null>(null);
+  const navigation = useNavigation();
+  const isFocused = useIsFocused();
+  const isFocusedRef = useRef(isFocused);
+  isFocusedRef.current = isFocused;
+  const callWebViewRef = useRef<WebView<any> | null>(null);
+  const fallbackReplyTimerRef = useRef<any>(null);
   const voiceToggleSeqRef = useRef(0);
+  const hasSpokenGreetingRef = useRef(false);
   const [totalCharged, setTotalCharged] = useState(0);
   const [messages, setMessages] = useState<Msg[]>([]);
   const messagesRef = useRef<Msg[]>([]);
@@ -597,7 +761,6 @@ export default function ConsultationScreen() {
     });
   };
 
-  const [input, setInput] = useState('');
   const [ended, setEnded] = useState(false);
   const [lastGeneratedReportId, setLastGeneratedReportId] = useState<string>('');
   const [voiceModalVisible, setVoiceModalVisible] = useState(false);
@@ -630,6 +793,43 @@ export default function ConsultationScreen() {
     ? Math.max(0, keyboardHeight + Math.max(insets.bottom, 0) + 6 - osShrunk)
     : 0;
 
+  const visibleTranscriptMessages = useMemo(
+    () => messages.filter((m) => !m.isSystem),
+    [messages]
+  );
+
+  const mounted = useRef(true);
+  const stopCallAudioImmediate = useCallback(() => {
+    voiceToggleSeqRef.current += 1;
+    if (fallbackReplyTimerRef.current) {
+      clearTimeout(fallbackReplyTimerRef.current);
+      fallbackReplyTimerRef.current = null;
+    }
+    stopAstrologerSpeech();
+    try {
+      callWebViewRef.current?.injectJavaScript(`
+        (function() {
+          try { if (window.__apStopCallAudio) window.__apStopCallAudio(); } catch (e) {}
+          try {
+            var els = document.querySelectorAll('audio, video');
+            for (var i = 0; i < els.length; i++) {
+              els[i].pause();
+              if (els[i].srcObject && els[i].srcObject.getTracks) {
+                els[i].srcObject.getTracks().forEach(function(t) { t.stop(); });
+              }
+              els[i].srcObject = null;
+            }
+          } catch (e) {}
+        })();
+        true;
+      `);
+    } catch {}
+    if (mounted.current) {
+      setIsAiSpeaking(false);
+      setSpeakingMsgIdx(null);
+    }
+  }, []);
+
   useEffect(() => {
     const onShow = (e: any) => {
       const h = e?.endCoordinates?.height || 0;
@@ -643,41 +843,49 @@ export default function ConsultationScreen() {
       setKeyboardHeight((prev) => (prev === 0 ? prev : 0));
     };
 
-    const s1 = Keyboard.addListener('keyboardWillShow', onShow);
-    const s2 = Keyboard.addListener('keyboardDidShow', onShow);
-    const s3 = Keyboard.addListener('keyboardWillHide', onHide);
-    const s4 = Keyboard.addListener('keyboardDidHide', onHide);
+    const showEvent = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
+    const hideEvent = Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide';
+    const s1 = Keyboard.addListener(showEvent, onShow);
+    const s2 = Keyboard.addListener(hideEvent, onHide);
     const sApp = AppState.addEventListener('change', (state) => {
       if (state !== 'active' || !Keyboard.isVisible()) {
         setIsKbShown(false);
         setKeyboardHeight(0);
+      }
+      if (isAi && (state === 'background' || state === 'inactive')) {
+        stopCallAudioImmediate();
       }
     });
 
     return () => {
       s1.remove();
       s2.remove();
-      s3.remove();
-      s4.remove();
       sApp.remove();
     };
-  }, []);
+  }, [isAi, stopCallAudioImmediate]);
 
   useFocusEffect(
     useCallback(() => {
+      isFocusedRef.current = true;
       return () => {
-        voiceToggleSeqRef.current += 1;
-        stopAstrologerSpeech();
-        setIsAiSpeaking(false);
-        setSpeakingMsgIdx(null);
+        isFocusedRef.current = false;
+        stopCallAudioImmediate();
         setIsKbShown(false);
         setKeyboardHeight(0);
         setIsChatInputFocused(false);
         setIsVoiceInputFocused(false);
         Keyboard.dismiss();
       };
-    }, [])
+    }, [stopCallAudioImmediate])
   );
+
+  useEffect(() => {
+    const unsubBeforeRemove = navigation.addListener('beforeRemove', () => {
+      isFocusedRef.current = false;
+      stopCallAudioImmediate();
+    });
+    return unsubBeforeRemove;
+  }, [navigation, stopCallAudioImmediate]);
 
   // Review states
   const [reviewRating, setReviewRating] = useState(5);
@@ -701,7 +909,6 @@ export default function ConsultationScreen() {
     balance?: ReturnType<typeof setInterval>;
   }>({});
   const listRef = useRef<FlatList<Msg>>(null);
-  const mounted = useRef(true);
 
   const scrollChat = () => setTimeout(() => listRef.current?.scrollToEnd({ animated: true }), 0);
   const addSystem = (text: string) => {
@@ -714,7 +921,7 @@ export default function ConsultationScreen() {
     clearInterval(timers.current.poll);
     clearInterval(timers.current.call);
     clearInterval(timers.current.balance);
-    stopAstrologerSpeech();
+    stopCallAudioImmediate();
   };
 
   const endCall = async () => {
@@ -722,7 +929,7 @@ export default function ConsultationScreen() {
     setConnecting(false);
     setConfirmEndCallVisible(false);
     stopTimers();
-    stopAstrologerSpeech();
+    stopCallAudioImmediate();
     setIsWaitingAstrologer(false);
     setIsAiSpeaking(false);
     setIsListening(false);
@@ -853,7 +1060,7 @@ export default function ConsultationScreen() {
   const cancelCallBeforeAcceptance = async () => {
     callEndedRef.current = true;
     stopTimers();
-    stopAstrologerSpeech();
+    stopCallAudioImmediate();
     if (consultationIdRef.current) {
       await cancelConsultationBooking(consultationIdRef.current, 'Cancelled by user before acceptance');
     }
@@ -864,7 +1071,7 @@ export default function ConsultationScreen() {
   const handleCloseEndedPopup = () => {
     setEnded(false);
     stopTimers();
-    stopAstrologerSpeech();
+    stopCallAudioImmediate();
     if (router.canGoBack()) {
       router.back();
     } else {
@@ -949,16 +1156,33 @@ export default function ConsultationScreen() {
           { text: initialGreeting, isSystem: false, isUser: false, time: fmt(0) }
         ]);
 
-        // 3. Audio speech starts once 5-min balance is verified (recites full greeting)
-        speakAstrologerText(initialGreeting, {
-          astrologerName: astro.name,
-          astrologerId: astroIdStr || undefined,
-          gender: astroGenderRef.current,
-          voiceId: astroVoiceIdRef.current,
-          language: selectedLanguage,
-          onStart: () => { if (!callEndedRef.current) setIsAiSpeaking(true); },
-          onDone: () => setIsAiSpeaking(false),
-        });
+        // 3. Audio speech starts ONCE on connect (after stopping any lingering audio)
+        const greetSpeechSeq = voiceToggleSeqRef.current;
+        if (!hasSpokenGreetingRef.current && !callEndedRef.current && mounted.current && isFocusedRef.current) {
+          hasSpokenGreetingRef.current = true;
+          speakAstrologerText(initialGreeting, {
+            astrologerName: astro.name,
+            astrologerId: astroIdStr || undefined,
+            gender: astroGenderRef.current,
+            voiceId: astroVoiceIdRef.current,
+            language: selectedLanguage,
+            onStart: () => {
+              if (!callEndedRef.current && mounted.current && isFocusedRef.current && greetSpeechSeq === voiceToggleSeqRef.current) {
+                setIsAiSpeaking(true);
+              }
+            },
+            onDone: () => {
+              if (mounted.current && greetSpeechSeq === voiceToggleSeqRef.current) {
+                setIsAiSpeaking(false);
+              }
+            },
+            onError: () => {
+              if (mounted.current && greetSpeechSeq === voiceToggleSeqRef.current) {
+                setIsAiSpeaking(false);
+              }
+            },
+          });
+        }
 
         // 4. Start call timer
         timers.current.call = setInterval(() => setSeconds((s) => s + 1), 1000);
@@ -1136,9 +1360,10 @@ export default function ConsultationScreen() {
 
     return () => {
       mounted.current = false;
+      isFocusedRef.current = false;
       callEndedRef.current = true;
       stopTimers();
-      stopAstrologerSpeech();
+      stopCallAudioImmediate();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isAuth]);
@@ -1154,8 +1379,9 @@ export default function ConsultationScreen() {
         setConfirmEndCallVisible(true);
         return true;
       }
+      isFocusedRef.current = false;
       stopTimers();
-      stopAstrologerSpeech();
+      stopCallAudioImmediate();
       return false;
     };
     const backSub = BackHandler.addEventListener('hardwareBackPress', onBackPress);
@@ -1210,7 +1436,7 @@ export default function ConsultationScreen() {
 
   const sendMessage = async (customText?: string) => {
     if (callEndedRef.current) return;
-    const text = (typeof customText === 'string' ? customText : input).trim();
+    const text = (typeof customText === 'string' ? customText : '').trim();
     if (!text) return;
 
     // Strict deduplication guard: prevent same text being sent within 3 seconds
@@ -1229,11 +1455,16 @@ export default function ConsultationScreen() {
     Keyboard.dismiss();
     setIsChatInputFocused(false);
     setKeyboardHeight(0);
+    // Stop any previous greeting or response voice cleanly before generating next answer so two voices never collide
+    voiceToggleSeqRef.current += 1;
+    stopAstrologerSpeech();
+    setIsAiSpeaking(false);
+    setSpeakingMsgIdx(null);
     updateMessages((m) => [...m, { text, isSystem: false, isUser: true, time: fmt(secondsRef.current) }]);
-    if (typeof customText !== 'string') setInput('');
     setIsListening(false);
     scrollChat();
 
+    const speechEpochAtSend = voiceToggleSeqRef.current;
     if (isAi) {
       // ChatGPT-style intelligent clarification for unclear or single-letter queries (e.g. "A", "Vee see", "Dizi ZZ")
       const clarification = analyzeQueryClarification(text, selectedLanguage, astro.name);
@@ -1242,14 +1473,18 @@ export default function ConsultationScreen() {
         setIsAiAnalyzing(false);
         updateMessages((m) => [...m, { text: clarification.message, isSystem: false, isUser: false, time: fmt(secondsRef.current) }]);
         scrollChat();
-        if (isSpeakerOn && !isMuted && !callEndedRef.current) {
+        if (isSpeakerOn && !isMuted && !callEndedRef.current && isFocusedRef.current && speechEpochAtSend === voiceToggleSeqRef.current) {
           speakAstrologerText(clarification.message, {
             astrologerName: astro.name,
             astrologerId: astroIdStr || undefined,
             gender: astroGenderRef.current,
             voiceId: astroVoiceIdRef.current,
             language: selectedLanguage,
-            onStart: () => { if (!callEndedRef.current) setIsAiSpeaking(true); },
+            onStart: () => {
+              if (!callEndedRef.current && isFocusedRef.current && speechEpochAtSend === voiceToggleSeqRef.current) {
+                setIsAiSpeaking(true);
+              }
+            },
             onDone: () => setIsAiSpeaking(false),
           });
         }
@@ -1278,17 +1513,17 @@ export default function ConsultationScreen() {
         const freshUserInfo = {
           name: latestActive?.name?.trim() || latestAuth?.name?.trim() || devoteeName,
           dob: cleanDob,
-          tob: latestActive?.time || latestAuth?.tob || devoteeTob,
-          time: latestActive?.time || latestAuth?.tob || devoteeTob,
-          pob: latestActive?.place || latestAuth?.pob || devoteePob,
-          place: latestActive?.place || latestAuth?.pob || devoteePob,
+          tob: latestActive?.time || latestAuth?.tob || undefined,
+          time: latestActive?.time || latestAuth?.tob || undefined,
+          pob: latestActive?.place || latestAuth?.pob || undefined,
+          place: latestActive?.place || latestAuth?.pob || undefined,
           gender: latestActive?.gender || latestAuth?.gender || 'Male',
-          moonSign: latestActive?.moonSign || latestAuth?.moonSign || devoteeRashi,
-          nakshatra: latestActive?.nakshatra || latestAuth?.nakshatra || devoteeNakshatra,
+          moonSign: latestActive?.moonSign || latestAuth?.moonSign || undefined,
+          nakshatra: latestActive?.nakshatra || latestAuth?.nakshatra || undefined,
         };
         const historyPayload = messagesRef.current
           .filter((m) => !m.isSystem && m.text)
-          .slice(-8)
+          .slice(-10)
           .map((m) => ({
             role: m.isUser ? ('user' as const) : ('assistant' as const),
             content: m.text,
@@ -1304,19 +1539,23 @@ export default function ConsultationScreen() {
           userInfo: freshUserInfo,
           userId: latestAuth?.uid || authUser?.uid,
         });
-        if (callEndedRef.current) return;
+        if (callEndedRef.current || !mounted.current) return;
         if (res.reply) {
           setIsAiAnalyzing(false);
           updateMessages((m) => [...m, { text: res.reply, isSystem: false, isUser: false, time: fmt(secondsRef.current) }]);
           scrollChat();
-          if (isSpeakerOn && !isMuted && !callEndedRef.current) {
+          if (isSpeakerOn && !isMuted && !callEndedRef.current && isFocusedRef.current && speechEpochAtSend === voiceToggleSeqRef.current) {
             speakAstrologerText(res.reply, {
               astrologerName: astro.name,
               astrologerId: astroIdStr || undefined,
               gender: astroGenderRef.current,
               voiceId: astroVoiceIdRef.current,
               language: selectedLanguage,
-              onStart: () => { if (!callEndedRef.current) setIsAiSpeaking(true); },
+              onStart: () => {
+                if (!callEndedRef.current && isFocusedRef.current && speechEpochAtSend === voiceToggleSeqRef.current) {
+                  setIsAiSpeaking(true);
+                }
+              },
               onDone: () => setIsAiSpeaking(false),
             });
           }
@@ -1333,7 +1572,9 @@ export default function ConsultationScreen() {
       }, 600);
     }
 
-    setTimeout(() => {
+    if (fallbackReplyTimerRef.current) clearTimeout(fallbackReplyTimerRef.current);
+    fallbackReplyTimerRef.current = setTimeout(() => {
+      fallbackReplyTimerRef.current = null;
       setIsAiAnalyzing(false);
       if (!mounted.current || callEndedRef.current) return;
       const fallbackReply = selectedLanguage === 'Telugu'
@@ -1349,14 +1590,18 @@ export default function ConsultationScreen() {
                 : `Based on your birth chart, the planetary transits are supportive. Maintain mental peace and observe your daily remedies.`;
       updateMessages((m) => [...m, { text: fallbackReply, isSystem: false, isUser: false, time: fmt(secondsRef.current) }]);
       scrollChat();
-      if (isAi && isSpeakerOn && !isMuted && !callEndedRef.current) {
+      if (isAi && isSpeakerOn && !isMuted && !callEndedRef.current && isFocusedRef.current && speechEpochAtSend === voiceToggleSeqRef.current) {
         speakAstrologerText(fallbackReply, {
           astrologerName: astro.name,
           astrologerId: astroIdStr || undefined,
           gender: astroGenderRef.current,
           voiceId: astroVoiceIdRef.current,
           language: selectedLanguage,
-          onStart: () => { if (!callEndedRef.current) setIsAiSpeaking(true); },
+          onStart: () => {
+            if (!callEndedRef.current && isFocusedRef.current && speechEpochAtSend === voiceToggleSeqRef.current) {
+              setIsAiSpeaking(true);
+            }
+          },
           onDone: () => setIsAiSpeaking(false),
         });
       }
@@ -1532,12 +1777,74 @@ export default function ConsultationScreen() {
     }))
     : DEFAULT_KUNDLI_PLANETS;
 
+  const sendMessageRef = useRef(sendMessage);
+  sendMessageRef.current = sendMessage;
+
+  const handleToggleSpeakTranscript = useCallback(
+    async (m: Msg, msgIdx: number, isMsgSpeaking: boolean) => {
+      if (callEndedRef.current) return;
+      const seq = ++voiceToggleSeqRef.current;
+      if (isMsgSpeaking) {
+        await stopAstrologerSpeech();
+        if (mounted.current && seq === voiceToggleSeqRef.current) {
+          setIsAiSpeaking(false);
+          setSpeakingMsgIdx(null);
+        }
+        return;
+      }
+      await stopAstrologerSpeech();
+      if (!mounted.current || !isFocusedRef.current || seq !== voiceToggleSeqRef.current || callEndedRef.current) return;
+      setSpeakingMsgIdx(msgIdx);
+      speakAstrologerText(m.text, {
+        astrologerName: astro.name,
+        astrologerId: astroIdStr || undefined,
+        gender: astroGenderRef.current,
+        voiceId: astroVoiceIdRef.current,
+        language: selectedLanguage,
+        onStart: () => {
+          if (!callEndedRef.current && mounted.current && isFocusedRef.current && seq === voiceToggleSeqRef.current) {
+            setIsAiSpeaking(true);
+            setSpeakingMsgIdx(msgIdx);
+          }
+        },
+        onDone: () => {
+          if (mounted.current && seq === voiceToggleSeqRef.current) {
+            setIsAiSpeaking(false);
+            setSpeakingMsgIdx(null);
+          }
+        },
+        onError: () => {
+          if (mounted.current && seq === voiceToggleSeqRef.current) {
+            setIsAiSpeaking(false);
+            setSpeakingMsgIdx(null);
+          }
+        },
+      });
+    },
+    [astro.name, astroIdStr, selectedLanguage]
+  );
+
+  const handleComposerSendStable = useCallback((t: string) => {
+    sendMessageRef.current(t);
+  }, []);
+
+  const handleComposerFocusScrollStable = useCallback(() => {
+    setIsChatInputFocused(true);
+    setTimeout(() => listRef.current?.scrollToEnd({ animated: true }), 120);
+  }, []);
+
+  const handleComposerKbGoneStable = useCallback(() => {
+    setIsChatInputFocused(false);
+    setIsKbShown(false);
+    setKeyboardHeight(0);
+  }, []);
+
   return (
     <View
       style={{ flex: 1, backgroundColor: '#080D1A' }}
       onLayout={(e) => {
         const h = e.nativeEvent.layout.height;
-        setRootHeight(h);
+        setRootHeight((prev) => (Math.abs(prev - h) > 2 ? h : prev));
         if (h > maxRootHeightRef.current) {
           maxRootHeightRef.current = h;
         }
@@ -1575,6 +1882,9 @@ export default function ConsultationScreen() {
                 if (connected && !ended && !callEndedRef.current) {
                   setConfirmEndCallVisible(true);
                 } else {
+                  isFocusedRef.current = false;
+                  stopTimers();
+                  stopCallAudioImmediate();
                   if (router.canGoBack()) router.back();
                   else router.replace(AppRoutes.homeDashboardScreen);
                 }
@@ -1796,6 +2106,7 @@ export default function ConsultationScreen() {
                     }}
                   >
                     <WebView
+                      ref={callWebViewRef}
                       source={{
                         uri: `${LIVE_BASE_URL}/call/${encodeURIComponent(
                           roomID
@@ -1814,7 +2125,7 @@ export default function ConsultationScreen() {
                       allowsInlineMediaPlayback
                       mediaPlaybackRequiresUserAction={false}
                       mediaCapturePermissionGrantType="grant"
-                      onMessage={(ev) => {
+                      onMessage={(ev: WebViewMessageEvent) => {
                         try {
                           const data = JSON.parse(ev.nativeEvent.data);
                           if (data?.type === 'CALL_ENDED' && !callEndedRef.current) {
@@ -2057,10 +2368,16 @@ export default function ConsultationScreen() {
 
                     <FlatList
                       ref={listRef}
-                      data={messages.filter((m) => !m.isSystem)}
-                      keyExtractor={(_, i) => String(i)}
+                      data={visibleTranscriptMessages}
+                      extraData={speakingMsgIdx}
+                      keyExtractor={(m, i) => `t_${i}_${m.time}`}
                       showsVerticalScrollIndicator={false}
                       contentContainerStyle={{ paddingVertical: 4, flexGrow: 1 }}
+                      initialNumToRender={12}
+                      maxToRenderPerBatch={8}
+                      windowSize={9}
+                      updateCellsBatchingPeriod={30}
+                      removeClippedSubviews={Platform.OS === 'android'}
                       ListEmptyComponent={
                         <View style={{ padding: 10, borderRadius: 12, backgroundColor: 'rgba(201, 168, 76, 0.12)', borderWidth: 1, borderColor: 'rgba(201, 168, 76, 0.25)' }}>
                           <Text style={{ color: '#FFD700', fontSize: 10.5, fontWeight: '700', marginBottom: 2 }}>
@@ -2075,114 +2392,18 @@ export default function ConsultationScreen() {
                           </Text>
                         </View>
                       }
-                      renderItem={({ item: m, index: msgIdx }) => {
-                        const isMsgSpeaking = speakingMsgIdx === msgIdx;
-                        return (
-                        <View
-                          style={{
-                            marginBottom: 8,
-                            alignSelf: m.isUser ? 'flex-end' : 'flex-start',
-                            maxWidth: '90%',
-                          }}
-                        >
-                          <View
-                            style={{
-                              paddingHorizontal: 11,
-                              paddingVertical: 7,
-                              borderRadius: 14,
-                              backgroundColor: m.isUser ? '#C9A84C' : 'rgba(255, 255, 255, 0.08)',
-                              borderWidth: m.isUser ? 0 : 1,
-                              borderColor: 'rgba(201, 168, 76, 0.3)',
-                            }}
-                          >
-                            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 2 }}>
-                              <Text style={{ color: m.isUser ? '#0A0E1A' : '#FFD700', fontSize: 9.5, fontWeight: '800', flex: 1 }}>
-                                {m.isUser ? 'You' : astro.name} • {m.time}
-                              </Text>
-                              {!m.isUser ? (
-                                <Pressable
-                                  onPress={async () => {
-                                    if (callEndedRef.current) return;
-                                    const seq = ++voiceToggleSeqRef.current;
-                                    if (isMsgSpeaking) {
-                                      await stopAstrologerSpeech();
-                                      if (mounted.current && seq === voiceToggleSeqRef.current) {
-                                        setIsAiSpeaking(false);
-                                        setSpeakingMsgIdx(null);
-                                      }
-                                      return;
-                                    }
-                                    await stopAstrologerSpeech();
-                                    if (!mounted.current || seq !== voiceToggleSeqRef.current || callEndedRef.current) return;
-                                    setSpeakingMsgIdx(msgIdx);
-                                    speakAstrologerText(m.text, {
-                                      astrologerName: astro.name,
-                                      astrologerId: astroIdStr || undefined,
-                                      gender: astroGenderRef.current,
-                                      voiceId: astroVoiceIdRef.current,
-                                      language: selectedLanguage,
-                                      onStart: () => {
-                                        if (!callEndedRef.current && mounted.current && seq === voiceToggleSeqRef.current) {
-                                          setIsAiSpeaking(true);
-                                          setSpeakingMsgIdx(msgIdx);
-                                        }
-                                      },
-                                      onDone: () => {
-                                        if (mounted.current && seq === voiceToggleSeqRef.current) {
-                                          setIsAiSpeaking(false);
-                                          setSpeakingMsgIdx(null);
-                                        }
-                                      },
-                                      onError: () => {
-                                        if (mounted.current && seq === voiceToggleSeqRef.current) {
-                                          setIsAiSpeaking(false);
-                                          setSpeakingMsgIdx(null);
-                                        }
-                                      },
-                                    });
-                                  }}
-                                  hitSlop={8}
-                                  style={{ flexDirection: 'row', alignItems: 'center', marginLeft: 8 }}
-                                >
-                                  <AppIcon name={isMsgSpeaking ? 'stop_circle_outlined' : 'volume_up_rounded'} size={12} color="#FFD700" />
-                                  <Text style={{ color: '#FFD700', fontSize: 9, fontWeight: '700', marginLeft: 2 }}>
-                                    {isMsgSpeaking
-                                      ? (cms.uiLabels?.stopLabel || (selectedLanguage === 'Telugu' ? 'ఆపు' : 'Stop'))
-                                      : (cms.uiLabels?.listenLabel || (selectedLanguage === 'Telugu' ? 'వినండి' : 'Listen'))}
-                                  </Text>
-                                </Pressable>
-                              ) : null}
-                            </View>
-                            {m.isUser ? (
-                              <Text style={{ color: '#0A0E1A', fontSize: 12, lineHeight: 17, fontWeight: '700' }}>
-                                {m.text}
-                              </Text>
-                            ) : (
-                              <MarkdownText
-                                content={m.text}
-                                baseStyle={{ color: '#F8FAFC', fontSize: 12, lineHeight: 17, fontWeight: '500' }}
-                                boldColor="#FFEBB3"
-                                headingColor="#FFD700"
-                                bulletColor="#FFD700"
-                              />
-                            )}
-
-                            {/* Response Tooltip Badge */}
-                            {!m.isUser ? (
-                              <View style={{ flexDirection: 'row', alignItems: 'center', marginTop: 5, paddingTop: 4, borderTopWidth: 0.6, borderTopColor: 'rgba(201, 168, 76, 0.25)' }}>
-                                <Text style={{ color: '#FFD700', fontSize: 9.5, fontWeight: '700' }}>
-                                  {selectedLanguage === 'Telugu'
-                                    ? '✨ వేద జ్యోతిష నివారణ • మళ్ళీ వినడానికి పైనున్న "వినండి" నొక్కండి'
-                                    : selectedLanguage === 'Hindi'
-                                      ? '✨ वैदिक समाधान • पुनः सुनने के लिए "Listen" दबाएं'
-                                      : '✨ Vedic Astrological Remedy • Tap "Listen" to replay voice'}
-                                </Text>
-                              </View>
-                            ) : null}
-                          </View>
-                        </View>
-                        );
-                      }}
+                      renderItem={({ item: m, index: msgIdx }) => (
+                        <ConsultationTranscriptItem
+                          m={m}
+                          msgIdx={msgIdx}
+                          isMsgSpeaking={speakingMsgIdx === msgIdx}
+                          astroName={astro.name}
+                          selectedLanguage={selectedLanguage}
+                          stopLabel={cms.uiLabels?.stopLabel || (selectedLanguage === 'Telugu' ? 'ఆపు' : 'Stop')}
+                          listenLabel={cms.uiLabels?.listenLabel || (selectedLanguage === 'Telugu' ? 'వినండి' : 'Listen')}
+                          onToggleSpeak={handleToggleSpeakTranscript}
+                        />
+                      )}
                       ListFooterComponent={
                         isAiAnalyzing ? (
                           <View
@@ -2266,58 +2487,14 @@ export default function ConsultationScreen() {
                       </Text>
                     </View>
 
-                    {/* Voice / Text Question Input Row */}
-                    <View style={{ flexDirection: 'row', alignItems: 'center', marginTop: 2, paddingBottom: 2 }}>
-                      <TextInput
-                        value={input}
-                        onChangeText={setInput}
-                        onFocus={() => {
-                          setIsChatInputFocused(true);
-                          setTimeout(() => listRef.current?.scrollToEnd({ animated: true }), 150);
-                        }}
-                        onBlur={() => {
-                          setIsChatInputFocused(false);
-                          if (!Keyboard.isVisible()) {
-                            setIsKbShown(false);
-                            setKeyboardHeight(0);
-                          }
-                        }}
-                        onSubmitEditing={() => sendMessage()}
-                        placeholder={
-                          selectedLanguage === 'Telugu'
-                            ? 'తెలుగులో ప్రశ్న అడగండి... (Ask in Telugu)'
-                            : selectedLanguage === 'Hindi'
-                              ? 'वैदिक प्रश्न यहाँ पूछें... (Ask in Hindi)'
-                              : 'Ask your question...'
-                        }
-                        placeholderTextColor="#94A3B8"
-                        style={{
-                          flex: 1,
-                          height: 44,
-                          borderRadius: 22,
-                          backgroundColor: 'rgba(255, 255, 255, 0.1)',
-                          borderWidth: 1.5,
-                          borderColor: isChatKeypadOpen ? '#FFD700' : 'rgba(201, 168, 76, 0.4)',
-                          paddingHorizontal: 16,
-                          color: '#FFFFFF',
-                          fontSize: 13,
-                        }}
-                      />
-                      <Pressable
-                        onPress={() => sendMessage()}
-                        style={{
-                          width: 44,
-                          height: 44,
-                          borderRadius: 22,
-                          backgroundColor: '#C9A84C',
-                          alignItems: 'center',
-                          justifyContent: 'center',
-                          marginLeft: 8,
-                        }}
-                      >
-                        <AppIcon name="send_rounded" size={18} color="#0A0E1A" />
-                      </Pressable>
-                    </View>
+                    {/* Voice / Text Question Input Row (Isolated Memoized Composer) */}
+                    <ConsultationComposer
+                      selectedLanguage={selectedLanguage}
+                      isChatKeypadOpen={isChatKeypadOpen}
+                      onSend={handleComposerSendStable}
+                      onFocusScroll={handleComposerFocusScrollStable}
+                      onKeyboardGone={handleComposerKbGoneStable}
+                    />
                   </View>
                 </View>
               )}
@@ -3089,7 +3266,7 @@ export default function ConsultationScreen() {
                       setSelectedLanguage(lang.name);
                       useLanguageStore.getState().setLanguage(lang.name as any);
                       setLanguageModalVisible(false);
-                      stopAstrologerSpeech();
+                      stopCallAudioImmediate();
 
                       const switchMsg = lang.name === 'Telugu'
                         ? `భాషను తెలుగులోకి మార్చారు. నేను మీ జ్యోతిష ప్రశ్నలకు సమాధానం ఇవ్వడానికి సిద్ధంగా ఉన్నాను.`
@@ -3108,14 +3285,19 @@ export default function ConsultationScreen() {
                         { text: switchMsg, isSystem: false, isUser: false, time: fmt(secondsRef.current) }
                       ]);
 
-                      if (isSpeakerOn && !isMuted && !callEndedRef.current) {
+                      const langSpeechSeq = voiceToggleSeqRef.current;
+                      if (isSpeakerOn && !isMuted && !callEndedRef.current && isFocusedRef.current) {
                         speakAstrologerText(switchMsg, {
                           astrologerName: astro.name,
                           astrologerId: astroIdStr || undefined,
                           gender: astroGenderRef.current,
                           voiceId: astroVoiceIdRef.current,
                           language: lang.name,
-                          onStart: () => { if (!callEndedRef.current) setIsAiSpeaking(true); },
+                          onStart: () => {
+                            if (!callEndedRef.current && isFocusedRef.current && langSpeechSeq === voiceToggleSeqRef.current) {
+                              setIsAiSpeaking(true);
+                            }
+                          },
                           onDone: () => setIsAiSpeaking(false),
                         });
                       }
