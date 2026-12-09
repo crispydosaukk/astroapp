@@ -450,27 +450,35 @@ export default function AstrologerDetailScreen() {
   const authUser = useAuthStore((s) => s.user);
   const isAuth = Boolean(isAuthenticated && authUser && (authUser.uid || authUser.phone));
 
-  const { currencyCode, currencySymbol, formatPrice, formatRate } = useCurrencyStore();
+  const { currencyCode, currencySymbol, formatPrice, formatRate, pricingSettings } = useCurrencyStore();
+  const exchangeRate = pricingSettings.exchangeRateINRtoUSD || 0.012;
 
   const minBalance = price * 5;
   const selectedTotalCost = price * selectedDuration;
   const requiredBalance = Math.max(minBalance, selectedTotalCost);
   const isSufficient = walletBalance >= requiredBalance;
 
-  const handleQuickRecharge = async (amt: number) => {
+  const shortfallINR = Math.max(0, Math.ceil(requiredBalance - walletBalance));
+  const quickRechargeShortfallAmt =
+    currencyCode === 'USD'
+      ? Math.max(5, Math.ceil(shortfallINR * exchangeRate))
+      : Math.max(100, shortfallINR);
+
+  const handleQuickRecharge = async (displayAmt: number) => {
     setIsRecharging(true);
     setRechargeMsg('');
     try {
       const isUSD = currencyCode === 'USD';
-      const creditedINR = isUSD ? Math.round(amt / 0.012) : amt;
-      const res = await rechargeWallet(amt, isUSD ? 'Card (Stripe)' : 'UPI (Razorpay)', {
+      const creditedINR = isUSD ? Math.round(displayAmt / exchangeRate) : Math.round(displayAmt);
+      const formattedAdded = isUSD ? `$${displayAmt}` : `₹${displayAmt.toLocaleString('en-IN')}`;
+      const res = await rechargeWallet(displayAmt, isUSD ? 'Card (Stripe)' : 'UPI (Razorpay)', {
         currency: currencyCode,
-        displayAmount: `+${formatPrice(amt)}`,
+        displayAmount: `+${formattedAdded}`,
         creditedINR,
       });
       if (res.success) {
         setWalletBalance(res.newBalance);
-        setRechargeMsg(`${formatPrice(amt)} added successfully! Balance: ${formatPrice(res.newBalance)}`);
+        setRechargeMsg(`${formattedAdded} added successfully! Balance: ${formatPrice(res.newBalance)}`);
       }
     } catch {
       setRechargeMsg('Payment failed. Please try again.');
@@ -1298,28 +1306,32 @@ export default function AstrologerDetailScreen() {
                   </Text>
 
                   <View style={{ marginTop: 10, flexDirection: 'row', gap: 8 }}>
-                    {(currencyCode === 'INR' ? [100, 250, 500] : [5, 10, 25]).map((amt) => (
-                      <Pressable
-                        key={amt}
-                        onPress={() => handleQuickRecharge(amt)}
-                        disabled={isRecharging}
-                        style={{
-                          flex: 1,
-                          paddingVertical: 8,
-                          borderRadius: 8,
-                          backgroundColor: withAlpha(colors.goldAccent, 25),
-                          borderWidth: 1,
-                          borderColor: withAlpha(colors.goldAccent, 60),
-                          alignItems: 'center',
-                        }}
-                      >
-                        <Text style={{ color: colors.goldAccent, fontSize: 12, fontWeight: '700' }}>{`+${formatPrice(amt)}`}</Text>
-                      </Pressable>
-                    ))}
+                    {(currencyCode === 'INR' ? [100, 250, 500] : [5, 10, 25]).map((amt) => {
+                      const chipLabel =
+                        currencyCode === 'USD' ? `+$${amt}` : `+₹${amt.toLocaleString('en-IN')}`;
+                      return (
+                        <Pressable
+                          key={amt}
+                          onPress={() => handleQuickRecharge(amt)}
+                          disabled={isRecharging}
+                          style={{
+                            flex: 1,
+                            paddingVertical: 8,
+                            borderRadius: 8,
+                            backgroundColor: withAlpha(colors.goldAccent, 25),
+                            borderWidth: 1,
+                            borderColor: withAlpha(colors.goldAccent, 60),
+                            alignItems: 'center',
+                          }}
+                        >
+                          <Text style={{ color: colors.goldAccent, fontSize: 12, fontWeight: '700' }}>{chipLabel}</Text>
+                        </Pressable>
+                      );
+                    })}
                   </View>
 
                   <Pressable
-                    onPress={() => handleQuickRecharge(Math.max(currencyCode === 'USD' ? 5 : 100, Math.ceil(requiredBalance - walletBalance)))}
+                    onPress={() => handleQuickRecharge(quickRechargeShortfallAmt)}
                     disabled={isRecharging}
                     style={{ marginTop: 10, borderRadius: 10, overflow: 'hidden' }}
                   >
@@ -1339,7 +1351,7 @@ export default function AstrologerDetailScreen() {
                       <Text style={{ color: colors.isLight ? '#FFFFFF' : '#080D1A', fontSize: 13, fontWeight: '800' }}>
                         {isRecharging
                           ? cms.sheet.processingRechargeLabel
-                          : `${cms.sheet.quickRechargePrefix} ${formatPrice(Math.max(currencyCode === 'USD' ? 5 : 100, Math.ceil(requiredBalance - walletBalance)))} (${currencyCode === 'INR' ? 'UPI/Cards' : 'Stripe/Cards'})`}
+                          : `${cms.sheet.quickRechargePrefix} ${currencyCode === 'USD' ? `$${quickRechargeShortfallAmt}` : `₹${quickRechargeShortfallAmt.toLocaleString('en-IN')}`} (${currencyCode === 'INR' ? 'UPI/Cards' : 'Stripe/Cards'})`}
                       </Text>
                     </LinearGradient>
                   </Pressable>

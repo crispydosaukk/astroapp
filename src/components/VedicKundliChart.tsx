@@ -231,10 +231,144 @@ export function VedicKundliChart({
 
   // Screen sizing
   const windowWidth = Dimensions.get('window').width;
-  const chartOuterSize = Math.min(windowWidth - (compact ? 24 : 32), 360);
-  const gap = 5;
+  const chartOuterSize = Math.min(windowWidth - (compact ? 20 : 28), 376);
+  const gap = 4;
   const cellSize = Math.floor((chartOuterSize - gap * 5) / 4);
   const centerBoxSize = cellSize * 2 + gap;
+
+  const renderSouthIndianCell = (box: (typeof SOUTH_INDIAN_BOXES)[number]) => {
+    const isLagnaBox = box.signIdx === lagnaSignIdx;
+    const houseNum = ((box.signIdx - lagnaSignIdx + 12) % 12) + 1;
+    const isSelected = selectedHouse === houseNum;
+    const planetsInSign = planetsBySign[box.signIdx] || [];
+    const manyItems = planetsInSign.length + (isLagnaBox ? 1 : 0) >= 3;
+
+    return (
+      <Pressable
+        key={box.signName}
+        onPress={() => onHouseTap?.(houseNum, box.signName)}
+        style={{
+          flex: 1,
+          minHeight: cellSize,
+          borderRadius: 11,
+          padding: 4,
+          overflow: 'hidden',
+          backgroundColor: isSelected
+            ? 'rgba(201, 149, 43, 0.35)'
+            : isLagnaBox
+            ? 'rgba(201, 149, 43, 0.18)'
+            : 'rgba(255, 255, 255, 0.04)',
+          borderWidth: isSelected ? 2 : 1.2,
+          borderColor: isSelected
+            ? '#FFD700'
+            : isLagnaBox
+            ? '#C9952B'
+            : 'rgba(255, 255, 255, 0.1)',
+          justifyContent: 'flex-start',
+        }}
+      >
+        {/* Sign Header & ASC Indicator */}
+        <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 3 }}>
+          <View style={{ flex: 1, minWidth: 0, marginRight: 2 }}>
+            <Text
+              numberOfLines={1}
+              adjustsFontSizeToFit
+              minimumFontScale={0.7}
+              style={{
+                fontSize: 8.5,
+                fontWeight: '800',
+                color: isSelected ? '#FFD700' : isLagnaBox ? '#FFD700' : '#E2E8F0',
+                lineHeight: 11,
+              }}
+            >
+              {box.signName} ({box.signNumber})
+            </Text>
+          </View>
+          {isLagnaBox && (
+            <View
+              style={{
+                paddingHorizontal: 3.5,
+                paddingVertical: 1,
+                borderRadius: 4,
+                backgroundColor: '#C9952B',
+                marginLeft: 2,
+                flexShrink: 0,
+              }}
+            >
+              <Text style={{ fontSize: 7.5, fontWeight: '900', color: '#000000' }}>ASC</Text>
+            </View>
+          )}
+        </View>
+
+        {/* Planets Badges inside this sign */}
+        <View
+          style={{
+            flexDirection: 'row',
+            flexWrap: 'wrap',
+            gap: manyItems ? 2 : 3,
+            width: '100%',
+            alignContent: 'flex-start',
+          }}
+        >
+          {isLagnaBox && (
+            <View
+              style={{
+                maxWidth: '100%',
+                paddingHorizontal: 4,
+                paddingVertical: 1.5,
+                borderRadius: 5,
+                backgroundColor: 'rgba(201, 149, 43, 0.3)',
+                borderWidth: 1,
+                borderColor: '#C9952B',
+              }}
+            >
+              <Text
+                numberOfLines={1}
+                adjustsFontSizeToFit
+                minimumFontScale={0.7}
+                style={{ fontSize: manyItems ? 8 : 8.5, fontWeight: '800', color: '#FFD700' }}
+              >
+                Lagna
+              </Text>
+            </View>
+          )}
+
+          {planetsInSign.map((p, idx) => (
+            <Pressable
+              key={`${p.cleanName}-${idx}`}
+              onPress={(e) => {
+                e.stopPropagation();
+                onPlanetTap?.(p);
+              }}
+              style={{
+                maxWidth: '100%',
+                paddingHorizontal: manyItems ? 3.5 : 4,
+                paddingVertical: manyItems ? 1 : 1.5,
+                borderRadius: 5,
+                backgroundColor: p.style.bg,
+                borderWidth: 1,
+                borderColor: p.style.border,
+              }}
+            >
+              <Text
+                numberOfLines={1}
+                adjustsFontSizeToFit
+                minimumFontScale={0.68}
+                style={{
+                  fontSize: manyItems ? 8 : 8.5,
+                  fontWeight: '800',
+                  color: p.style.text,
+                  flexShrink: 1,
+                }}
+              >
+                {p.cleanName}
+              </Text>
+            </Pressable>
+          ))}
+        </View>
+      </Pressable>
+    );
+  };
 
   return (
     <View style={{ width: '100%', alignItems: 'center' }}>
@@ -324,13 +458,12 @@ export function VedicKundliChart({
         <View
           style={{
             width: chartOuterSize,
-            height: chartOuterSize,
             backgroundColor: '#0A0E1A',
             borderRadius: 22,
             borderWidth: 1.5,
             borderColor: '#C9952B',
             padding: gap,
-            position: 'relative',
+            gap,
             shadowColor: '#C9952B',
             shadowOffset: { width: 0, height: 4 },
             shadowOpacity: 0.25,
@@ -338,208 +471,151 @@ export function VedicKundliChart({
             elevation: 5,
           }}
         >
-          {/* The 12 Perimeter Sign Cells */}
-          {SOUTH_INDIAN_BOXES.map((box) => {
-            const isLagnaBox = box.signIdx === lagnaSignIdx;
-            const houseNum = ((box.signIdx - lagnaSignIdx + 12) % 12) + 1;
-            const isSelected = selectedHouse === houseNum;
-            const planetsInSign = planetsBySign[box.signIdx] || [];
-            const left = box.col * (cellSize + gap) + gap;
-            const top = box.row * (cellSize + gap) + gap;
+          {/* Row 0: Pisces (12), Aries (1), Taurus (2), Gemini (3) */}
+          <View style={{ flexDirection: 'row', gap }}>
+            {renderSouthIndianCell(SOUTH_INDIAN_BOXES[0])}
+            {renderSouthIndianCell(SOUTH_INDIAN_BOXES[1])}
+            {renderSouthIndianCell(SOUTH_INDIAN_BOXES[2])}
+            {renderSouthIndianCell(SOUTH_INDIAN_BOXES[3])}
+          </View>
 
-            return (
-              <Pressable
-                key={box.signName}
-                onPress={() => onHouseTap?.(houseNum, box.signName)}
-                style={{
-                  position: 'absolute',
-                  left,
-                  top,
-                  width: cellSize,
-                  height: cellSize,
-                  borderRadius: 12,
-                  padding: 4,
-                  backgroundColor: isSelected
-                    ? 'rgba(201, 149, 43, 0.35)'
-                    : isLagnaBox
-                    ? 'rgba(201, 149, 43, 0.18)'
-                    : 'rgba(255, 255, 255, 0.04)',
-                  borderWidth: isSelected ? 2 : 1.2,
-                  borderColor: isSelected
-                    ? '#FFD700'
-                    : isLagnaBox
-                    ? '#C9952B'
-                    : 'rgba(255, 255, 255, 0.1)',
-                  justifyContent: 'space-between',
-                }}
-              >
-                {/* Sign Header & ASC Indicator */}
-                <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start' }}>
-                  <View style={{ flex: 1, marginRight: 2 }}>
-                    <Text
-                      numberOfLines={2}
-                      style={{
-                        fontSize: 9,
-                        fontWeight: '800',
-                        color: isSelected ? '#FFD700' : isLagnaBox ? '#FFD700' : '#E2E8F0',
-                        lineHeight: 11.5,
-                      }}
-                    >
-                      {box.signName}{' '}
-                      <Text style={{ color: isSelected ? '#FDE047' : isLagnaBox ? '#FDE047' : '#94A3B8', fontSize: 8 }}>({box.signNumber})</Text>
-                    </Text>
-                  </View>
-                  {isLagnaBox && (
-                    <View
-                      style={{
-                        paddingHorizontal: 4,
-                        paddingVertical: 1,
-                        borderRadius: 4,
-                        backgroundColor: '#C9952B',
-                        marginLeft: 2,
-                      }}
-                    >
-                      <Text style={{ fontSize: 8, fontWeight: '900', color: '#000000' }}>ASC</Text>
-                    </View>
-                  )}
-                </View>
+          {/* Middle Section: Left Column (Aquarius 11, Capricorn 10) + Center Chamber + Right Column (Cancer 4, Leo 5) */}
+          <View style={{ flexDirection: 'row', gap }}>
+            <View style={{ width: cellSize, gap }}>
+              {renderSouthIndianCell(SOUTH_INDIAN_BOXES[11])}
+              {renderSouthIndianCell(SOUTH_INDIAN_BOXES[10])}
+            </View>
 
-                {/* Planets Badges inside this sign */}
-                <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 3, marginTop: 2, alignContent: 'flex-start' }}>
-                  {isLagnaBox && (
-                    <View
-                      style={{
-                        paddingHorizontal: 4,
-                        paddingVertical: 1.5,
-                        borderRadius: 5,
-                        backgroundColor: 'rgba(201, 149, 43, 0.3)',
-                        borderWidth: 1,
-                        borderColor: '#C9952B',
-                      }}
-                    >
-                      <Text style={{ fontSize: 9, fontWeight: '800', color: '#FFD700' }}>Lagna</Text>
-                    </View>
-                  )}
-
-                  {planetsInSign.map((p, idx) => (
-                    <Pressable
-                      key={`${p.cleanName}-${idx}`}
-                      onPress={(e) => {
-                        e.stopPropagation();
-                        onPlanetTap?.(p);
-                      }}
-                      style={{
-                        paddingHorizontal: 4,
-                        paddingVertical: 1.5,
-                        borderRadius: 5,
-                        backgroundColor: p.style.bg,
-                        borderWidth: 1,
-                        borderColor: p.style.border,
-                      }}
-                    >
-                      <Text style={{ fontSize: 9, fontWeight: '800', color: p.style.text }}>
-                        {p.cleanName}
-                      </Text>
-                    </Pressable>
-                  ))}
-                </View>
-              </Pressable>
-            );
-          })}
-
-          {/* Center 2x2 Chamber (Devotee Vedic Info) */}
-          <View
-            style={{
-              position: 'absolute',
-              left: 1 * (cellSize + gap) + gap,
-              top: 1 * (cellSize + gap) + gap,
-              width: centerBoxSize,
-              height: centerBoxSize,
-              borderRadius: 16,
-              backgroundColor: 'rgba(13, 21, 39, 0.96)',
-              borderWidth: 1.5,
-              borderColor: 'rgba(201, 149, 43, 0.45)',
-              alignItems: 'center',
-              justifyContent: 'center',
-              paddingHorizontal: 6,
-              paddingVertical: 4,
-              shadowColor: '#C9952B',
-              shadowOpacity: 0.15,
-              shadowRadius: 6,
-            }}
-          >
-            {/* Sacred ॐ Emblem */}
+            {/* Center 2x2 Chamber (Devotee Vedic Info) */}
             <View
               style={{
-                width: 26,
-                height: 26,
-                borderRadius: 13,
-                backgroundColor: 'rgba(201, 149, 43, 0.22)',
-                borderWidth: 1,
-                borderColor: '#C9952B',
+                flex: 1,
+                minHeight: centerBoxSize,
+                borderRadius: 16,
+                backgroundColor: 'rgba(13, 21, 39, 0.96)',
+                borderWidth: 1.5,
+                borderColor: 'rgba(201, 149, 43, 0.45)',
                 alignItems: 'center',
                 justifyContent: 'center',
-                marginBottom: 3,
+                paddingHorizontal: 6,
+                paddingVertical: 6,
+                overflow: 'hidden',
+                shadowColor: '#C9952B',
+                shadowOpacity: 0.15,
+                shadowRadius: 6,
               }}
             >
-              <Text style={{ color: '#FFD700', fontSize: 13, fontWeight: '800' }}>ॐ</Text>
-            </View>
-
-            {/* Devotee Name */}
-            <Text
-              numberOfLines={1}
-              style={{ color: '#FFFFFF', fontSize: 13, fontWeight: '800', textAlign: 'center', letterSpacing: 0.2 }}
-            >
-              {devoteeName}
-            </Text>
-
-            {/* D1 Rashi Chakra Subtitle */}
-            <Text style={{ color: '#FFD700', fontSize: 10.5, fontWeight: '700', marginTop: 1 }}>
-              D1 Rashi Chakra
-            </Text>
-
-            {/* DOB & TOB */}
-            <Text numberOfLines={1} style={{ color: '#E2E8F0', fontSize: 9.5, fontWeight: '600', marginTop: 3 }}>
-              {dob} {tob ? `• ${tob}` : ''}
-            </Text>
-
-            {/* POB */}
-            <Text numberOfLines={1} style={{ color: '#94A3B8', fontSize: 9, marginTop: 1, textAlign: 'center' }}>
-              {pob}
-            </Text>
-
-            {/* Lagna & Moon Sign Badges */}
-            <View style={{ flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', gap: 4, marginTop: 4 }}>
+              {/* Sacred ॐ Emblem */}
               <View
                 style={{
-                  paddingHorizontal: 6,
-                  paddingVertical: 1.5,
-                  borderRadius: 8,
-                  backgroundColor: 'rgba(201, 149, 43, 0.25)',
+                  width: 26,
+                  height: 26,
+                  borderRadius: 13,
+                  backgroundColor: 'rgba(201, 149, 43, 0.22)',
                   borderWidth: 1,
                   borderColor: '#C9952B',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  marginBottom: 3,
                 }}
               >
-                <Text style={{ color: '#FFD700', fontSize: 9, fontWeight: '800' }}>
-                  {ascendantSign} {RASHIS[lagnaSignIdx]?.vedicName ? `(${RASHIS[lagnaSignIdx].vedicName})` : ''}
-                </Text>
+                <Text style={{ color: '#FFD700', fontSize: 13, fontWeight: '800' }}>ॐ</Text>
               </View>
 
-              <View
-                style={{
-                  paddingHorizontal: 6,
-                  paddingVertical: 1.5,
-                  borderRadius: 8,
-                  backgroundColor: 'rgba(255, 255, 255, 0.08)',
-                  borderWidth: 1,
-                  borderColor: 'rgba(255, 255, 255, 0.25)',
-                }}
+              {/* Devotee Name */}
+              <Text
+                numberOfLines={1}
+                style={{ color: '#FFFFFF', fontSize: 13, fontWeight: '800', textAlign: 'center', letterSpacing: 0.2 }}
               >
-                <Text style={{ color: '#FFFFFF', fontSize: 9, fontWeight: '700' }}>
-                  Moon: {moonSign}
-                </Text>
+                {devoteeName}
+              </Text>
+
+              {/* D1 Rashi Chakra Subtitle */}
+              <Text
+                numberOfLines={1}
+                adjustsFontSizeToFit
+                minimumFontScale={0.75}
+                style={{ color: '#FFD700', fontSize: 10.5, fontWeight: '700', marginTop: 1 }}
+              >
+                D1 Rashi Chakra
+              </Text>
+
+              {/* DOB & TOB */}
+              <Text numberOfLines={1} style={{ color: '#E2E8F0', fontSize: 9.5, fontWeight: '600', marginTop: 3 }}>
+                {dob} {tob ? `• ${tob}` : ''}
+              </Text>
+
+              {/* POB */}
+              <Text numberOfLines={1} style={{ color: '#94A3B8', fontSize: 9, marginTop: 1, textAlign: 'center' }}>
+                {pob}
+              </Text>
+
+              {/* Lagna & Moon Sign Badges */}
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', gap: 4, marginTop: 4 }}>
+                <View
+                  style={{
+                    maxWidth: '100%',
+                    paddingHorizontal: 6,
+                    paddingVertical: 1.5,
+                    borderRadius: 8,
+                    backgroundColor: 'rgba(201, 149, 43, 0.25)',
+                    borderWidth: 1,
+                    borderColor: '#C9952B',
+                  }}
+                >
+                  <Text
+                    numberOfLines={1}
+                    adjustsFontSizeToFit
+                    minimumFontScale={0.75}
+                    style={{ color: '#FFD700', fontSize: 9, fontWeight: '800' }}
+                  >
+                    {ascendantSign}
+                  </Text>
+                </View>
+
+                <View
+                  style={{
+                    maxWidth: '100%',
+                    paddingHorizontal: 6,
+                    paddingVertical: 1.5,
+                    borderRadius: 8,
+                    backgroundColor: 'rgba(255, 255, 255, 0.08)',
+                    borderWidth: 1,
+                    borderColor: 'rgba(255, 255, 255, 0.25)',
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                  }}
+                >
+                  <Text style={{ color: '#FFFFFF', fontSize: 9, fontWeight: '700' }}>
+                    Moon
+                  </Text>
+                  <Text style={{ color: '#FFFFFF', fontSize: 9, fontWeight: '700' }}>
+                    {': '}
+                  </Text>
+                  <Text
+                    numberOfLines={1}
+                    adjustsFontSizeToFit
+                    minimumFontScale={0.75}
+                    style={{ color: '#FFFFFF', fontSize: 9, fontWeight: '700', flexShrink: 1 }}
+                  >
+                    {moonSign}
+                  </Text>
+                </View>
               </View>
             </View>
+
+            <View style={{ width: cellSize, gap }}>
+              {renderSouthIndianCell(SOUTH_INDIAN_BOXES[4])}
+              {renderSouthIndianCell(SOUTH_INDIAN_BOXES[5])}
+            </View>
+          </View>
+
+          {/* Row 3: Sagittarius (9), Scorpio (8), Libra (7), Virgo (6) */}
+          <View style={{ flexDirection: 'row', gap }}>
+            {renderSouthIndianCell(SOUTH_INDIAN_BOXES[9])}
+            {renderSouthIndianCell(SOUTH_INDIAN_BOXES[8])}
+            {renderSouthIndianCell(SOUTH_INDIAN_BOXES[7])}
+            {renderSouthIndianCell(SOUTH_INDIAN_BOXES[6])}
           </View>
         </View>
       ) : (
@@ -665,14 +741,19 @@ export function VedicKundliChart({
       {/* ---------------------------------------------------------------- */}
       {showPlanetaryList && activePlanets.length > 0 && (
         <View style={{ width: chartOuterSize, marginTop: 12 }}>
-          <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6 }}>
-            <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-              <AppIcon name="stars" size={13} color="#FFD700" style={{ marginRight: 5 }} />
-              <Text style={{ color: '#FFD700', fontSize: 11.5, fontWeight: '800', letterSpacing: 0.4 }}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8, gap: 8 }}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', flex: 1, minWidth: 0 }}>
+              <AppIcon name="stars" size={13} color="#FFD700" style={{ marginRight: 5, flexShrink: 0 }} />
+              <Text
+                numberOfLines={1}
+                adjustsFontSizeToFit
+                minimumFontScale={0.75}
+                style={{ color: '#FFD700', fontSize: 11.5, fontWeight: '800', letterSpacing: 0.3, flexShrink: 1 }}
+              >
                 PLANETARY POSITIONS (GRAHA STHITI)
               </Text>
             </View>
-            <Text style={{ color: '#94A3B8', fontSize: 10, fontWeight: '600' }}>
+            <Text style={{ color: '#94A3B8', fontSize: 10, fontWeight: '600', flexShrink: 0 }}>
               {activePlanets.length} Celestial Bodies
             </Text>
           </View>
@@ -688,8 +769,8 @@ export function VedicKundliChart({
                 }}
                 style={{
                   width: (chartOuterSize - 6) / 2,
-                  paddingHorizontal: 10,
-                  paddingVertical: 7,
+                  paddingHorizontal: 8,
+                  paddingVertical: 8,
                   borderRadius: 12,
                   backgroundColor: 'rgba(19, 29, 49, 0.95)',
                   borderWidth: 1,
@@ -699,7 +780,7 @@ export function VedicKundliChart({
                   justifyContent: 'space-between',
                 }}
               >
-                <View style={{ flexDirection: 'row', alignItems: 'center', flex: 1, marginRight: 4 }}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', flex: 1, minWidth: 0, marginRight: 4 }}>
                   {/* Planet Pill Symbol */}
                   <View
                     style={{
@@ -712,6 +793,7 @@ export function VedicKundliChart({
                       alignItems: 'center',
                       justifyContent: 'center',
                       marginRight: 6,
+                      flexShrink: 0,
                     }}
                   >
                     <Text style={{ color: p.style.text, fontSize: 11, fontWeight: '900' }}>
@@ -719,12 +801,22 @@ export function VedicKundliChart({
                     </Text>
                   </View>
 
-                  <View style={{ flex: 1 }}>
-                    <Text numberOfLines={1} style={{ color: '#FFFFFF', fontSize: 11.5, fontWeight: '800' }}>
+                  <View style={{ flex: 1, minWidth: 0 }}>
+                    <Text
+                      numberOfLines={1}
+                      adjustsFontSizeToFit
+                      minimumFontScale={0.78}
+                      style={{ color: '#FFFFFF', fontSize: 11.5, fontWeight: '800' }}
+                    >
                       {p.cleanName}
                       {p.retrograde ? <Text style={{ color: '#EF4444', fontSize: 9.5 }}> (R)</Text> : null}
                     </Text>
-                    <Text numberOfLines={1} style={{ color: '#CBD5E1', fontSize: 9.5, fontWeight: '600', marginTop: 1 }}>
+                    <Text
+                      numberOfLines={1}
+                      adjustsFontSizeToFit
+                      minimumFontScale={0.78}
+                      style={{ color: '#CBD5E1', fontSize: 9.5, fontWeight: '600', marginTop: 1.5 }}
+                    >
                       H{p.houseNum} • {p.signName}
                     </Text>
                   </View>
@@ -739,6 +831,7 @@ export function VedicKundliChart({
                       backgroundColor: 'rgba(201, 149, 43, 0.15)',
                       borderWidth: 0.8,
                       borderColor: 'rgba(201, 149, 43, 0.3)',
+                      flexShrink: 0,
                     }}
                   >
                     <Text style={{ color: '#FFD700', fontSize: 9, fontWeight: '700' }}>

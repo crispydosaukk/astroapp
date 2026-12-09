@@ -13,7 +13,7 @@ import * as ImagePicker from 'expo-image-picker';
 import * as Speech from 'expo-speech';
 import { StatusBar } from 'expo-status-bar';
 import { useFocusEffect } from 'expo-router';
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   AppState,
@@ -46,13 +46,17 @@ import {
   fetchAstrologerProfileFromFirestore,
   fetchAstrologerReviews,
   fetchCustomerProfileAndReports,
+  getConsultationStatus,
   saveAstrologerProfileToFirestore,
 } from '@/services/consultationService';
+import { setCallKeepAlive } from '@/services/callKeepAlive';
+import { shareEarningsStatementPdf } from '@/services/earningsPdfService';
 import { AppColors, withAlpha } from '@/theme/colors';
 import { useThemeColors } from '@/theme/themeStore';
 import { useAppScreensCmsStore } from '@/services/appScreensCmsStore';
 import { registerAstrologerPushToken } from '@/services/notificationStore';
 import { requestCallMediaPermissions } from '@/utils/mediaPermissions';
+import { shouldUseDirectWebRtc } from '@/services/zegoService';
 import { buildWebRtcCallHtml, ZEGO_ERROR_DETECTOR_JS } from '@/services/webrtcCallHtml';
 
 function getSessionDurationMins(item?: Record<string, any> | null): number {
@@ -99,6 +103,8 @@ export default function AstrologerDashboardScreen() {
   const insets = useSafeAreaInsets();
   const colors = useThemeColors();
   const cms = useAppScreensCmsStore((s) => s.config.astrologerDashboard);
+  const loginSupportEmail = useAppScreensCmsStore((s) => s.config.astrologerLogin.adminSupportEmail);
+  const adminSupportEmail = cms.blockedSupportEmail || loginSupportEmail || 'admin@astroparihar.com';
   const primarySkillOptions = cms.primarySkillOptions?.length
     ? cms.primarySkillOptions
     : PRIMARY_SKILL_OPTIONS;
@@ -123,6 +129,10 @@ export default function AstrologerDashboardScreen() {
   const [isProbationExpired, setIsProbationExpired] = useState<boolean>(false);
   const [consultationsCompleted, setConsultationsCompleted] = useState<number>(0);
   const [consultationTarget, setConsultationTarget] = useState<number>(Number(cms.defaultProbationTarget || 25));
+  const hasCustomProbationMonthsRef = useRef<boolean>(false);
+  const hasCustomProbationTargetRef = useRef<boolean>(false);
+  const hasExplicitEndDateRef = useRef<boolean>(false);
+  const probationStartIsoRef = useRef<string>('');
   const [rating, setRating] = useState<number>(0);
   const [reviewsCount, setReviewsCount] = useState<number>(0);
   const [reviewsList, setReviewsList] = useState<
@@ -168,9 +178,13 @@ export default function AstrologerDashboardScreen() {
   const [customerReports, setCustomerReports] = useState<Array<Record<string, any>>>([]);
   const [selectedReportModal, setSelectedReportModal] = useState<Record<string, any> | null>(null);
 
-  // Sign Out & Withdraw Modals
+  // Sign Out, Peer Ended & Withdraw Modals
   const [showLogoutModal, setShowLogoutModal] = useState<boolean>(false);
   const [showWithdrawModal, setShowWithdrawModal] = useState<boolean>(false);
+  const [peerEndedNotice, setPeerEndedNotice] = useState<{
+    customerName: string;
+    message: string;
+  } | null>(null);
   const [accountBlocked, setAccountBlocked] = useState<{
     type: 'suspended' | 'deactivated';
     reason: string;
@@ -179,6 +193,9 @@ export default function AstrologerDashboardScreen() {
   const pollTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const alertedIncomingIdsRef = useRef<Set<string>>(new Set());
   const astroCallWebViewRef = useRef<WebView<any> | null>(null);
+  const activeCallSessionRef = useRef<Record<string, any> | null>(null);
+  activeCallSessionRef.current = activeCallSession;
+  const endingCallIdsRef = useRef<Set<string>>(new Set());
 
   const stopAstroCallWebViewAudio = useCallback(() => {
     try {
@@ -342,20 +359,27 @@ export default function AstrologerDashboardScreen() {
         setAstrologerStatus(fullTime ? 'full_time' : 'probation');
         setIsFullTimeApproved(fullTime);
 
+        hasCustomProbationMonthsRef.current = Boolean(remoteData.probationMonths);
+        hasCustomProbationTargetRef.current = Boolean(remoteData.probationTarget);
+        hasExplicitEndDateRef.current = Boolean(remoteData.probationEndDate);
+
         const pMonths = Number(remoteData.probationMonths || cms.defaultProbationMonths || 3);
         setProbationMonths(pMonths);
         if (remoteData.probationTarget) {
           setConsultationTarget(Number(remoteData.probationTarget));
+        } else {
+          setConsultationTarget(Number(cms.defaultProbationTarget || 25));
         }
 
-        const startIso = remoteData.appliedAt || remoteData.createdAt || remoteData.updatedAt;
-        const startDate = startIso ? new Date(startIso) : new Date();
+        const startIso = remoteData.appliedAt || remoteData.createdAt || remoteData.updatedAt || new Date().toISOString();
+        probationStartIsoRef.current = startIso;
+        const startDate = new Date(startIso);
         const endDate = remoteData.probationEndDate
           ? new Date(remoteData.probationEndDate)
           : new Date(startDate.getTime() + pMonths * 30 * 24 * 60 * 60 * 1000);
         const diffDays = Math.ceil((endDate.getTime() - Date.now()) / (1000 * 60 * 60 * 24));
         setDaysRemaining(Math.max(0, diffDays));
-        if (diffDays <= 0 && !fullTime && status === 'probation') {
+        if (diffDays <= 0 && !fullTime) {
           setIsProbationExpired(true);
           setIsOnline(false);
         } else {
@@ -393,8 +417,24 @@ export default function AstrologerDashboardScreen() {
   }, []);
 
   useEffect(() => {
+    useAppScreensCmsStore.getState().fetchConfig(true).catch(() => {});
     loadAstrologerData();
   }, [loadAstrologerData]);
+
+  useEffect(() => {
+    if (!hasCustomProbationMonthsRef.current && cms.defaultProbationMonths) {
+      const nextMonths = Number(cms.defaultProbationMonths);
+      setProbationMonths(nextMonths);
+      if (!hasExplicitEndDateRef.current && probationStartIsoRef.current) {
+        const endMs =
+          new Date(probationStartIsoRef.current).getTime() + nextMonths * 30 * 24 * 60 * 60 * 1000;
+        setDaysRemaining(Math.max(0, Math.ceil((endMs - Date.now()) / (1000 * 60 * 60 * 24))));
+      }
+    }
+    if (!hasCustomProbationTargetRef.current && cms.defaultProbationTarget) {
+      setConsultationTarget(Number(cms.defaultProbationTarget));
+    }
+  }, [cms.defaultProbationMonths, cms.defaultProbationTarget]);
 
   useEffect(() => {
     if (!currentId || accountBlocked) return;
@@ -403,10 +443,35 @@ export default function AstrologerDashboardScreen() {
     pollTimerRef.current = setInterval(async () => {
       refreshConsultations(currentId);
       tickCount += 1;
-      // Check live suspension/deactivation status every ~7 seconds
+      // Check live suspension/deactivation/full-time status every ~7 seconds
       if (tickCount % 2 === 0) {
         const liveProfile = await fetchAstrologerProfileFromFirestore(currentId);
-        await evaluateRemoteRestriction(liveProfile);
+        const isBlocked = await evaluateRemoteRestriction(liveProfile);
+        if (!isBlocked && liveProfile) {
+          const st = String(liveProfile.status || liveProfile.lifecycleStatus || 'probation').toLowerCase();
+          const ft = Boolean(liveProfile.isFullTimeApproved || st === 'full_time' || st === 'verified');
+          setIsFullTimeApproved(ft);
+          setAstrologerStatus(ft ? 'full_time' : 'probation');
+          if (ft) {
+            setIsProbationExpired(false);
+            setRequestSent(false);
+          } else {
+            if (liveProfile.probationMonths) {
+              hasCustomProbationMonthsRef.current = true;
+              setProbationMonths(Number(liveProfile.probationMonths));
+            }
+            if (liveProfile.probationTarget) {
+              hasCustomProbationTargetRef.current = true;
+              setConsultationTarget(Number(liveProfile.probationTarget));
+            }
+            if (liveProfile.probationEndDate) {
+              hasExplicitEndDateRef.current = true;
+              const diff = Math.ceil((new Date(liveProfile.probationEndDate).getTime() - Date.now()) / (1000 * 60 * 60 * 24));
+              setDaysRemaining(Math.max(0, diff));
+              setIsProbationExpired(diff <= 0);
+            }
+          }
+        }
       }
     }, 3500);
     return () => {
@@ -414,13 +479,27 @@ export default function AstrologerDashboardScreen() {
     };
   }, [currentId, accountBlocked, refreshConsultations, evaluateRemoteRestriction]);
 
-  // 3. In-Call Countdown Timer
+  // Keep Android screen/Wi-Fi/audio alive during active calls
+  useEffect(() => {
+    setCallKeepAlive(Boolean(activeCallSession)).catch(() => {});
+    return () => {
+      setCallKeepAlive(false).catch(() => {});
+    };
+  }, [activeCallSession]);
+
+  // 3. In-Call Countdown Timer & Immediate Remote Termination Sync
   useEffect(() => {
     if (!activeCallSession) return;
     const id = setInterval(() => {
       setCallTimeLeft((prev) => {
         if (prev <= 1) {
           clearInterval(id);
+          const cur = activeCallSessionRef.current;
+          if (cur) {
+            setTimeout(() => {
+              handleEndActiveCall(cur, { byPeer: false });
+            }, 0);
+          }
           return 0;
         }
         return prev - 1;
@@ -428,6 +507,45 @@ export default function AstrologerDashboardScreen() {
     }, 1000);
     return () => clearInterval(id);
   }, [activeCallSession]);
+
+  useEffect(() => {
+    if (!activeCallSession?.id || activeCallSession.isLocalSimulation) return;
+    const sessionSnap = activeCallSession;
+    const sessionId = String(sessionSnap.id);
+
+    const checkRemoteEnd = async () => {
+      const live = await getConsultationStatus(sessionId);
+      if (!activeCallSessionRef.current || activeCallSessionRef.current.id !== sessionId) return;
+      if (live.status === 'completed' || live.status === 'cancelled' || live.status === 'declined') {
+        const custName = String(sessionSnap.customerName || 'Customer');
+        const msg =
+          live.status === 'cancelled'
+            ? `${custName} cancelled the call.`
+            : `${custName} ended the consultation call.`;
+        handleEndActiveCall(sessionSnap, { byPeer: true, peerMessage: msg });
+      }
+    };
+
+    const statusPollId = setInterval(checkRemoteEnd, 1500);
+    return () => clearInterval(statusPollId);
+  }, [activeCallSession?.id]);
+
+  useEffect(() => {
+    if (!activeCallSession?.id) return;
+    const matched = consultations.find((c) => c.id === activeCallSession.id);
+    if (!matched) return;
+    const st = String(matched.status || '').toLowerCase();
+    if (st === 'completed' || st === 'cancelled' || st === 'declined') {
+      const custName = String(activeCallSession.customerName || 'Customer');
+      handleEndActiveCall(activeCallSession, {
+        byPeer: true,
+        peerMessage:
+          st === 'cancelled'
+            ? `${custName} cancelled the call.`
+            : `${custName} ended the consultation call.`,
+      });
+    }
+  }, [consultations, activeCallSession]);
 
   // Derived Consultation & Earnings Metrics (100% Real Computed Values)
   const incomingRequests = consultations.filter((c) => c.status === 'pending');
@@ -521,7 +639,8 @@ export default function AstrologerDashboardScreen() {
   const handleToggleOnline = async (nextVal: boolean) => {
     if (isProbationExpired && !isFullTimeApproved) {
       showSnackBar(
-        'Probation period concluded. Dashboard locked until Admin approves Full-Time status.',
+        cms.probationLockedToast ||
+          'Probation period concluded. Dashboard locked until Admin approves Full-Time status.',
         AppColors.error
       );
       return;
@@ -688,7 +807,7 @@ export default function AstrologerDashboardScreen() {
     setProcessingCallId(req.id);
     try {
       if (!req.isLocalSimulation) {
-        await declineConsultationCall(req.id);
+        await declineConsultationCall(req.id, req.roomID ? String(req.roomID) : undefined);
       }
       setConsultations((prev) =>
         prev.map((c) => (c.id === req.id ? { ...c, status: 'declined' } : c))
@@ -699,24 +818,71 @@ export default function AstrologerDashboardScreen() {
     }
   };
 
-  const handleEndActiveCall = async (sessionItem: Record<string, any>) => {
+  const handleEndActiveCall = async (
+    sessionItem: Record<string, any>,
+    opts?: { byPeer?: boolean; peerMessage?: string }
+  ) => {
+    const sid = String(sessionItem?.id || '');
+    if (sid && endingCallIdsRef.current.has(sid)) return;
+    if (sid) endingCallIdsRef.current.add(sid);
+
     stopIncomingRing();
     stopAstroCallWebViewAudio();
+    setCallKeepAlive(false).catch(() => {});
+
+    const custName = String(sessionItem?.customerName || 'Customer');
+    if (activeCallSessionRef.current?.id === sessionItem.id) {
+      setActiveCallSession(null);
+      setUseWebRtcFallback(false);
+    }
+
     try {
-      if (!sessionItem.isLocalSimulation) {
-        await completeConsultationBooking(sessionItem.id);
+      const wasAlreadyCompleted =
+        String(
+          consultations.find((c) => c.id === sessionItem.id)?.status || ''
+        ).toLowerCase() === 'completed';
+
+      if (!sessionItem.isLocalSimulation && !opts?.byPeer) {
+        await completeConsultationBooking(sessionItem.id, {
+          endedBy: 'astrologer',
+          roomID: sessionItem.roomID ? String(sessionItem.roomID) : undefined,
+        });
       }
+
+      const nextCount = wasAlreadyCompleted
+        ? completedConsultationsCount
+        : completedConsultationsCount + 1;
       setConsultations((prev) =>
-        prev.map((c) => (c.id === sessionItem.id ? { ...c, status: 'completed' } : c))
+        prev.map((c) =>
+          c.id === sessionItem.id
+            ? { ...c, status: 'completed', completedAt: c.completedAt || new Date().toISOString() }
+            : c
+        )
       );
-      setConsultationsCompleted((prev) => prev + 1);
-      if (activeCallSession?.id === sessionItem.id) {
-        setActiveCallSession(null);
-        setUseWebRtcFallback(false);
+      if (!wasAlreadyCompleted) {
+        setConsultationsCompleted((prev) => Math.max(prev + 1, nextCount));
+        if (!sessionItem.isLocalSimulation && currentId && !opts?.byPeer) {
+          saveAstrologerProfileToFirestore(currentId, {
+            consultationsCount: nextCount,
+            consultations: nextCount,
+            updatedAt: new Date().toISOString(),
+          }).catch(() => {});
+        }
       }
-      showSnackBar('Consultation completed and logged in Earnings.');
+
+      if (opts?.byPeer) {
+        const msg = opts.peerMessage || `${custName} ended the consultation call.`;
+        showSnackBar(msg, '#D97706');
+        setPeerEndedNotice({ customerName: custName, message: msg });
+      } else {
+        showSnackBar('Consultation completed and logged in Earnings.');
+      }
     } catch {
-      showSnackBar('Ended consultation session.');
+      showSnackBar(opts?.peerMessage || 'Ended consultation session.');
+    } finally {
+      if (sid) {
+        setTimeout(() => endingCallIdsRef.current.delete(sid), 3000);
+      }
     }
   };
 
@@ -724,10 +890,14 @@ export default function AstrologerDashboardScreen() {
     stopIncomingRing();
     const durMins = getSessionDurationMins(sessionItem);
     const isVideoCall = sessionItem.type === 'video';
-    await requestCallMediaPermissions(isVideoCall).catch(() => {});
+    const [useDirectRtc] = await Promise.all([
+      shouldUseDirectWebRtc().catch(() => true),
+      requestCallMediaPermissions(isVideoCall).catch(() => false),
+    ]);
     setCallTimeLeft(durMins * 60);
-    setUseWebRtcFallback(false);
+    setUseWebRtcFallback(useDirectRtc);
     setUseWebZegoView(Platform.OS !== 'web');
+    setPeerEndedNotice(null);
     setActiveCallSession(sessionItem);
 
     // Pre-fetch customer profile & reports for the astrologer's in-call drawer
@@ -750,17 +920,45 @@ export default function AstrologerDashboardScreen() {
   };
 
   const handleExportStatement = async () => {
-    const header = `AstroParihar Earnings Statement — ${astrologerName}`;
-    const summary = `Available Balance: ₹${availableBalance.toLocaleString()} | Total Earned: ₹${totalEarnings.toLocaleString()} | Completed Calls: ${completedTransactions.length}`;
-    const lines = completedTransactions.slice(0, 25).map(
-      (txn) =>
-        `• ${String(txn.id || 'TXN').slice(0, 9).toUpperCase()} | ${txn.customerName || 'Customer'} | ₹${getSessionEstimatedTotal(txn, pricePerMin)} | ${txn.date || txn.createdAt || ''}`
-    );
-    const bodyText = [header, summary, '', ...(lines.length ? lines : ['No completed transactions recorded yet.'])].join('\n');
     try {
-      await Share.share({ message: bodyText, title: header });
-    } catch {
-      showSnackBar('Unable to open statement share sheet.');
+      const txns = completedTransactions.slice(0, 100).map((txn) => {
+        const rawDate = txn.completedAt || txn.createdAt || txn.date || '';
+        const formattedDate = rawDate
+          ? new Date(rawDate).toLocaleDateString('en-IN', {
+              day: '2-digit',
+              month: 'short',
+              year: 'numeric',
+            })
+          : '';
+        return {
+          id: String(txn.id || 'TXN').slice(0, 10).toUpperCase(),
+          customer: String(txn.customerName || 'Customer'),
+          type: txn.type === 'video' ? 'Video' : 'Call',
+          date: formattedDate || String(rawDate).slice(0, 10),
+          amount: `+₹${getSessionEstimatedTotal(txn, pricePerMin).toLocaleString('en-IN')}`,
+        };
+      });
+
+      const shared = await shareEarningsStatementPdf({
+        astrologerName: astrologerName || 'Astrologer',
+        email,
+        phone,
+        generatedAt: new Date().toLocaleDateString('en-IN', {
+          day: '2-digit',
+          month: 'short',
+          year: 'numeric',
+        }),
+        availableBalance: `₹${availableBalance.toLocaleString('en-IN')}`,
+        totalEarnings: `₹${totalEarnings.toLocaleString('en-IN')}`,
+        completedCalls: completedConsultationsCount,
+        nextPayoutDate: nextPayoutDateStr,
+        transactions: txns,
+      });
+      if (!shared) {
+        showSnackBar('PDF statement export is available on Android and Web.', AppColors.error);
+      }
+    } catch (err: any) {
+      showSnackBar(err?.message || 'Unable to generate PDF statement.', AppColors.error);
     }
   };
 
@@ -805,6 +1003,37 @@ export default function AstrologerDashboardScreen() {
     const s = sec % 60;
     return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
   };
+
+  const astroCallWebViewSource = useMemo(() => {
+    if (!activeCallSession?.roomID) return undefined;
+    if (useWebRtcFallback) {
+      return {
+        html: buildWebRtcCallHtml({
+          roomID: String(activeCallSession.roomID),
+          role: 'astrologer',
+          userName: astrologerName || 'Astrologer',
+          isVideo: activeCallSession.type === 'video',
+        }),
+        baseUrl: LIVE_BASE_URL,
+      };
+    }
+    return {
+      uri: `${LIVE_BASE_URL}/call/${encodeURIComponent(
+        activeCallSession.roomID
+      )}?embed=1&role=astrologer&uid=${encodeURIComponent(
+        currentId || 'astrologer'
+      )}&name=${encodeURIComponent(astrologerName || 'Astrologer')}&type=${
+        activeCallSession.type === 'video' ? 'video' : 'call'
+      }&duration=${encodeURIComponent(String(getSessionDurationMins(activeCallSession)))}`,
+    };
+  }, [
+    activeCallSession?.id,
+    activeCallSession?.roomID,
+    activeCallSession?.type,
+    useWebRtcFallback,
+    astrologerName,
+    currentId,
+  ]);
 
   if (accountBlocked) {
     const isSuspended = accountBlocked.type === 'suspended';
@@ -886,7 +1115,8 @@ export default function AstrologerDashboardScreen() {
               ...lh(12, 1.45),
             }}
           >
-            Your profile has been hidden from the customer app and your dashboard session has been signed out until reactivated by an administrator.
+            {cms.blockedDescription ||
+              'Your profile has been hidden from the customer app and your dashboard session has been signed out until reactivated by an administrator.'}
           </Text>
 
           <View style={{ width: '100%', gap: 10, marginTop: 22 }}>
@@ -895,8 +1125,8 @@ export default function AstrologerDashboardScreen() {
               icon="mail_outline"
               onPress={() => {
                 Linking.openURL(
-                  'mailto:astropariharuk@gmail.com?subject=Astrologer%20Account%20Suspension%20Support'
-                ).catch(() => showSnackBar('Admin Email: astropariharuk@gmail.com'));
+                  `mailto:${adminSupportEmail}?subject=Astrologer%20Account%20Suspension%20Support`
+                ).catch(() => showSnackBar(`Admin Email: ${adminSupportEmail}`));
               }}
               paddingV={13}
               radius={14}
@@ -1157,9 +1387,11 @@ export default function AstrologerDashboardScreen() {
                     await saveAstrologerProfileToFirestore(currentId, {
                       fullTimeApprovalRequested: true,
                       fullTimeApprovalRequestedAt: new Date().toISOString(),
+                      consultationsCount: completedConsultationsCount,
                     });
                     showSnackBar(
-                      'Full-Time Approval request dispatched to the Admin Verification Committee!'
+                      cms.fullTimeRequestSentToast ||
+                        'Full-Time Approval request dispatched to the Admin Verification Committee!'
                     );
                   }}
                   style={{ marginTop: 12 }}
@@ -1223,6 +1455,35 @@ export default function AstrologerDashboardScreen() {
                     backgroundColor={colors.surfaceVariant}
                   />
                 </View>
+                {completedConsultationsCount >= consultationTarget ? (
+                  <View style={{ marginTop: 12, gap: 8 }}>
+                    <Text style={{ color: AppColors.success, fontSize: 12, fontWeight: '700' }}>
+                      {cms.probationTargetMetLabel || '✓ Audit Target Completed — Ready for Full-Time Review'}
+                    </Text>
+                    <ElevatedButton
+                      label={
+                        requestSent
+                          ? (cms.approvalRequestedBtn || '✓ Approval Requested')
+                          : (cms.requestApprovalBtn || 'Request Full-Time Approval')
+                      }
+                      disabled={requestSent}
+                      onPress={async () => {
+                        setRequestSent(true);
+                        await saveAstrologerProfileToFirestore(currentId, {
+                          fullTimeApprovalRequested: true,
+                          fullTimeApprovalRequestedAt: new Date().toISOString(),
+                          consultationsCount: completedConsultationsCount,
+                        });
+                        showSnackBar(
+                          cms.fullTimeRequestSentToast ||
+                            'Full-Time Approval request dispatched to the Admin Verification Committee!'
+                        );
+                      }}
+                      paddingV={11}
+                      fontSize={12.5}
+                    />
+                  </View>
+                ) : null}
               </View>
             ) : (
               <View
@@ -2454,43 +2715,35 @@ export default function AstrologerDashboardScreen() {
           </View>
 
           {/* Main Call Stage: Toggleable between ZegoCloud WebRTC Room & Native Astrologer Desk */}
-          {useWebZegoView && activeCallSession?.roomID && Platform.OS !== 'web' ? (
+          {useWebZegoView && activeCallSession?.roomID && astroCallWebViewSource && Platform.OS !== 'web' ? (
             <WebView
               ref={astroCallWebViewRef}
               key={`${activeCallSession.roomID}_${useWebRtcFallback ? 'rtc' : 'zego'}`}
-              source={
-                useWebRtcFallback
-                  ? {
-                      html: buildWebRtcCallHtml({
-                        roomID: String(activeCallSession.roomID),
-                        role: 'astrologer',
-                        userName: astrologerName,
-                        isVideo: activeCallSession.type === 'video',
-                      }),
-                      baseUrl: LIVE_BASE_URL,
-                    }
-                  : {
-                      uri: `${LIVE_BASE_URL}/call/${encodeURIComponent(
-                        activeCallSession.roomID
-                      )}?embed=1&role=astrologer&uid=${encodeURIComponent(
-                        currentId || 'astrologer'
-                      )}&name=${encodeURIComponent(astrologerName)}&type=${
-                        activeCallSession.type === 'video' ? 'video' : 'call'
-                      }&duration=${encodeURIComponent(String(getSessionDurationMins(activeCallSession)))}`,
-                    }
-              }
+              source={astroCallWebViewSource}
               style={{ flex: 1, backgroundColor: '#050811' }}
+              originWhitelist={['*']}
               javaScriptEnabled
               domStorageEnabled
+              androidLayerType="hardware"
               allowsInlineMediaPlayback
               mediaPlaybackRequiresUserAction={false}
               mediaCapturePermissionGrantType="grant"
+              onPermissionRequest={(request: any) => {
+                try {
+                  request.grant(request.resources);
+                } catch {}
+              }}
               injectedJavaScript={useWebRtcFallback ? undefined : ZEGO_ERROR_DETECTOR_JS}
               onMessage={(ev: WebViewMessageEvent) => {
                 try {
                   const data = JSON.parse(ev.nativeEvent.data);
                   if (data?.type === 'ZEGO_LOGIN_FAILED' && !useWebRtcFallback) {
                     setUseWebRtcFallback(true);
+                  } else if (data?.type === 'PEER_ENDED' && activeCallSession) {
+                    handleEndActiveCall(activeCallSession, {
+                      byPeer: true,
+                      peerMessage: `${activeCallSession.customerName || 'Customer'} ended the consultation call.`,
+                    });
                   } else if (data?.type === 'CALL_ENDED' && activeCallSession) {
                     handleEndActiveCall(activeCallSession);
                   }
@@ -2906,6 +3159,37 @@ export default function AstrologerDashboardScreen() {
             onPress={handleConfirmWithdrawal}
             style={{ marginTop: 18, width: '100%' }}
             paddingV={13}
+          />
+        </View>
+      </Dialog>
+
+      {/* Peer Disconnected Call Ended Notice */}
+      <Dialog visible={peerEndedNotice !== null} onClose={() => setPeerEndedNotice(null)}>
+        <View style={{ alignItems: 'center' }}>
+          <View
+            style={{
+              width: 56,
+              height: 56,
+              borderRadius: 18,
+              backgroundColor: 'rgba(217, 119, 6, 0.14)',
+              alignItems: 'center',
+              justifyContent: 'center',
+              marginBottom: 12,
+            }}
+          >
+            <AppIcon name="call_end" size={28} color="#D97706" />
+          </View>
+          <Text style={{ color: colors.textPrimary, fontSize: 18, fontWeight: '800', textAlign: 'center' }}>
+            Call Disconnected
+          </Text>
+          <Text style={{ color: colors.textSecondary, fontSize: 13, textAlign: 'center', marginTop: 6, lineHeight: 19 }}>
+            {peerEndedNotice?.message || 'The customer ended the consultation call. Session saved to History & Earnings.'}
+          </Text>
+          <ElevatedButton
+            label="OK"
+            onPress={() => setPeerEndedNotice(null)}
+            style={{ marginTop: 18, width: '100%' }}
+            paddingV={12}
           />
         </View>
       </Dialog>

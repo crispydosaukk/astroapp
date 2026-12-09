@@ -19,6 +19,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as DocumentPicker from 'expo-document-picker';
 import { Image } from 'expo-image';
 import * as ImagePicker from 'expo-image-picker';
+import { router } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import React, { useEffect, useRef, useState } from 'react';
 import {
@@ -55,7 +56,7 @@ import {
   TheoryQuestion,
 } from '@/data/astrologerApplyData';
 import { LOCAL_APPLICATIONS_KEY } from '@/features/astrologerAuth/AstrologerLoginScreen';
-import { AppRoutes, go, pop, useExtra } from '@/navigation/routes';
+import { AppRoutes, go, pop, push, useExtra } from '@/navigation/routes';
 import { AppColors, withAlpha } from '@/theme/colors';
 import { AppLanguage, useLanguageStore } from '@/theme/languageStore';
 import { useThemeColors } from '@/theme/themeStore';
@@ -225,6 +226,20 @@ export default function AstrologerApplyScreen() {
   const [showPhoneCodeSheet, setShowPhoneCodeSheet] = useState<'phone' | 'whatsapp' | null>(null);
   const [customValues, setCustomValues] = useState<Record<string, any>>({});
   const [customSheetField, setCustomSheetField] = useState<ApplyFormFieldConfig | null>(null);
+
+  const defaultDeclarations = DEFAULT_APP_SCREENS_CMS.astrologerApply.texts.declarations || [];
+  const declarationItems =
+    cms.texts?.declarations && cms.texts.declarations.length > 0
+      ? cms.texts.declarations
+      : defaultDeclarations;
+  const [acceptedDeclarations, setAcceptedDeclarations] = useState<boolean[]>(() =>
+    defaultDeclarations.map(() => false)
+  );
+  const [declarationError, setDeclarationError] = useState(false);
+
+  useEffect(() => {
+    setAcceptedDeclarations((prev) => declarationItems.map((_, idx) => Boolean(prev[idx])));
+  }, [declarationItems.length]);
 
   useEffect(() => {
     useAppScreensCmsStore.getState().fetchConfig(true).catch(() => {});
@@ -711,6 +726,15 @@ export default function AstrologerApplyScreen() {
       }
     }
 
+    if (declarationItems.length > 0 && acceptedDeclarations.some((v) => !v)) {
+      setDeclarationError(true);
+      showSnackBar(
+        cms.texts?.declarationErrorText || 'Accept all six declarations to continue',
+        AppColors.error
+      );
+      return;
+    }
+
     submitFinalApplication();
   };
 
@@ -1026,6 +1050,8 @@ export default function AstrologerApplyScreen() {
       supportingDocuments: formattedOtherDocs,
       customFields: customFieldsPayload,
       customFieldMap: customValues,
+      declarationsAccepted: acceptedDeclarations.every(Boolean),
+      acceptedDeclarations: declarationItems.filter((_, idx) => acceptedDeclarations[idx]),
       // Practice & Specialisations
       specialisations: finalSpecsArray,
       specialisation: finalSpecs,
@@ -1202,7 +1228,10 @@ export default function AstrologerApplyScreen() {
       <StatusBar style={colors.isLight ? 'dark' : 'light'} />
       <AppBar
         title={cms.appBarTitle || 'Astrologer Application'}
-        onBack={pop}
+        onBack={() => {
+          if (router.canGoBack()) router.back();
+          else go(AppRoutes.astrologerLoginScreen);
+        }}
         testIDPrefix="astrologerApply.appBar"
         actions={[
           <Pressable
@@ -1641,11 +1670,13 @@ export default function AstrologerApplyScreen() {
                                 </View>
                                 <View style={{ paddingHorizontal: 8, paddingVertical: 2, borderRadius: 100, backgroundColor: aadhaarDoc ? 'rgba(45, 158, 107, 0.16)' : withAlpha(colors.goldAccent, 30) }}>
                                   <Text style={{ color: aadhaarDoc ? AppColors.success : colors.goldAccent, fontSize: 10, fontWeight: '800' }}>
-                                    {aadhaarDoc ? '✓ KYC Ready' : (field.badgeText || (field.required ? 'Mandatory' : 'Optional'))}
+                                    {aadhaarDoc
+                                      ? (cms.texts?.kycReadyBadge || '✓ KYC Ready')
+                                      : (field.badgeText || (field.required ? (cms.texts?.mandatoryBadge || 'Mandatory') : (cms.texts?.optionalBadge || 'Optional')))}
                                   </Text>
                                 </View>
                               </View>
-                              <FieldLabel label={`Aadhaar Card Number (12 Digits)${field.required ? ' *' : ''}`} colors={colors} />
+                              <FieldLabel label={`${cms.texts?.aadhaarNumberLabel || 'Aadhaar Number (12 Digits)'}${field.required ? ' *' : ''}`} colors={colors} />
                               <TextInput
                                 testID="astrologerApply.aadhaarInput"
                                 value={aadhaarNumber}
@@ -1668,8 +1699,12 @@ export default function AstrologerApplyScreen() {
                                   <View style={[styles.uploadIconCircle, { backgroundColor: withAlpha(colors.goldAccent, 28) }]}>
                                     <AppIcon name="cloud_upload" size={22} color={colors.goldAccent} />
                                   </View>
-                                  <Text style={{ color: colors.textPrimary, fontSize: 13.5, fontWeight: '700', marginTop: 8 }}>Tap to Upload Aadhaar Card</Text>
-                                  <Text style={{ color: colors.textMuted, fontSize: 11.5, marginTop: 2 }}>Camera Photo, Gallery Image, or PDF (Max 5MB)</Text>
+                                  <Text style={{ color: colors.textPrimary, fontSize: 13.5, fontWeight: '700', marginTop: 8 }}>
+                                    {cms.texts?.aadhaarUploadPrompt || 'Tap to Upload Aadhaar Card (Front/Back)'}
+                                  </Text>
+                                  <Text style={{ color: colors.textMuted, fontSize: 11.5, marginTop: 2 }}>
+                                    {cms.texts?.aadhaarUploadHint || 'Camera Photo, Gallery Image, or PDF (Max 5MB)'}
+                                  </Text>
                                 </Pressable>
                               )}
                             </View>
@@ -1688,11 +1723,13 @@ export default function AstrologerApplyScreen() {
                                 </View>
                                 <View style={{ paddingHorizontal: 8, paddingVertical: 2, borderRadius: 100, backgroundColor: panDoc ? 'rgba(45, 158, 107, 0.16)' : withAlpha(colors.goldAccent, 30) }}>
                                   <Text style={{ color: panDoc ? AppColors.success : colors.goldAccent, fontSize: 10, fontWeight: '800' }}>
-                                    {panDoc ? '✓ KYC Ready' : (field.badgeText || (field.required ? 'Mandatory' : 'Optional'))}
+                                    {panDoc
+                                      ? (cms.texts?.kycReadyBadge || '✓ KYC Ready')
+                                      : (field.badgeText || (field.required ? (cms.texts?.mandatoryBadge || 'Mandatory') : (cms.texts?.optionalBadge || 'Optional')))}
                                   </Text>
                                 </View>
                               </View>
-                              <FieldLabel label={`PAN Card Number (10 Characters)${field.required ? ' *' : ''}`} colors={colors} />
+                              <FieldLabel label={`${cms.texts?.panNumberLabel || 'PAN Card Number (10 Characters)'}${field.required ? ' *' : ''}`} colors={colors} />
                               <TextInput
                                 testID="astrologerApply.panInput"
                                 value={panNumber}
@@ -1715,8 +1752,12 @@ export default function AstrologerApplyScreen() {
                                   <View style={[styles.uploadIconCircle, { backgroundColor: withAlpha(colors.goldAccent, 28) }]}>
                                     <AppIcon name="cloud_upload" size={22} color={colors.goldAccent} />
                                   </View>
-                                  <Text style={{ color: colors.textPrimary, fontSize: 13.5, fontWeight: '700', marginTop: 8 }}>Tap to Upload PAN Card</Text>
-                                  <Text style={{ color: colors.textMuted, fontSize: 11.5, marginTop: 2 }}>Camera Photo, Gallery Image, or PDF (Max 5MB)</Text>
+                                  <Text style={{ color: colors.textPrimary, fontSize: 13.5, fontWeight: '700', marginTop: 8 }}>
+                                    {cms.texts?.panUploadPrompt || 'Tap to Upload PAN Card'}
+                                  </Text>
+                                  <Text style={{ color: colors.textMuted, fontSize: 11.5, marginTop: 2 }}>
+                                    {cms.texts?.panUploadHint || 'Camera Photo, Gallery Image, or PDF (Max 5MB)'}
+                                  </Text>
                                 </Pressable>
                               )}
                             </View>
@@ -1734,19 +1775,19 @@ export default function AstrologerApplyScreen() {
                                   </Text>
                                 </View>
                                 <View style={{ paddingHorizontal: 8, paddingVertical: 2, borderRadius: 100, backgroundColor: withAlpha(colors.goldAccent, 26) }}>
-                                  <Text style={{ color: colors.goldAccent, fontSize: 10, fontWeight: '800' }}>{field.badgeText || 'Optional'}</Text>
+                                  <Text style={{ color: colors.goldAccent, fontSize: 10, fontWeight: '800' }}>{field.badgeText || cms.texts?.optionalBadge || 'Optional'}</Text>
                                 </View>
                               </View>
                               {field.helperText ? <Text style={{ color: colors.textSecondary, marginTop: 6, ...lh(11.5, 1.4) }}>{field.helperText}</Text> : null}
-                              <FieldLabel label="Document Title / Certificate Name" colors={colors} />
+                              <FieldLabel label={cms.texts?.supportingDocTitleLabel || 'Document Title / Certificate Name'} colors={colors} />
                               <TextInput
                                 value={newSupportTitle}
                                 onChangeText={setNewSupportTitle}
-                                placeholder="e.g., Jyotish Acharya Certificate - BHU"
+                                placeholder={cms.texts?.supportingDocTitlePlaceholder || 'e.g., Jyotish Acharya Certificate - BHU'}
                                 placeholderTextColor={colors.textMuted}
                                 style={[styles.textInput, { backgroundColor: colors.surface, borderColor: colors.cardBorder, color: colors.textPrimary }]}
                               />
-                              <FieldLabel label="Document Category" colors={colors} />
+                              <FieldLabel label={cms.texts?.supportingDocCategoryLabel || 'Document Category'} colors={colors} />
                               <Pressable
                                 onPress={() => setShowSupportCategorySheet(true)}
                                 style={[styles.selectorButton, { backgroundColor: colors.surface, borderColor: colors.cardBorder }]}
@@ -1755,7 +1796,7 @@ export default function AstrologerApplyScreen() {
                                 <AppIcon name="arrow_drop_down_rounded" size={20} color={colors.goldAccent} />
                               </Pressable>
                               <OutlinedButton
-                                label="+ Choose File & Attach Document"
+                                label={cms.texts?.attachDocumentBtn || '+ Choose File & Attach Document'}
                                 icon="attach_file"
                                 onPress={() => setUploadTarget('supporting')}
                                 color={colors.isLight ? AppColors.primary : colors.goldAccent}
@@ -1766,7 +1807,7 @@ export default function AstrologerApplyScreen() {
                               {supportingDocs.length > 0 ? (
                                 <View style={{ marginTop: 12, gap: 8 }}>
                                   <Text style={{ color: colors.textSecondary, fontSize: 11, fontWeight: '800', textTransform: 'uppercase' }}>
-                                    {`Attached Supporting Documents (${supportingDocs.length})`}
+                                    {`${cms.texts?.attachedDocsHeading || 'Attached Supporting Documents'} (${supportingDocs.length})`}
                                   </Text>
                                   {supportingDocs.map((doc, idx) => (
                                     <View key={doc.id} style={[styles.supportingDocRow, { backgroundColor: colors.surface, borderColor: colors.cardBorder }]}>
@@ -1797,7 +1838,7 @@ export default function AstrologerApplyScreen() {
                               >
                                 <Text style={{ color: colors.textPrimary, fontSize: 13.5, fontWeight: '600', flex: 1 }}>
                                   {selectedSpecs.length > 0
-                                    ? `${selectedSpecs.length} Specialisation(s) Selected`
+                                    ? `${selectedSpecs.length} ${cms.texts?.specialisationsCountSuffix || 'Specialisation(s) Selected'}`
                                     : (field.placeholder || 'Select Specialisations...')}
                                 </Text>
                                 <AppIcon name="arrow_drop_down_rounded" size={20} color={colors.goldAccent} />
@@ -1817,11 +1858,11 @@ export default function AstrologerApplyScreen() {
                               ) : null}
                               {(selectedSpecs.includes('Other') || selectedSpecs.includes('Other (Specify Below)')) ? (
                                 <View style={{ marginTop: 8 }}>
-                                  <FieldLabel label="Specify Other Specialisation(s)" colors={colors} />
+                                  <FieldLabel label={cms.texts?.otherSpecLabel || 'Specify Other Specialisation(s)'} colors={colors} />
                                   <TextInput
                                     value={otherSpecText}
                                     onChangeText={setOtherSpecText}
-                                    placeholder="e.g., Ramal Shastra, Swar Vigyan, Ashtamangala"
+                                    placeholder={cms.texts?.otherSpecPlaceholder || 'e.g., Ramal Shastra, Swar Vigyan, Ashtamangala'}
                                     placeholderTextColor={colors.textMuted}
                                     style={[styles.textInput, { backgroundColor: colors.surfaceVariant, borderColor: colors.cardBorder, color: colors.textPrimary }]}
                                   />
@@ -1841,9 +1882,9 @@ export default function AstrologerApplyScreen() {
                               >
                                 <Text style={{ color: selectedStrongestAreas.length > 0 ? colors.textPrimary : colors.textMuted, fontSize: 13.5, fontWeight: '600', flex: 1 }}>
                                   {selectedStrongestAreas.length > 0
-                                    ? `${selectedStrongestAreas.length} Remedy Area(s) Selected`
+                                    ? `${selectedStrongestAreas.length} ${cms.texts?.remedyAreasCountSuffix || 'Remedy Area(s) Selected'}`
                                     : loadingRemedyAreas
-                                    ? 'Loading Ashtadigbandhana Remedies...'
+                                    ? (cms.texts?.loadingRemediesText || 'Loading Ashtadigbandhana Remedies...')
                                     : (field.placeholder || 'Select Ashtadigbandhana Remedies...')}
                                 </Text>
                                 <AppIcon name="arrow_drop_down_rounded" size={20} color={colors.goldAccent} />
@@ -1908,7 +1949,7 @@ export default function AstrologerApplyScreen() {
                               >
                                 <Text style={{ color: colors.textPrimary, fontSize: 13.5, fontWeight: '600', flex: 1 }}>
                                   {selectedLangs.length > 0
-                                    ? `${selectedLangs.length} Language(s): ${selectedLangs.join(', ')}`
+                                    ? `${selectedLangs.length} ${cms.texts?.languagesCountPrefix || 'Language(s):'} ${selectedLangs.join(', ')}`
                                     : (field.placeholder || 'Select Consultation Languages...')}
                                 </Text>
                                 <AppIcon name="arrow_drop_down_rounded" size={20} color={colors.goldAccent} />
@@ -1928,11 +1969,11 @@ export default function AstrologerApplyScreen() {
                               ) : null}
                               {(selectedLangs.includes('Other') || selectedLangs.includes('Other (Specify Below)')) ? (
                                 <View style={{ marginTop: 8 }}>
-                                  <FieldLabel label="Specify Other Language(s)" colors={colors} />
+                                  <FieldLabel label={cms.texts?.otherLangLabel || 'Specify Other Language(s)'} colors={colors} />
                                   <TextInput
                                     value={otherLangText}
                                     onChangeText={setOtherLangText}
-                                    placeholder={t.otherLangPlaceholder}
+                                    placeholder={cms.texts?.otherLangPlaceholder || t.otherLangPlaceholder}
                                     placeholderTextColor={colors.textMuted}
                                     style={[styles.textInput, { backgroundColor: colors.surfaceVariant, borderColor: colors.cardBorder, color: colors.textPrimary }]}
                                   />
@@ -1968,10 +2009,10 @@ export default function AstrologerApplyScreen() {
                             field.type === 'multiselect'
                               ? Array.isArray(val) && val.length > 0
                                 ? `${val.length} Selected: ${val.join(', ')}`
-                                : (field.placeholder || 'Select options...')
+                                : (field.placeholder || cms.texts?.selectOptionsPlaceholder || 'Select options...')
                               : typeof val === 'string' && val
                               ? val
-                              : (field.placeholder || 'Select an option...');
+                              : (field.placeholder || cms.texts?.selectOptionPlaceholder || 'Select an option...');
                           return (
                             <View key={field.id}>
                               <FieldLabel label={fieldLabel} colors={colors} />
@@ -2010,10 +2051,10 @@ export default function AstrologerApplyScreen() {
                                     <AppIcon name="cloud_upload" size={22} color={colors.goldAccent} />
                                   </View>
                                   <Text style={{ color: colors.textPrimary, fontSize: 13.5, fontWeight: '700', marginTop: 8 }}>
-                                    {field.placeholder || 'Tap to Upload File / Photo'}
+                                    {field.placeholder || cms.texts?.uploadDropzonePrompt || 'Tap to Upload File / Photo'}
                                   </Text>
                                   <Text style={{ color: colors.textMuted, fontSize: 11.5, marginTop: 2 }}>
-                                    {field.helperText || 'Camera Photo, Gallery Image, or PDF (Max 5MB)'}
+                                    {field.helperText || cms.texts?.uploadDropzoneHint || 'Camera Photo, Gallery Image, or PDF (Max 5MB)'}
                                   </Text>
                                 </Pressable>
                               )}
@@ -2051,6 +2092,132 @@ export default function AstrologerApplyScreen() {
                       })}
                   </View>
                 ))}
+
+              {declarationItems.length > 0 ? (
+                <View
+                  testID="astrologerApply.declarationSection"
+                  style={[
+                    styles.kycBox,
+                    {
+                      marginTop: 20,
+                      backgroundColor: declarationError
+                        ? colors.isLight
+                          ? '#FEF2F2'
+                          : 'rgba(207, 68, 68, 0.12)'
+                        : colors.surfaceVariant,
+                      borderColor: declarationError
+                        ? AppColors.error
+                        : acceptedDeclarations.every(Boolean)
+                        ? AppColors.success
+                        : colors.cardBorder,
+                    },
+                  ]}
+                >
+                  <Text style={{ color: colors.textPrimary, fontSize: 15, fontWeight: '800', marginBottom: 10 }}>
+                    {cms.texts?.declarationTitle || 'Astrologer Declaration & Acceptance'}
+                  </Text>
+
+                  <View style={{ gap: 10 }}>
+                    {declarationItems.map((declText, dIdx) => {
+                      const isChecked = Boolean(acceptedDeclarations[dIdx]);
+                      return (
+                        <Pressable
+                          key={`decl-${dIdx}`}
+                          testID={`astrologerApply.declaration.${dIdx}`}
+                          onPress={() => {
+                            setAcceptedDeclarations((prev) => {
+                              const next = [...prev];
+                              next[dIdx] = !next[dIdx];
+                              if (next.every(Boolean)) {
+                                setDeclarationError(false);
+                              }
+                              return next;
+                            });
+                          }}
+                          style={{
+                            flexDirection: 'row',
+                            alignItems: 'flex-start',
+                            paddingVertical: 4,
+                          }}
+                        >
+                          <View
+                            style={{
+                              width: 20,
+                              height: 20,
+                              borderRadius: 6,
+                              borderWidth: 1.5,
+                              borderColor: isChecked
+                                ? AppColors.primary
+                                : declarationError
+                                ? AppColors.error
+                                : colors.textMuted,
+                              backgroundColor: isChecked ? AppColors.primary : 'transparent',
+                              alignItems: 'center',
+                              justifyContent: 'center',
+                              marginTop: 2,
+                              marginRight: 10,
+                            }}
+                          >
+                            {isChecked ? <AppIcon name="check" size={14} color="#FFFFFF" /> : null}
+                          </View>
+                          <Text
+                            style={{
+                              flex: 1,
+                              color: colors.textPrimary,
+                              ...lh(12.5, 1.45),
+                              fontWeight: isChecked ? '600' : '500',
+                            }}
+                          >
+                            {declText}
+                          </Text>
+                        </Pressable>
+                      );
+                    })}
+                  </View>
+
+                  {!acceptedDeclarations.every(Boolean) ? (
+                    <Text
+                      testID="astrologerApply.declarationError"
+                      style={{
+                        color: declarationError ? AppColors.error : colors.isLight ? '#991B1B' : '#FCA5A5',
+                        fontSize: 12,
+                        fontWeight: declarationError ? '700' : '600',
+                        marginTop: 12,
+                      }}
+                    >
+                      {cms.texts?.declarationErrorText || 'Accept all six declarations to continue'}
+                    </Text>
+                  ) : null}
+                </View>
+              ) : null}
+
+              <Text
+                style={{
+                  color: colors.textMuted,
+                  textAlign: 'center',
+                  marginTop: 14,
+                  marginBottom: 4,
+                  ...lh(11.5, 1.45),
+                }}
+              >
+                {cms.texts?.consentPrefix || "By continuing, you agree to AstroParihar's"}{' '}
+                <Text
+                  testID="astrologerApply.termsLink"
+                  onPress={() => push(AppRoutes.termsScreen)}
+                  style={{ color: colors.goldAccent, fontWeight: '700', textDecorationLine: 'underline' }}
+                >
+                  {cms.texts?.termsLabel || 'Terms of Service'}
+                </Text>{' '}
+                {cms.texts?.consentAnd || 'and'}{' '}
+                <Text
+                  testID="astrologerApply.privacyLink"
+                  onPress={() => push(AppRoutes.privacyPolicyScreen)}
+                  style={{ color: colors.goldAccent, fontWeight: '700', textDecorationLine: 'underline' }}
+                >
+                  {cms.texts?.privacyLabel || 'Privacy Policy'}
+                </Text>
+                .
+              </Text>
 
               <ElevatedButton
                 testID="astrologerApply.step1ContinueBtn"

@@ -16,6 +16,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { StatusBar } from 'expo-status-bar';
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  BackHandler,
   Keyboard,
   KeyboardAvoidingView,
   Linking,
@@ -80,7 +81,7 @@ export default function AstrologerLoginScreen() {
   const cms = useAppScreensCmsStore((s) => s.config.astrologerLogin);
   const countryCodes = cms.countryCodes?.length ? cms.countryCodes : COUNTRY_CODES;
   const portalLanguages = cms.portalLanguages?.length ? cms.portalLanguages : PORTAL_LANGUAGE_OPTIONS;
-  const supportEmail = cms.adminSupportEmail || 'astropariharuk@gmail.com';
+  const supportEmail = cms.adminSupportEmail || 'admin@astroparihar.com';
   const extra = useExtra<{ phone?: string }>();
 
   const [step, setStep] = useState<'phone' | 'otp'>('phone');
@@ -121,6 +122,18 @@ export default function AstrologerLoginScreen() {
       })
       .catch(() => {});
     return () => { active = false; };
+  }, []);
+
+  const handleBackToLogin = () => {
+    go(AppRoutes.signInScreen);
+  };
+
+  useEffect(() => {
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      handleBackToLogin();
+      return true;
+    });
+    return () => sub.remove();
   }, []);
 
   // Countdown timer for OTP resend
@@ -400,7 +413,7 @@ export default function AstrologerLoginScreen() {
       <StatusBar style={colors.isLight ? 'dark' : 'light'} />
       <AppBar
         title={cms.appBarTitle || 'Astrologer Portal'}
-        onBack={pop}
+        onBack={handleBackToLogin}
         testIDPrefix="astrologerLogin.appBar"
         actions={[
           <Pressable
@@ -1105,7 +1118,9 @@ export default function AstrologerLoginScreen() {
                         marginLeft: 6,
                       }}
                     >
-                      {isOtpAutoFilled ? 'OTP auto-filled from SMS' : 'Auto-detecting SMS OTP...'}
+                      {isOtpAutoFilled
+                        ? (cms.otpAutoFilledText || 'OTP auto-filled from SMS')
+                        : (cms.otpListeningText || 'Auto-detecting SMS OTP...')}
                     </Text>
                   </View>
                 )}

@@ -72,6 +72,43 @@ export interface ApplyFormTextsConfig {
   returnHomeLabel: string;
   returnToSignInLabel?: string;
   referencePrefix: string;
+  declarationTitle?: string;
+  declarations?: string[];
+  declarationErrorText?: string;
+  consentPrefix?: string;
+  termsLabel?: string;
+  consentAnd?: string;
+  privacyLabel?: string;
+  aadhaarNumberLabel?: string;
+  aadhaarUploadPrompt?: string;
+  aadhaarUploadHint?: string;
+  panNumberLabel?: string;
+  panUploadPrompt?: string;
+  panUploadHint?: string;
+  kycReadyBadge?: string;
+  mandatoryBadge?: string;
+  optionalBadge?: string;
+  supportingDocTitleLabel?: string;
+  supportingDocTitlePlaceholder?: string;
+  supportingDocCategoryLabel?: string;
+  attachDocumentBtn?: string;
+  attachedDocsHeading?: string;
+  otherSpecLabel?: string;
+  otherSpecPlaceholder?: string;
+  otherLangLabel?: string;
+  otherLangPlaceholder?: string;
+  specialisationsCountSuffix?: string;
+  remedyAreasCountSuffix?: string;
+  languagesCountPrefix?: string;
+  loadingRemediesText?: string;
+  selectOptionPlaceholder?: string;
+  selectOptionsPlaceholder?: string;
+  selectAllApplyHint?: string;
+  doneBtnLabel?: string;
+  uploadDropzonePrompt?: string;
+  uploadDropzoneHint?: string;
+  attachedFileDefault?: string;
+  removeBtnLabel?: string;
 }
 
 export interface AppUpdateCmsConfig {
@@ -951,6 +988,30 @@ export interface AppScreensCmsConfig {
       subtitle: string;
     };
     languageSheetTitle: string;
+    backToHomeBtn?: string;
+    showcaseBadge?: string;
+    showcaseTitle?: string;
+    showcaseSubtitle?: string;
+    showcaseStats?: Array<{ value: string; label: string }>;
+    showcaseSecurityNote?: string;
+    mobileSecurityNote?: string;
+    countrySearchPlaceholder?: string;
+    supportQuestionPrefix?: string;
+    dashboardAccessDisabledLabel?: string;
+    verificationReviewEtaLabel?: string;
+    otpVerifiedBadge?: string;
+    didNotReceiveOtpText?: string;
+    backToPhoneEntryBtn?: string;
+    invalidPhoneTitle?: string;
+    invalidPhoneMessage?: string;
+    notRegisteredFallbackMessage?: string;
+    suspendedFallbackMessage?: string;
+    pendingFallbackMessage?: string;
+    unableToSendTitle?: string;
+    unableToSendFallback?: string;
+    otpIncompleteToast?: string;
+    otpAutoFilledText?: string;
+    otpListeningText?: string;
   };
 
   astrologerApply: {
@@ -992,6 +1053,8 @@ export interface AppScreensCmsConfig {
     blockedDeactivatedTitle: string;
     blockedReturnLoginBtn: string;
     blockedContactSupportBtn: string;
+    blockedSupportEmail?: string;
+    blockedDescription?: string;
     defaultProbationMonths?: number;
     defaultProbationTarget?: number;
     probationDaysLeftSuffix?: string;
@@ -1002,6 +1065,20 @@ export interface AppScreensCmsConfig {
     probationExpiredDesc?: string;
     requestApprovalBtn?: string;
     approvalRequestedBtn?: string;
+    probationTargetMetLabel?: string;
+    probationLockedBadge?: string;
+    probationActiveSubtitle?: string;
+    probationTrialConsultationsLabel?: string;
+    probationCallsSuffix?: string;
+    probationTargetAchievedLabel?: string;
+    probationQualityRatingLabel?: string;
+    probationHighSatisfactionLabel?: string;
+    probationCommitteeReviewLabel?: string;
+    probationPendingSignoffLabel?: string;
+    probationResponseEtaLabel?: string;
+    fullTimeCertifiedBadge?: string;
+    fullTimeRequestSentToast?: string;
+    probationLockedToast?: string;
     welcomePrefix?: string;
     welcomeSubtitle?: string;
     todayEarningsLabel?: string;
@@ -2444,7 +2521,7 @@ export const DEFAULT_APP_SCREENS_CMS: AppScreensCmsConfig = {
     step2SubtitlePrefix: 'Verification code sent to',
     mobileLabel: 'Registered Mobile Number',
     mobilePlaceholder: '98765 43210',
-    adminSupportEmail: 'astropariharuk@gmail.com',
+    adminSupportEmail: 'admin@astroparihar.com',
     countryCodes: [
       { code: '+91', country: 'India', flag: '🇮🇳' },
       { code: '+1', country: 'USA / Canada', flag: '🇺🇸' },
@@ -2492,6 +2569,38 @@ export const DEFAULT_APP_SCREENS_CMS: AppScreensCmsConfig = {
       subtitle: 'OTP Verified Successfully. Entering your Astrologer Portal...',
     },
     languageSheetTitle: 'Select Language',
+    backToHomeBtn: 'Back to Home',
+    showcaseBadge: 'Verified Vedic Platform',
+    showcaseTitle: 'Astrologer Portal',
+    showcaseSubtitle:
+      'Fast, secure passwordless login for verified astrologers. Manage consultations, Kundali charts, and earnings in real time.',
+    showcaseStats: [
+      { value: '500+', label: 'Astrologers' },
+      { value: '4.9★', label: 'App Rating' },
+      { value: '18L+', label: 'Reports' },
+    ],
+    showcaseSecurityNote: 'End-to-end encrypted mobile verification',
+    mobileSecurityNote: 'Must match the mobile number submitted during your onboarding application.',
+    countrySearchPlaceholder: 'Search country...',
+    supportQuestionPrefix: 'Questions regarding your onboarding status? Contact',
+    dashboardAccessDisabledLabel: 'Dashboard access disabled',
+    verificationReviewEtaLabel: 'Verification board reviews within 24-48h',
+    otpVerifiedBadge: 'Astrologer Account Verified',
+    didNotReceiveOtpText: "Didn't receive the SMS?",
+    backToPhoneEntryBtn: '← Back to phone number entry',
+    invalidPhoneTitle: 'Invalid Mobile Number',
+    invalidPhoneMessage: 'Please enter a complete and valid mobile number.',
+    notRegisteredFallbackMessage:
+      'No registered astrologer account was found for this number. Please submit an application to join our verified panel or contact admin.',
+    suspendedFallbackMessage:
+      'Your astrologer dashboard access is currently disabled by the administrator. Please contact admin support.',
+    pendingFallbackMessage:
+      'Your application has been received and is currently under verification. You can access the Astrologer Portal once your onboarding review is completed.',
+    unableToSendTitle: 'Unable to Send Code',
+    unableToSendFallback: 'Failed to dispatch OTP. Please check your connection and try again.',
+    otpIncompleteToast: 'Please enter the complete 4-digit code.',
+    otpAutoFilledText: 'OTP auto-filled from SMS',
+    otpListeningText: 'Auto-detecting SMS OTP...',
   },
 
   astrologerApply: {
@@ -2593,6 +2702,50 @@ export const DEFAULT_APP_SCREENS_CMS: AppScreensCmsConfig = {
       returnHomeLabel: 'Return to Home',
       returnToSignInLabel: 'Return to Astrologer Sign In',
       referencePrefix: 'Application Reference ID',
+      declarationTitle: 'Astrologer Declaration & Acceptance',
+      declarations: [
+        'I confirm that all information and documents submitted by me are genuine and accurate.',
+        'I have read and agree to the Astrologer Terms and Conditions.',
+        'I have read the Privacy Policy and acknowledge the applicable processing of my personal information.',
+        'I agree to comply with the Astrologer Code of Ethics and Remedy Recommendation Standards.',
+        'I understand that joining incentives and performance incentives are subject to eligibility and applicable conditions.',
+        'I understand the intended 24-month association commitment applicable to the joining incentive programme.',
+      ],
+      declarationErrorText: 'Accept all six declarations to continue',
+      consentPrefix: "By continuing, you agree to AstroParihar's",
+      termsLabel: 'Terms of Service',
+      consentAnd: 'and',
+      privacyLabel: 'Privacy Policy',
+      aadhaarNumberLabel: 'Aadhaar Number (12 Digits)',
+      aadhaarUploadPrompt: 'Tap to Upload Aadhaar Card (Front/Back)',
+      aadhaarUploadHint: 'Camera Photo, Gallery Image, or PDF (Max 5MB)',
+      panNumberLabel: 'PAN Card Number (10 Characters)',
+      panUploadPrompt: 'Tap to Upload PAN Card',
+      panUploadHint: 'Camera Photo, Gallery Image, or PDF (Max 5MB)',
+      kycReadyBadge: '✓ KYC Ready',
+      mandatoryBadge: 'Mandatory',
+      optionalBadge: 'Optional',
+      supportingDocTitleLabel: 'Document Title / Certificate Name',
+      supportingDocTitlePlaceholder: 'e.g., Jyotish Acharya Certificate - BHU',
+      supportingDocCategoryLabel: 'Document Category',
+      attachDocumentBtn: '+ Choose File & Attach Document',
+      attachedDocsHeading: 'Attached Supporting Documents',
+      otherSpecLabel: 'Specify Other Specialisation(s)',
+      otherSpecPlaceholder: 'e.g., Graphology, Western Astrology, Ramal Shastra...',
+      otherLangLabel: 'Specify Other Language(s)',
+      otherLangPlaceholder: 'e.g., Odia, Assamese, Maithili...',
+      specialisationsCountSuffix: 'Specialisation(s) Selected',
+      remedyAreasCountSuffix: 'Remedy Area(s) Selected',
+      languagesCountPrefix: 'Language(s):',
+      loadingRemediesText: 'Loading Ashtadigbandhana Remedies...',
+      selectOptionPlaceholder: 'Select an option...',
+      selectOptionsPlaceholder: 'Select options...',
+      selectAllApplyHint: 'SELECT ALL THAT APPLY',
+      doneBtnLabel: 'Done ✓',
+      uploadDropzonePrompt: 'Tap to upload file',
+      uploadDropzoneHint: 'Photo or PDF (Max 5MB)',
+      attachedFileDefault: 'Attached File',
+      removeBtnLabel: 'Remove',
     },
     formSections: [
       {
@@ -2804,6 +2957,9 @@ export const DEFAULT_APP_SCREENS_CMS: AppScreensCmsConfig = {
     blockedDeactivatedTitle: 'Account Deactivated',
     blockedReturnLoginBtn: 'Return to Astrologer Login',
     blockedContactSupportBtn: 'Contact Admin Support',
+    blockedSupportEmail: 'admin@astroparihar.com',
+    blockedDescription:
+      'You have been signed out automatically and your profile is hidden from the customer app and website until reactivated by an administrator.',
     defaultProbationMonths: 3,
     defaultProbationTarget: 25,
     probationDaysLeftSuffix: 'Days Left',
@@ -2815,6 +2971,21 @@ export const DEFAULT_APP_SCREENS_CMS: AppScreensCmsConfig = {
       'Your {months}-month supervised probation period has concluded. Request Full-Time Approval from the Verification Committee to unlock live consultations.',
     requestApprovalBtn: 'Request Full-Time Approval',
     approvalRequestedBtn: '✓ Approval Requested',
+    probationTargetMetLabel: '✓ Audit Target Completed — Ready for Full-Time Review',
+    probationLockedBadge: 'Dashboard Consultation Locked',
+    probationActiveSubtitle:
+      'Your live consultations and client ratings are under active supervised quality audit. Complete {target} trial consultations for Full-Time conversion.',
+    probationTrialConsultationsLabel: 'Trial Consultations',
+    probationCallsSuffix: 'Calls',
+    probationTargetAchievedLabel: 'Audit Target Achieved',
+    probationQualityRatingLabel: 'Probation Quality Rating',
+    probationHighSatisfactionLabel: 'High Client Satisfaction',
+    probationCommitteeReviewLabel: 'Committee Review',
+    probationPendingSignoffLabel: 'Pending Admin Sign-off',
+    probationResponseEtaLabel: 'Response expected in 24-48 hours',
+    fullTimeCertifiedBadge: 'Full-Time Certified',
+    fullTimeRequestSentToast: 'Full-Time Approval request dispatched to the Admin Verification Committee!',
+    probationLockedToast: 'Probation period concluded. Dashboard locked until Admin approves Full-Time status.',
     welcomePrefix: 'Welcome,',
     welcomeSubtitle: 'Toggle your live availability to receive audio & video calls from customers.',
     todayEarningsLabel: "Today's Earnings",

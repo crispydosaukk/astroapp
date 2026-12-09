@@ -37,6 +37,45 @@ export function generateAiSessionId(): string {
 }
 
 /**
+ * Checks whether the current ZegoCloud AppID is missing or known-invalid (e.g. 1951519898).
+ * When true, call screens launch our built-in peer-to-peer WebRTC room directly so Zego's
+ * failing login cannot fire `onLeaveRoom` / `CALL_ENDED` and abort the consultation.
+ */
+let cachedPreferWebRtc: { val: boolean; ts: number } | null = null;
+const KNOWN_INVALID_ZEGO_APP_IDS = new Set(['', '123456789', '1951519898']);
+
+export async function shouldUseDirectWebRtc(): Promise<boolean> {
+  const now = Date.now();
+  if (cachedPreferWebRtc && now - cachedPreferWebRtc.ts < 30_000) {
+    return cachedPreferWebRtc.val;
+  }
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 2500);
+    const res = await fetch(
+      'https://firestore.googleapis.com/v1/projects/astroparihar-85e2d/databases/(default)/documents/settings/general?key=AIzaSyCXZ9S7Th0lpAVLMnZnRlgusCH1dPgF98g',
+      { signal: controller.signal }
+    );
+    clearTimeout(timer);
+    if (res.ok) {
+      const data = await res.json();
+      const rawAppId = String(data?.fields?.zegoAppId?.stringValue || '').trim();
+      const rawSecret = String(data?.fields?.zegoServerSecret?.stringValue || '').trim();
+      const invalid =
+        !rawAppId ||
+        !rawSecret ||
+        rawSecret === 'PLACEHOLDER_SECRET' ||
+        KNOWN_INVALID_ZEGO_APP_IDS.has(rawAppId);
+      cachedPreferWebRtc = { val: invalid, ts: now };
+      return invalid;
+    }
+  } catch {
+    // Offline / timeout fallback -> prefer direct WebRTC instead of hanging on Zego
+  }
+  return true;
+}
+
+/**
  * Live call room identifier resolver - strictly in-app navigation only
  */
 export async function openZegoCallRoom(roomId: string): Promise<boolean> {

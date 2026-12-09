@@ -139,13 +139,24 @@ export function buildWebRtcCallHtml(params: {
 
       var pc = null;
       var localStream = null;
+      var remoteStream = null;
       var pollTimer = null;
+      var keepAliveTimer = null;
+      var disconnectedTimer = null;
+      var wakeLockSentinel = null;
+      var audioKeepAliveCtx = null;
+      var dataChannel = null;
       var stopped = false;
+      var ending = false;
       var micMuted = false;
       var camOff = !IS_VIDEO;
       var facingMode = 'user';
       var offerEpoch = 0;
       var answeredEpoch = 0;
+      var appliedAnswerEpoch = 0;
+      var lastRestartReqAt = 0;
+      var isRestartingIce = false;
+      var iceRestartCount = 0;
       var seenCands = {};
       var pendingIce = [];
 
@@ -154,9 +165,55 @@ export function buildWebRtcCallHtml(params: {
         errBox.style.display = 'block';
       }
 
+      async function acquireWakeLock() {
+        try {
+          if (navigator.wakeLock && navigator.wakeLock.request && !wakeLockSentinel) {
+            wakeLockSentinel = await navigator.wakeLock.request('screen');
+            wakeLockSentinel.addEventListener && wakeLockSentinel.addEventListener('release', function() {
+              wakeLockSentinel = null;
+            });
+          }
+        } catch (e) {}
+      }
+
+      function startAudioContextKeepAlive() {
+        try {
+          var Ctx = window.AudioContext || window.webkitAudioContext;
+          if (!Ctx || audioKeepAliveCtx) return;
+          audioKeepAliveCtx = new Ctx();
+          var osc = audioKeepAliveCtx.createOscillator();
+          var gain = audioKeepAliveCtx.createGain();
+          gain.gain.value = 0.00001;
+          osc.frequency.value = 30;
+          osc.connect(gain);
+          gain.connect(audioKeepAliveCtx.destination);
+          osc.start();
+          if (audioKeepAliveCtx.state === 'suspended' && audioKeepAliveCtx.resume) {
+            audioKeepAliveCtx.resume().catch(function(){});
+          }
+        } catch (e) {}
+      }
+
       function stopAll() {
         stopped = true;
         if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
+        if (keepAliveTimer) { clearInterval(keepAliveTimer); keepAliveTimer = null; }
+        if (disconnectedTimer) { clearTimeout(disconnectedTimer); disconnectedTimer = null; }
+        try {
+          if (wakeLockSentinel && wakeLockSentinel.release) {
+            wakeLockSentinel.release().catch(function(){});
+            wakeLockSentinel = null;
+          }
+        } catch (e) {}
+        try {
+          if (audioKeepAliveCtx && audioKeepAliveCtx.close) {
+            audioKeepAliveCtx.close().catch(function(){});
+            audioKeepAliveCtx = null;
+          }
+        } catch (e) {}
+        try {
+          if (dataChannel) { dataChannel.close(); dataChannel = null; }
+        } catch (e) {}
         try {
           if (localStream) {
             localStream.getTracks().forEach(function(t) { t.stop(); });
@@ -173,15 +230,6 @@ export function buildWebRtcCallHtml(params: {
         } catch (e) {}
       }
 
-      window.__apStopCallAudio = stopAll;
-      window.addEventListener('pagehide', stopAll);
-      window.addEventListener('beforeunload', stopAll);
-      document.addEventListener('visibilitychange', function() {
-        if (document.hidden && ROLE === 'customer') {
-          // keep audio running if OS allows during active call unless host explicitly stops via __apStopCallAudio
-        }
-      });
-
       function roomUrl() {
         return FS_BASE + '/webrtc_rooms/' + encodeURIComponent(ROOM_ID) + '?key=' + FS_KEY;
       }
@@ -192,6 +240,54 @@ export function buildWebRtcCallHtml(params: {
 
       function parseStr(v) { return v && v.stringValue !== undefined ? v.stringValue : ''; }
       function parseIntVal(v) { return v && (v.integerValue !== undefined || v.doubleValue !== undefined) ? Number(v.integerValue !== undefined ? v.integerValue : v.doubleValue) : 0; }
+
+      function sendEndedSignalToRoom() {
+        if (!ROOM_ID) return;
+        try {
+          fetch(
+            FS_BASE + '/webrtc_rooms/' + encodeURIComponent(ROOM_ID) + '?updateMask.fieldPaths=status&updateMask.fieldPaths=endedBy&updateMask.fieldPaths=endedAt&key=' + FS_KEY,
+            {
+              method: 'PATCH',
+              headers: { 'Content-Type': 'application/json' },
+              keepalive: true,
+              body: JSON.stringify({
+                fields: {
+                  status: { stringValue: 'ended' },
+                  endedBy: { stringValue: ROLE },
+                  endedAt: { stringValue: new Date().toISOString() }
+                }
+              })
+            }
+          ).catch(function(){});
+        } catch (e) {}
+      }
+
+      function handlePeerEnded(endedBy) {
+        if (ending || stopped) return;
+        ending = true;
+        var who = endedBy === 'customer' ? 'Customer' : endedBy === 'astrologer' ? 'Astrologer' : 'Other participant';
+        statusTitle.textContent = 'Call ended by ' + who;
+        statusWrap.style.display = 'block';
+        stopAll();
+        try {
+          window.ReactNativeWebView && window.ReactNativeWebView.postMessage(JSON.stringify({
+            type: 'PEER_ENDED',
+            endedBy: endedBy || (ROLE === 'customer' ? 'astrologer' : 'customer')
+          }));
+        } catch (e) {}
+      }
+
+      window.__apStopCallAudio = stopAll;
+      window.addEventListener('pagehide', stopAll);
+      window.addEventListener('beforeunload', stopAll);
+      document.addEventListener('visibilitychange', function() {
+        if (!document.hidden && !stopped) {
+          acquireWakeLock();
+          if (audioKeepAliveCtx && audioKeepAliveCtx.state === 'suspended' && audioKeepAliveCtx.resume) {
+            audioKeepAliveCtx.resume().catch(function(){});
+          }
+        }
+      });
 
       function flushIce() {
         if (!pc || !pc.remoteDescription) return;
@@ -245,48 +341,215 @@ export function buildWebRtcCallHtml(params: {
           }).catch(function(){});
       }
 
-      async function boot() {
+      async function fetchDynamicIceServers() {
+        var base = [
+          { urls: 'stun:stun.l.google.com:19302' },
+          { urls: 'stun:stun1.l.google.com:19302' },
+          { urls: 'stun:stun2.l.google.com:19302' },
+          { urls: 'stun:stun3.l.google.com:19302' },
+          { urls: 'stun:stun4.l.google.com:19302' },
+          { urls: 'stun:stun.cloudflare.com:3478' }
+        ];
         try {
-          try {
-            localStream = await navigator.mediaDevices.getUserMedia({
-              audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
-              video: IS_VIDEO ? { facingMode: facingMode } : false
-            });
-          } catch (e) {
-            if (IS_VIDEO) {
-              localStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
-              camOff = true;
-            } else {
-              throw e;
+          var ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+          var t = ctrl ? setTimeout(function() { ctrl.abort(); }, 1500) : null;
+          var res = await fetch(FS_BASE + '/settings/general?key=' + FS_KEY, ctrl ? { signal: ctrl.signal } : undefined);
+          if (t) clearTimeout(t);
+          if (res && res.ok) {
+            var json = await res.json();
+            var rawIce = json && json.fields && json.fields.webrtcIceServers && json.fields.webrtcIceServers.stringValue;
+            if (rawIce) {
+              var parsed = JSON.parse(rawIce);
+              if (Array.isArray(parsed) && parsed.length > 0) {
+                return base.concat(parsed);
+              }
             }
           }
-          if (stopped) { stopAll(); return; }
+        } catch (e) {}
+        return base;
+      }
 
-          if (IS_VIDEO && !camOff) {
+      async function performCustomerIceRestart() {
+        if (stopped || ending || !pc || ROLE !== 'customer' || isRestartingIce || iceRestartCount >= 6) return;
+        isRestartingIce = true;
+        iceRestartCount += 1;
+        try {
+          var nextEpoch = Date.now();
+          if (nextEpoch <= offerEpoch) nextEpoch = offerEpoch + 1;
+          offerEpoch = nextEpoch;
+          pendingIce = [];
+          var offer = await pc.createOffer({
+            offerToReceiveAudio: true,
+            offerToReceiveVideo: IS_VIDEO,
+            iceRestart: true
+          });
+          await pc.setLocalDescription(offer);
+          await fetch(roomUrl(), {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              fields: {
+                roomID: { stringValue: ROOM_ID },
+                epoch: { integerValue: String(offerEpoch) },
+                customerName: { stringValue: USER_NAME },
+                status: { stringValue: 'active' },
+                offer: {
+                  mapValue: {
+                    fields: {
+                      type: { stringValue: offer.type },
+                      sdp: { stringValue: offer.sdp },
+                      epoch: { integerValue: String(offerEpoch) }
+                    }
+                  }
+                },
+                answer: { nullValue: null }
+              }
+            })
+          });
+        } catch (e) {
+          isRestartingIce = false;
+        }
+      }
+
+      function requestIceRestart() {
+        if (stopped || ending || !pc) return;
+        if (ROLE === 'customer') {
+          performCustomerIceRestart();
+          return;
+        }
+        // Astrologer asks Customer offerer cleanly over DataChannel and Firestore
+        try {
+          if (dataChannel && dataChannel.readyState === 'open') {
+            dataChannel.send(JSON.stringify({ t: 'NEED_ICE_RESTART', ts: Date.now() }));
+          }
+        } catch (e) {}
+        try {
+          fetch(
+            FS_BASE + '/webrtc_rooms/' + encodeURIComponent(ROOM_ID) + '?updateMask.fieldPaths=restartRequestedAt&key=' + FS_KEY,
+            {
+              method: 'PATCH',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                fields: {
+                  restartRequestedAt: { integerValue: String(Date.now()) }
+                }
+              })
+            }
+          ).catch(function(){});
+        } catch (e) {}
+      }
+
+      function attachDataChannel(ch) {
+        if (!ch) return;
+        dataChannel = ch;
+        ch.onopen = function() {
+          if (keepAliveTimer) clearInterval(keepAliveTimer);
+          keepAliveTimer = setInterval(function() {
+            if (stopped || ending) return;
+            try {
+              if (dataChannel && dataChannel.readyState === 'open') {
+                dataChannel.send(JSON.stringify({ t: 'ping', ts: Date.now() }));
+              }
+            } catch (e) {}
+          }, 4000);
+        };
+        ch.onmessage = function(ev) {
+          try {
+            var msg = JSON.parse(ev.data || '{}');
+            if (msg.t === 'CALL_ENDED') {
+              handlePeerEnded(msg.endedBy);
+            } else if (msg.t === 'NEED_ICE_RESTART' && ROLE === 'customer') {
+              performCustomerIceRestart();
+            }
+          } catch (e) {}
+        };
+      }
+
+      async function getMediaWithFallback() {
+        statusTitle.textContent = 'Requesting camera & microphone...';
+        if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+          throw new Error('WebRTC mediaDevices unavailable in this browser');
+        }
+        function raceTimeout(promise, ms) {
+          return Promise.race([
+            promise,
+            new Promise(function(_, reject) {
+              setTimeout(function() { reject(new Error('Camera/Mic timed out')); }, ms);
+            })
+          ]);
+        }
+        try {
+          return await raceTimeout(
+            navigator.mediaDevices.getUserMedia({
+              audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+              video: IS_VIDEO ? { facingMode: facingMode } : false
+            }),
+            5000
+          );
+        } catch (firstErr) {
+          if (IS_VIDEO) {
+            camOff = true;
+            statusTitle.textContent = 'Camera busy — connecting audio...';
+            return await raceTimeout(
+              navigator.mediaDevices.getUserMedia({ audio: true, video: false }),
+              4000
+            );
+          }
+          throw firstErr;
+        }
+      }
+
+      async function boot() {
+        try {
+          if (typeof RTCPeerConnection === 'undefined') {
+            throw new Error('RTCPeerConnection is not supported');
+          }
+          acquireWakeLock();
+          localStream = await getMediaWithFallback();
+          if (stopped) { stopAll(); return; }
+          startAudioContextKeepAlive();
+
+          var hasVideoTrack = localStream.getVideoTracks && localStream.getVideoTracks().length > 0;
+          if (IS_VIDEO && hasVideoTrack && !camOff) {
             localVideo.srcObject = localStream;
             localVideo.style.display = 'block';
             camBtn.style.display = 'flex';
             flipBtn.style.display = 'flex';
           }
 
+          var iceServers = await fetchDynamicIceServers();
+          if (stopped) { stopAll(); return; }
+
           pc = new RTCPeerConnection({
-            iceServers: [
-              { urls: 'stun:stun.l.google.com:19302' },
-              { urls: 'stun:stun1.l.google.com:19302' },
-              { urls: 'stun:stun2.l.google.com:19302' }
-            ]
+            iceServers: iceServers,
+            iceCandidatePoolSize: 4,
+            bundlePolicy: 'max-bundle',
+            rtcpMuxPolicy: 'require'
           });
+
+          if (ROLE === 'customer') {
+            attachDataChannel(pc.createDataChannel('keepalive', { ordered: true }));
+          } else {
+            pc.ondatachannel = function(ev) {
+              if (ev && ev.channel) attachDataChannel(ev.channel);
+            };
+          }
 
           localStream.getTracks().forEach(function(t) { pc.addTrack(t, localStream); });
 
-          var remoteStream = new MediaStream();
+          remoteStream = new MediaStream();
           pc.ontrack = function(ev) {
+            var addUnique = function(t) {
+              if (!t) return;
+              var exists = remoteStream.getTracks().some(function(rt) { return rt.id === t.id; });
+              if (!exists) remoteStream.addTrack(t);
+            };
             if (ev.streams && ev.streams.length) {
               ev.streams.forEach(function(s) {
-                s.getTracks().forEach(function(t) { remoteStream.addTrack(t); });
+                s.getTracks().forEach(addUnique);
               });
             } else if (ev.track) {
-              remoteStream.addTrack(ev.track);
+              addUnique(ev.track);
             }
             remoteAudio.srcObject = remoteStream;
             remoteAudio.play && remoteAudio.play().catch(function(){});
@@ -300,14 +563,41 @@ export function buildWebRtcCallHtml(params: {
             }
           };
 
-          pc.oniceconnectionstatechange = function() {
-            var st = pc.iceConnectionState;
+          function handleStateChange(st) {
+            if (stopped || ending) return;
             if (st === 'connected' || st === 'completed') {
+              if (disconnectedTimer) { clearTimeout(disconnectedTimer); disconnectedTimer = null; }
+              isRestartingIce = false;
+              iceRestartCount = 0;
               if (IS_VIDEO) statusWrap.style.display = 'none';
               else statusTitle.textContent = 'Connected';
-            } else if (st === 'disconnected' || st === 'failed') {
+            } else if (st === 'disconnected') {
+              if (!disconnectedTimer) {
+                disconnectedTimer = setTimeout(function() {
+                  disconnectedTimer = null;
+                  if (stopped || ending || !pc) return;
+                  var curIce = pc.iceConnectionState;
+                  if (curIce === 'disconnected' || curIce === 'failed') {
+                    statusTitle.textContent = 'Reconnecting stream...';
+                    statusWrap.style.display = 'block';
+                    requestIceRestart();
+                  }
+                }, 3500);
+              }
+            } else if (st === 'failed') {
+              if (disconnectedTimer) { clearTimeout(disconnectedTimer); disconnectedTimer = null; }
               statusTitle.textContent = 'Reconnecting stream...';
               statusWrap.style.display = 'block';
+              requestIceRestart();
+            }
+          }
+
+          pc.oniceconnectionstatechange = function() {
+            if (pc) handleStateChange(pc.iceConnectionState);
+          };
+          pc.onconnectionstatechange = function() {
+            if (pc && (pc.connectionState === 'connected' || pc.connectionState === 'failed')) {
+              handleStateChange(pc.connectionState);
             }
           };
 
@@ -329,6 +619,7 @@ export function buildWebRtcCallHtml(params: {
                   roomID: { stringValue: ROOM_ID },
                   epoch: { integerValue: String(offerEpoch) },
                   customerName: { stringValue: USER_NAME },
+                  status: { stringValue: 'active' },
                   offer: {
                     mapValue: {
                       fields: {
@@ -344,40 +635,65 @@ export function buildWebRtcCallHtml(params: {
             });
 
             pollTimer = setInterval(function() {
-              if (stopped) return;
-              if (!pc.currentRemoteDescription) {
-                fetch(roomUrl())
-                  .then(function(r) { return r.ok ? r.json() : null; })
-                  .then(async function(doc) {
-                    var ansFields = doc && doc.fields && doc.fields.answer && doc.fields.answer.mapValue && doc.fields.answer.mapValue.fields;
-                    if (!ansFields || pc.currentRemoteDescription) return;
-                    var ansEpoch = parseIntVal(ansFields.epoch);
-                    if (ansEpoch && ansEpoch !== offerEpoch) return;
-                    var sdp = parseStr(ansFields.sdp);
-                    var typ = parseStr(ansFields.type) || 'answer';
-                    if (!sdp) return;
-                    await pc.setRemoteDescription(new RTCSessionDescription({ type: typ, sdp: sdp }));
-                    flushIce();
-                  }).catch(function(){});
-              }
-              pollCandidates('answerCandidates');
-            }, 1000);
-          } else {
-            statusTitle.textContent = 'Joining live customer stream...';
-            pollTimer = setInterval(function() {
-              if (stopped) return;
+              if (stopped || ending) return;
               fetch(roomUrl())
                 .then(function(r) { return r.ok ? r.json() : null; })
                 .then(async function(doc) {
-                  var offFields = doc && doc.fields && doc.fields.offer && doc.fields.offer.mapValue && doc.fields.offer.mapValue.fields;
+                  if (!doc || !doc.fields || stopped || ending) return;
+                  var roomSt = parseStr(doc.fields.status);
+                  if (roomSt === 'ended') {
+                    var whoEnded = parseStr(doc.fields.endedBy);
+                    if (!whoEnded || whoEnded !== ROLE) {
+                      handlePeerEnded(whoEnded);
+                      return;
+                    }
+                  }
+                  var reqRestartAt = parseIntVal(doc.fields.restartRequestedAt);
+                  if (reqRestartAt && reqRestartAt > lastRestartReqAt) {
+                    lastRestartReqAt = reqRestartAt;
+                    performCustomerIceRestart();
+                    return;
+                  }
+                  var ansFields = doc.fields.answer && doc.fields.answer.mapValue && doc.fields.answer.mapValue.fields;
+                  if (!ansFields) return;
+                  var ansEpoch = parseIntVal(ansFields.epoch) || offerEpoch;
+                  if (ansEpoch !== offerEpoch || appliedAnswerEpoch === ansEpoch) return;
+                  var sdp = parseStr(ansFields.sdp);
+                  var typ = parseStr(ansFields.type) || 'answer';
+                  if (!sdp) return;
+                  appliedAnswerEpoch = ansEpoch;
+                  isRestartingIce = false;
+                  await pc.setRemoteDescription(new RTCSessionDescription({ type: typ, sdp: sdp }));
+                  flushIce();
+                }).catch(function(){});
+              pollCandidates('answerCandidates');
+            }, 1200);
+          } else {
+            statusTitle.textContent = 'Joining live customer stream...';
+            pollTimer = setInterval(function() {
+              if (stopped || ending) return;
+              fetch(roomUrl())
+                .then(function(r) { return r.ok ? r.json() : null; })
+                .then(async function(doc) {
+                  if (!doc || !doc.fields || stopped || ending) return;
+                  var roomSt = parseStr(doc.fields.status);
+                  if (roomSt === 'ended') {
+                    var whoEnded = parseStr(doc.fields.endedBy);
+                    if (!whoEnded || whoEnded !== ROLE) {
+                      handlePeerEnded(whoEnded);
+                      return;
+                    }
+                  }
+                  var offFields = doc.fields.offer && doc.fields.offer.mapValue && doc.fields.offer.mapValue.fields;
                   if (!offFields) return;
                   var ep = parseIntVal(offFields.epoch) || parseIntVal(doc.fields.epoch);
-                  if (answeredEpoch && ep === answeredEpoch) return;
+                  if (answeredEpoch && ep <= answeredEpoch) return;
                   var sdp = parseStr(offFields.sdp);
                   var typ = parseStr(offFields.type) || 'offer';
                   if (!sdp) return;
                   answeredEpoch = ep || 1;
                   offerEpoch = answeredEpoch;
+                  pendingIce = [];
                   await pc.setRemoteDescription(new RTCSessionDescription({ type: typ, sdp: sdp }));
                   var answer = await pc.createAnswer();
                   await pc.setLocalDescription(answer);
@@ -405,9 +721,10 @@ export function buildWebRtcCallHtml(params: {
                   flushIce();
                 }).catch(function(){});
               pollCandidates('offerCandidates');
-            }, 1000);
+            }, 1200);
           }
         } catch (err) {
+          statusTitle.textContent = 'Unable to access microphone/camera';
           showErr((err && err.message) || 'Camera/Microphone access failed');
         }
       }
@@ -444,9 +761,17 @@ export function buildWebRtcCallHtml(params: {
       });
 
       endBtn.addEventListener('click', function() {
+        if (ending) return;
+        ending = true;
+        try {
+          if (dataChannel && dataChannel.readyState === 'open') {
+            dataChannel.send(JSON.stringify({ t: 'CALL_ENDED', endedBy: ROLE }));
+          }
+        } catch (e) {}
+        sendEndedSignalToRoom();
         stopAll();
         try {
-          window.ReactNativeWebView && window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'CALL_ENDED' }));
+          window.ReactNativeWebView && window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'CALL_ENDED', endedBy: ROLE }));
         } catch (e) {}
       });
 

@@ -47,8 +47,9 @@ import { AppRoutes, go, push, useExtra } from '@/navigation/routes';
 import { submitConsultationReview } from '@/services/reviewService';
 import { fetchAiAstrologers } from '@/services/homeDataService';
 import { deductWalletBalance, getWalletBalance, notifyBalance, subscribeWallet } from '@/services/walletService';
-import { generateZegoRoomId } from '@/services/zegoService';
+import { generateZegoRoomId, shouldUseDirectWebRtc } from '@/services/zegoService';
 import { buildWebRtcCallHtml, ZEGO_ERROR_DETECTOR_JS } from '@/services/webrtcCallHtml';
+import { setCallKeepAlive } from '@/services/callKeepAlive';
 import { useCurrencyStore } from '@/services/currencyStore';
 import {
   createConsultationBooking,
@@ -73,9 +74,16 @@ import { requestCallMediaPermissions } from '@/utils/mediaPermissions';
 type Astro = { id?: string; name: string; title?: string; imageUrl: string; semanticLabel?: string; price?: number; isAi?: boolean;[k: string]: unknown };
 type Msg = { text: string; isSystem: boolean; isUser?: boolean; time: string };
 
+function normSpeechWord(w: string): string {
+  return w
+    .toLowerCase()
+    .replace(/^[.,?!।|'"`~:;()\-]+|[.,?!।|'"`~:;()\-]+$/g, '')
+    .trim();
+}
+
 function deduplicateTranscript(text: string): string {
   if (!text) return '';
-  let words = text.trim().split(/\s+/);
+  const words = text.trim().split(/\s+/).filter(Boolean);
   if (words.length <= 1) return text.trim();
 
   // Step 1: Clean progressive hypothesis restarts (when speech recognizer restarts sentence with more words)
@@ -84,15 +92,16 @@ function deduplicateTranscript(text: string): string {
     while (changed) {
       changed = false;
       for (let i = 0; i < words.length - minWords; i++) {
-        const needle = words.slice(i, i + minWords).join(' ').toLowerCase();
+        const needle = words.slice(i, i + minWords).map(normSpeechWord).join(' ');
+        if (!needle) continue;
         for (let j = i + minWords; j <= words.length - minWords; j++) {
-          const candidate = words.slice(j, j + minWords).join(' ').toLowerCase();
+          const candidate = words.slice(j, j + minWords).map(normSpeechWord).join(' ');
           if (needle === candidate) {
             let matchLen = 0;
             while (
               i + matchLen < j &&
               j + matchLen < words.length &&
-              words[i + matchLen].toLowerCase() === words[j + matchLen].toLowerCase()
+              normSpeechWord(words[i + matchLen]) === normSpeechWord(words[j + matchLen])
             ) {
               matchLen++;
             }
@@ -108,7 +117,7 @@ function deduplicateTranscript(text: string): string {
     }
   }
 
-  // Step 2: Clean consecutive duplicate phrase blocks and single repeated words
+  // Step 2: Clean consecutive duplicate phrase blocks and repeated single words (ignoring punctuation differences)
   const out: string[] = [];
   let i = 0;
   while (i < words.length) {
@@ -116,9 +125,9 @@ function deduplicateTranscript(text: string): string {
     const maxLen = Math.min(20, Math.floor((words.length - i) / 2));
     for (let len = maxLen; len >= 1; len--) {
       if (i + 2 * len <= words.length) {
-        const p1 = words.slice(i, i + len).join(' ').toLowerCase();
-        const p2 = words.slice(i + len, i + 2 * len).join(' ').toLowerCase();
-        if (p1 === p2) {
+        const p1 = words.slice(i, i + len).map(normSpeechWord).join(' ');
+        const p2 = words.slice(i + len, i + 2 * len).map(normSpeechWord).join(' ');
+        if (p1 && p1 === p2) {
           matchedLen = len;
           break;
         }
@@ -129,14 +138,24 @@ function deduplicateTranscript(text: string): string {
         out.push(words[i + k]);
       }
       i += 2 * matchedLen;
+      // Consume any additional contiguous repeats (e.g. "Hello Hello Hello")
+      while (i + matchedLen <= words.length) {
+        const prevBlock = out.slice(out.length - matchedLen).map(normSpeechWord).join(' ');
+        const nextBlock = words.slice(i, i + matchedLen).map(normSpeechWord).join(' ');
+        if (prevBlock && prevBlock === nextBlock) {
+          i += matchedLen;
+        } else {
+          break;
+        }
+      }
     } else {
       let isTrailingDup = false;
       const checkMax = Math.min(20, out.length);
       for (let tLen = checkMax; tLen >= 1; tLen--) {
         if (i + tLen <= words.length) {
-          const prevTail = out.slice(out.length - tLen).join(' ').toLowerCase();
-          const currHead = words.slice(i, i + tLen).join(' ').toLowerCase();
-          if (prevTail === currHead) {
+          const prevTail = out.slice(out.length - tLen).map(normSpeechWord).join(' ');
+          const currHead = words.slice(i, i + tLen).map(normSpeechWord).join(' ');
+          if (prevTail && prevTail === currHead) {
             isTrailingDup = true;
             i += tLen;
             break;
@@ -159,10 +178,27 @@ const SPEECH_RECOGNITION_HTML = `
 <body>
 <script>
   var rec = null;
+  var recSessionSeq = 0;
+  var lastPostedText = '';
+
+  function normWord(w) {
+    return String(w || '')
+      .toLowerCase()
+      .replace(/^[.,?!।|'"\`~:;()\\-]+|[.,?!।|'"\`~:;()\\-]+$/g, '')
+      .trim();
+  }
+
+  function normSentence(s) {
+    return String(s || '')
+      .toLowerCase()
+      .replace(/[.,?!।|'"\`~:;()\\-]+/g, ' ')
+      .replace(/\\s+/g, ' ')
+      .trim();
+  }
 
   function cleanDedup(text) {
     if (!text) return '';
-    var words = text.trim().split(/\\s+/);
+    var words = text.trim().split(/\\s+/).filter(Boolean);
     if (words.length <= 1) return text.trim();
 
     // Step 1: Clean progressive hypothesis restarts
@@ -171,15 +207,16 @@ const SPEECH_RECOGNITION_HTML = `
       while (changed) {
         changed = false;
         for (var i = 0; i < words.length - minWords; i++) {
-          var needle = words.slice(i, i + minWords).join(' ').toLowerCase();
+          var needle = words.slice(i, i + minWords).map(normWord).join(' ');
+          if (!needle) continue;
           for (var j = i + minWords; j <= words.length - minWords; j++) {
-            var candidate = words.slice(j, j + minWords).join(' ').toLowerCase();
+            var candidate = words.slice(j, j + minWords).map(normWord).join(' ');
             if (needle === candidate) {
               var matchLen = 0;
               while (
                 i + matchLen < j &&
                 j + matchLen < words.length &&
-                words[i + matchLen].toLowerCase() === words[j + matchLen].toLowerCase()
+                normWord(words[i + matchLen]) === normWord(words[j + matchLen])
               ) {
                 matchLen++;
               }
@@ -195,7 +232,7 @@ const SPEECH_RECOGNITION_HTML = `
       }
     }
 
-    // Step 2: Clean consecutive duplicate phrase blocks
+    // Step 2: Clean consecutive duplicate phrase blocks and repeated words (even 3x repeats)
     var out = [];
     var k = 0;
     while (k < words.length) {
@@ -203,9 +240,9 @@ const SPEECH_RECOGNITION_HTML = `
       var maxLen = Math.min(20, Math.floor((words.length - k) / 2));
       for (var len = maxLen; len >= 1; len--) {
         if (k + 2 * len <= words.length) {
-          var p1 = words.slice(k, k + len).join(' ').toLowerCase();
-          var p2 = words.slice(k + len, k + 2 * len).join(' ').toLowerCase();
-          if (p1 === p2) {
+          var p1 = words.slice(k, k + len).map(normWord).join(' ');
+          var p2 = words.slice(k + len, k + 2 * len).map(normWord).join(' ');
+          if (p1 && p1 === p2) {
             matchedLen = len;
             break;
           }
@@ -216,14 +253,23 @@ const SPEECH_RECOGNITION_HTML = `
           out.push(words[k + m]);
         }
         k += 2 * matchedLen;
+        while (k + matchedLen <= words.length) {
+          var prevBlock = out.slice(out.length - matchedLen).map(normWord).join(' ');
+          var nextBlock = words.slice(k, k + matchedLen).map(normWord).join(' ');
+          if (prevBlock && prevBlock === nextBlock) {
+            k += matchedLen;
+          } else {
+            break;
+          }
+        }
       } else {
         var isTrailingDup = false;
         var checkMax = Math.min(20, out.length);
         for (var tLen = checkMax; tLen >= 1; tLen--) {
           if (k + tLen <= words.length) {
-            var prevTail = out.slice(out.length - tLen).join(' ').toLowerCase();
-            var currHead = words.slice(k, k + tLen).join(' ').toLowerCase();
-            if (prevTail === currHead) {
+            var prevTail = out.slice(out.length - tLen).map(normWord).join(' ');
+            var currHead = words.slice(k, k + tLen).map(normWord).join(' ');
+            if (prevTail && prevTail === currHead) {
               isTrailingDup = true;
               k += tLen;
               break;
@@ -239,6 +285,49 @@ const SPEECH_RECOGNITION_HTML = `
     return out.join(' ');
   }
 
+  function mergeCleanSegment(baseText, nextText) {
+    var baseTrim = String(baseText || '').trim();
+    var nextTrim = String(nextText || '').trim();
+    if (!nextTrim) return baseTrim;
+    if (!baseTrim) return nextTrim;
+    var normB = normSentence(baseTrim);
+    var normN = normSentence(nextTrim);
+    if (!normN || normB === normN || normB.indexOf(normN) !== -1) {
+      return baseTrim;
+    }
+    if (normN.indexOf(normB) === 0 || normN.indexOf(normB) !== -1) {
+      return nextTrim;
+    }
+    var bWords = baseTrim.split(/\\s+/);
+    var nWords = nextTrim.split(/\\s+/);
+    var maxOv = Math.min(bWords.length, nWords.length);
+    var ovCount = 0;
+    for (var ov = maxOv; ov > 0; ov--) {
+      var bEnd = bWords.slice(bWords.length - ov).map(normWord).join(' ');
+      var nStart = nWords.slice(0, ov).map(normWord).join(' ');
+      if (bEnd && bEnd === nStart) {
+        ovCount = ov;
+        break;
+      }
+    }
+    if (ovCount > 0) {
+      var remainder = nWords.slice(ovCount).join(' ').trim();
+      return remainder ? baseTrim + ' ' + remainder : baseTrim;
+    }
+    return baseTrim + ' ' + nextTrim;
+  }
+
+  function detachRec(instance) {
+    if (!instance) return;
+    try {
+      instance.onstart = null;
+      instance.onresult = null;
+      instance.onerror = null;
+      instance.onend = null;
+      instance.abort();
+    } catch (e) {}
+  }
+
   function startListening(lang) {
     try {
       var SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
@@ -246,9 +335,11 @@ const SPEECH_RECOGNITION_HTML = `
         window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'UNSUPPORTED' }));
         return;
       }
-      if (rec) {
-        try { rec.abort(); } catch(e){}
-      }
+      detachRec(rec);
+      rec = null;
+      var mySeq = ++recSessionSeq;
+      lastPostedText = '';
+
       rec = new SpeechRec();
       rec.lang = lang || 'en-IN';
       rec.continuous = true;
@@ -256,11 +347,14 @@ const SPEECH_RECOGNITION_HTML = `
       rec.maxAlternatives = 1;
 
       rec.onstart = function() {
+        if (mySeq !== recSessionSeq) return;
         window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'STARTED' }));
       };
 
       rec.onresult = function(event) {
+        if (mySeq !== recSessionSeq) return;
         var finals = [];
+        var seenFinals = {};
         var latestInterim = '';
 
         for (var i = 0; i < event.results.length; ++i) {
@@ -270,89 +364,39 @@ const SPEECH_RECOGNITION_HTML = `
           if (!t) continue;
 
           if (item.isFinal) {
+            var nt = normSentence(t);
+            if (!nt || seenFinals[nt]) continue;
+            seenFinals[nt] = true;
             finals.push(t);
           } else {
-            // Non-final items are progressive hypotheses; keep only the latest hypothesis
             latestInterim = t;
           }
         }
 
         var finalCombined = '';
         for (var f = 0; f < finals.length; f++) {
-          var fText = finals[f];
-          if (!finalCombined) {
-            finalCombined = fText;
-          } else {
-            if (fText.toLowerCase().indexOf(finalCombined.toLowerCase()) === 0) {
-              finalCombined = fText;
-            } else if (finalCombined.toLowerCase().indexOf(fText.toLowerCase()) !== -1) {
-              // already included
-            } else {
-              var fcWords = finalCombined.split(/\\s+/);
-              var ftWords = fText.split(/\\s+/);
-              var maxOv = Math.min(fcWords.length, ftWords.length);
-              var ovCount = 0;
-              for (var ov = maxOv; ov > 0; ov--) {
-                var fcEnd = fcWords.slice(fcWords.length - ov).join(' ').toLowerCase();
-                var ftStart = ftWords.slice(0, ov).join(' ').toLowerCase();
-                if (fcEnd === ftStart) {
-                  ovCount = ov;
-                  break;
-                }
-              }
-              if (ovCount > 0) {
-                finalCombined = finalCombined + ' ' + ftWords.slice(ovCount).join(' ');
-              } else {
-                finalCombined = finalCombined + ' ' + fText;
-              }
-            }
-          }
+          finalCombined = mergeCleanSegment(finalCombined, finals[f]);
         }
 
-        var combined = '';
-        if (!finalCombined) {
-          combined = latestInterim;
-        } else if (!latestInterim) {
-          combined = finalCombined;
-        } else {
-          if (latestInterim.toLowerCase().indexOf(finalCombined.toLowerCase()) === 0) {
-            combined = latestInterim;
-          } else if (finalCombined.toLowerCase().indexOf(latestInterim.toLowerCase()) !== -1) {
-            combined = finalCombined;
-          } else {
-            var fcWords2 = finalCombined.split(/\\s+/);
-            var liWords = latestInterim.split(/\\s+/);
-            var maxOv2 = Math.min(fcWords2.length, liWords.length);
-            var ovCount2 = 0;
-            for (var ov2 = maxOv2; ov2 > 0; ov2--) {
-              var fcEnd2 = fcWords2.slice(fcWords2.length - ov2).join(' ').toLowerCase();
-              var liStart = liWords.slice(0, ov2).join(' ').toLowerCase();
-              if (fcEnd2 === liStart) {
-                ovCount2 = ov2;
-                break;
-              }
-            }
-            if (ovCount2 > 0) {
-              combined = finalCombined + ' ' + liWords.slice(ovCount2).join(' ');
-            } else {
-              combined = finalCombined + ' ' + latestInterim;
-            }
-          }
-        }
-
+        var combined = mergeCleanSegment(finalCombined, latestInterim);
         var cleaned = cleanDedup(combined);
 
-        window.ReactNativeWebView.postMessage(JSON.stringify({
-          type: 'RESULT',
-          transcript: cleaned,
-          isFinal: event.results[event.results.length - 1].isFinal
-        }));
+        if (cleaned && cleaned !== lastPostedText) {
+          lastPostedText = cleaned;
+          window.ReactNativeWebView.postMessage(JSON.stringify({
+            type: 'RESULT',
+            transcript: cleaned,
+            isFinal: event.results.length > 0 ? Boolean(event.results[event.results.length - 1].isFinal) : false
+          }));
+        }
       };
 
       rec.onerror = function(event) {
+        if (mySeq !== recSessionSeq) return;
         window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'ERROR', error: event.error }));
       };
       rec.onend = function() {
+        if (mySeq !== recSessionSeq) return;
         window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'ENDED' }));
       };
       rec.start();
@@ -362,8 +406,14 @@ const SPEECH_RECOGNITION_HTML = `
   }
 
   function stopListening() {
+    recSessionSeq++;
     if (rec) {
-      try { rec.stop(); } catch(e){}
+      try {
+        rec.onresult = null;
+        rec.onerror = null;
+        rec.onend = null;
+        rec.stop();
+      } catch(e){}
     }
   }
 
@@ -690,6 +740,7 @@ export default function ConsultationScreen() {
   );
   const [languageModalVisible, setLanguageModalVisible] = useState(false);
   const [confirmEndCallVisible, setConfirmEndCallVisible] = useState(false);
+  const [callEndedReason, setCallEndedReason] = useState<string | null>(null);
   const callEndedRef = useRef(false);
 
   const astroDisplayName = selectedLanguage === 'Telugu'
@@ -739,6 +790,8 @@ export default function ConsultationScreen() {
   const [messages, setMessages] = useState<Msg[]>([]);
   const messagesRef = useRef<Msg[]>([]);
   const isHoldPressRef = useRef(false);
+  const startedViaPressInRef = useRef(false);
+  const languageModalGuardTsRef = useRef(0);
   const lastSentTextRef = useRef('');
   const lastSentTimestampRef = useRef(0);
   const isSendingMessageRef = useRef(false);
@@ -933,15 +986,28 @@ export default function ConsultationScreen() {
     stopCallAudioImmediate();
   };
 
-  const endCall = async () => {
+  const endCall = async (opts?: {
+    byPeer?: boolean;
+    peerRole?: 'astrologer' | 'customer' | 'system';
+    reasonText?: string;
+  }) => {
+    if (callEndedRef.current) return;
     callEndedRef.current = true;
     setConnecting(false);
     setConfirmEndCallVisible(false);
+    setCallKeepAlive(false).catch(() => {});
     stopTimers();
     stopCallAudioImmediate();
     setIsWaitingAstrologer(false);
     setIsAiSpeaking(false);
     setIsListening(false);
+    if (opts?.byPeer) {
+      const msg = opts.reasonText || `Call ended by ${astro.name}`;
+      setCallEndedReason(msg);
+      showSnackBar(msg, '#D97706');
+    } else if (opts?.reasonText) {
+      setCallEndedReason(opts.reasonText);
+    }
     setEnded(true);
 
     const consultId = consultationIdRef.current || `call_${Date.now()}`;
@@ -1004,7 +1070,12 @@ export default function ConsultationScreen() {
     setConnected(false);
 
     if (consultationIdRef.current) {
-      completeConsultationBooking(consultationIdRef.current).catch(() => { });
+      completeConsultationBooking(
+        consultationIdRef.current,
+        opts?.byPeer
+          ? { roomID }
+          : { endedBy: 'customer', roomID }
+      ).catch(() => { });
     }
 
     try {
@@ -1088,7 +1159,11 @@ export default function ConsultationScreen() {
     stopTimers();
     stopCallAudioImmediate();
     if (consultationIdRef.current) {
-      await cancelConsultationBooking(consultationIdRef.current, 'Cancelled by user before acceptance');
+      await cancelConsultationBooking(
+        consultationIdRef.current,
+        'Cancelled by user before acceptance',
+        roomID
+      );
     }
     showSnackBar('Consultation request cancelled. No amount was deducted.', '#D97706');
     if (router.canGoBack()) router.back();
@@ -1315,7 +1390,7 @@ export default function ConsultationScreen() {
           if (countdownSec <= 0) {
             clearInterval(timers.current.countdown);
             clearInterval(timers.current.poll);
-            cancelConsultationBooking(activeConsultId, 'Astrologer timeout (60s)').catch(() => { });
+            cancelConsultationBooking(activeConsultId, 'Astrologer timeout (60s)', roomID).catch(() => { });
             showSnackBar(`${astro.name} is currently occupied with devotees. Please try again or select another astrologer.`, '#D97706');
             setTimeout(() => { if (router.canGoBack()) router.back(); }, 1500);
           }
@@ -1331,10 +1406,14 @@ export default function ConsultationScreen() {
             clearInterval(timers.current.countdown);
             clearInterval(timers.current.poll);
 
-            requestCallMediaPermissions(isVideo).catch(() => {});
+            const [useDirectRtc] = await Promise.all([
+              shouldUseDirectWebRtc().catch(() => true),
+              requestCallMediaPermissions(isVideo).catch(() => false),
+            ]);
+            if (!mounted.current || callEndedRef.current) return;
             setIsWaitingAstrologer(false);
             setConnecting(false);
-            setUseWebRtcFallback(false);
+            setUseWebRtcFallback(useDirectRtc);
             setConnected(true);
 
             // Deduct 1st minute ONCE (via server start-call-billing; fall back to client wallet deduct only if server billing failed)
@@ -1404,22 +1483,31 @@ export default function ConsultationScreen() {
               }
             }, 60000);
 
-            // Also monitor if astrologer ends call externally (e.g. native End Call button)
+            // Also monitor if astrologer ends call externally (fast 1.5s status sync + instant WebView signal)
             timers.current.poll = setInterval(async () => {
               if (callEndedRef.current || !mounted.current) return;
               const liveStatus = await getConsultationStatus(activeConsultId);
               if (liveStatus.status === 'completed' || liveStatus.status === 'cancelled' || liveStatus.status === 'declined') {
                 clearInterval(timers.current.poll);
-                if (!callEndedRef.current) endCall();
+                if (!callEndedRef.current) {
+                  endCall({
+                    byPeer: true,
+                    peerRole: (liveStatus.endedBy as any) || 'astrologer',
+                    reasonText:
+                      liveStatus.status === 'declined'
+                        ? `${astro.name} is unavailable and declined the call.`
+                        : `Call ended by ${astro.name}`,
+                  });
+                }
               }
-            }, 4000);
+            }, 1500);
           } else if (statusRes.status === 'declined' || statusRes.status === 'cancelled') {
             clearInterval(timers.current.countdown);
             clearInterval(timers.current.poll);
             showSnackBar(`${astro.name} is unavailable right now. No amount has been deducted.`, '#D97706');
             setTimeout(() => { if (router.canGoBack()) router.back(); }, 1500);
           }
-        }, 2500);
+        }, 1500);
       } catch (err: any) {
         showSnackBar(err.message || 'Error connecting to astrologer', '#CF4444');
       }
@@ -1429,6 +1517,7 @@ export default function ConsultationScreen() {
       mounted.current = false;
       isFocusedRef.current = false;
       callEndedRef.current = true;
+      setCallKeepAlive(false).catch(() => {});
       stopTimers();
       stopCallAudioImmediate();
     };
@@ -1754,8 +1843,11 @@ export default function ConsultationScreen() {
     }
     isHoldPressRef.current = false;
     holdStartTimeRef.current = Date.now();
-    setIsHoldingMic(true);
-    startVoiceListening();
+    if (!isListening) {
+      startedViaPressInRef.current = true;
+      setIsHoldingMic(true);
+      startVoiceListening();
+    }
   };
 
   const handleHoldMicEnd = () => {
@@ -1765,6 +1857,7 @@ export default function ConsultationScreen() {
     // If held for 400ms or longer, it was a hold-to-speak action (just like ChatGPT)
     if (elapsed >= 400) {
       isHoldPressRef.current = true;
+      startedViaPressInRef.current = false;
       if (holdEndTimerRef.current) clearTimeout(holdEndTimerRef.current);
       holdEndTimerRef.current = setTimeout(() => {
         const text = (spokenTranscriptRef.current || spokenTranscript).trim();
@@ -1776,9 +1869,13 @@ export default function ConsultationScreen() {
   };
 
   const handleMicToggle = () => {
-    // Suppress if this was already handled as a hold-to-speak gesture
+    // Suppress if this release immediately followed starting from onPressIn or hold-to-speak
     if (isHoldPressRef.current) {
       isHoldPressRef.current = false;
+      return;
+    }
+    if (startedViaPressInRef.current) {
+      startedViaPressInRef.current = false;
       return;
     }
     if (isListening) {
@@ -1826,6 +1923,39 @@ export default function ConsultationScreen() {
   };
 
   const devoteeName = isAuth ? (activeProfile?.name?.trim() || authUser?.name?.trim() || 'Devotee') : 'Guest';
+  const devoteeNameRef = useRef(devoteeName);
+  devoteeNameRef.current = devoteeName;
+
+  useEffect(() => {
+    const keepActive = !isAi && connected && !ended && !callEndedRef.current;
+    setCallKeepAlive(keepActive).catch(() => {});
+    return () => {
+      setCallKeepAlive(false).catch(() => {});
+    };
+  }, [isAi, connected, ended]);
+
+  const callWebViewSource = useMemo(() => {
+    if (useWebRtcFallback) {
+      return {
+        html: buildWebRtcCallHtml({
+          roomID,
+          role: 'customer',
+          userName: devoteeNameRef.current || 'Devotee',
+          isVideo,
+        }),
+        baseUrl: LIVE_BASE_URL,
+      };
+    }
+    return {
+      uri: `${LIVE_BASE_URL}/call/${encodeURIComponent(
+        roomID
+      )}?embed=1&role=customer&uid=${encodeURIComponent(
+        authUser?.uid || 'cust'
+      )}&name=${encodeURIComponent(devoteeNameRef.current || 'Devotee')}&type=${
+        isVideo ? 'video' : 'call'
+      }&duration=${bookedDurationMins}&nativeBilling=1`,
+    };
+  }, [roomID, useWebRtcFallback, isVideo, authUser?.uid, bookedDurationMins]);
   const devoteeDob = formatDobToDDMMYYYY(activeProfile?.dob || authUser?.dob) || '15/10/1995';
   const devoteeTob = activeProfile?.time || authUser?.tob || '12:00 PM';
   const devoteePob = activeProfile?.place || authUser?.pob || 'New Delhi, India';
@@ -2016,13 +2146,16 @@ export default function ConsultationScreen() {
             <View style={{ flexDirection: 'row', alignItems: 'center', flexShrink: 0, gap: 3.5 }}>
               {/* Language Selection Button */}
               <Pressable
-                onPress={() => setLanguageModalVisible(true)}
-                hitSlop={8}
+                onPress={() => {
+                  languageModalGuardTsRef.current = Date.now();
+                  setLanguageModalVisible(true);
+                }}
+                hitSlop={{ top: 8, bottom: 2, left: 6, right: 6 }}
                 style={{
                   flexDirection: 'row',
                   alignItems: 'center',
-                  paddingHorizontal: 5,
-                  paddingVertical: 3.5,
+                  paddingHorizontal: 6,
+                  paddingVertical: 4,
                   borderRadius: 10,
                   backgroundColor: 'rgba(201, 168, 76, 0.2)',
                   borderWidth: 1,
@@ -2081,7 +2214,7 @@ export default function ConsultationScreen() {
               style={{
                 flexDirection: 'row',
                 marginHorizontal: 16,
-                marginTop: 8,
+                marginTop: 12,
                 marginBottom: 4,
                 padding: 3,
                 borderRadius: 14,
@@ -2112,6 +2245,7 @@ export default function ConsultationScreen() {
               {/* 2. Birth Chart (Kundli) Tab */}
               <Pressable
                 onPress={() => {
+                  if (languageModalVisible || Date.now() - languageModalGuardTsRef.current < 400) return;
                   setCallTab('chart');
                   setChatOpen(false);
                 }}
@@ -2165,49 +2299,50 @@ export default function ConsultationScreen() {
               <>
                 {!isAi && connected && !ended && !callEndedRef.current && Platform.OS !== 'web' && Boolean(roomID) && (
                   <View
-                    style={{
-                      flex: callTab === 'stream' ? 1 : 0,
-                      height: callTab === 'stream' ? undefined : 0,
-                      overflow: 'hidden',
-                      display: callTab === 'stream' ? 'flex' : 'none',
-                    }}
+                    style={
+                      callTab === 'stream'
+                        ? { flex: 1, overflow: 'hidden' }
+                        : {
+                            position: 'absolute',
+                            top: -9999,
+                            left: -9999,
+                            width: 1,
+                            height: 1,
+                            opacity: 0,
+                            overflow: 'hidden',
+                          }
+                    }
+                    pointerEvents={callTab === 'stream' ? 'auto' : 'none'}
                   >
                     <WebView
                       ref={callWebViewRef}
                       key={`${roomID}_${useWebRtcFallback ? 'rtc' : 'zego'}`}
-                      source={
-                        useWebRtcFallback
-                          ? {
-                              html: buildWebRtcCallHtml({
-                                roomID,
-                                role: 'customer',
-                                userName: devoteeName || 'Devotee',
-                                isVideo,
-                              }),
-                              baseUrl: LIVE_BASE_URL,
-                            }
-                          : {
-                              uri: `${LIVE_BASE_URL}/call/${encodeURIComponent(
-                                roomID
-                              )}?embed=1&role=customer&uid=${encodeURIComponent(
-                                authUser?.uid || 'cust'
-                              )}&name=${encodeURIComponent(devoteeName || 'Devotee')}&type=${
-                                isVideo ? 'video' : 'call'
-                              }&duration=${bookedDurationMins}&nativeBilling=1`,
-                            }
-                      }
+                      source={callWebViewSource}
                       style={{ flex: 1, backgroundColor: '#050811' }}
+                      originWhitelist={['*']}
                       javaScriptEnabled
                       domStorageEnabled
+                      androidLayerType="hardware"
                       allowsInlineMediaPlayback
                       mediaPlaybackRequiresUserAction={false}
                       mediaCapturePermissionGrantType="grant"
+                      onPermissionRequest={(request: any) => {
+                        try {
+                          request.grant(request.resources);
+                        } catch {}
+                      }}
                       injectedJavaScript={useWebRtcFallback ? undefined : ZEGO_ERROR_DETECTOR_JS}
                       onMessage={(ev: WebViewMessageEvent) => {
                         try {
                           const data = JSON.parse(ev.nativeEvent.data);
                           if (data?.type === 'ZEGO_LOGIN_FAILED' && !useWebRtcFallback) {
                             setUseWebRtcFallback(true);
+                          } else if (data?.type === 'PEER_ENDED' && !callEndedRef.current) {
+                            endCall({
+                              byPeer: true,
+                              peerRole: data?.endedBy || 'astrologer',
+                              reasonText: `Call ended by ${astro.name}`,
+                            });
                           } else if (data?.type === 'CALL_ENDED' && !callEndedRef.current) {
                             endCall();
                           }
@@ -3114,6 +3249,23 @@ export default function ConsultationScreen() {
               <AppIcon name="close_rounded" size={20} color={colors.textSecondary} />
             </Pressable>
           </View>
+          {callEndedReason ? (
+            <View
+              style={{
+                marginTop: 8,
+                paddingHorizontal: 12,
+                paddingVertical: 8,
+                borderRadius: 12,
+                backgroundColor: withAlpha(colors.goldAccent, 24),
+                borderWidth: 1,
+                borderColor: withAlpha(colors.goldAccent, 90),
+              }}
+            >
+              <Text style={{ color: colors.textPrimary, fontSize: 12.5, fontWeight: '700' }}>
+                {callEndedReason}
+              </Text>
+            </View>
+          ) : null}
           <View style={{ marginTop: 16, padding: 16, borderRadius: 16, backgroundColor: colors.surfaceVariant, borderWidth: 1, borderColor: colors.cardBorder, gap: 8 }}>
             {[
               ['Duration', fmt(seconds)],
@@ -3287,8 +3439,12 @@ export default function ConsultationScreen() {
       <Modal
         visible={languageModalVisible}
         transparent
-        animationType="fade"
-        onRequestClose={() => setLanguageModalVisible(false)}
+        statusBarTranslucent
+        animationType="none"
+        onRequestClose={() => {
+          languageModalGuardTsRef.current = Date.now();
+          setLanguageModalVisible(false);
+        }}
       >
         <Pressable
           style={{
@@ -3296,9 +3452,13 @@ export default function ConsultationScreen() {
             backgroundColor: 'rgba(0,0,0,0.72)',
             justifyContent: 'center',
             alignItems: 'center',
-            padding: 24,
+            padding: 20,
           }}
-          onPress={() => setLanguageModalVisible(false)}
+          onPress={(e) => {
+            e.stopPropagation();
+            languageModalGuardTsRef.current = Date.now();
+            setLanguageModalVisible(false);
+          }}
         >
           <Pressable
             onPress={(e) => e.stopPropagation()}
@@ -3314,14 +3474,39 @@ export default function ConsultationScreen() {
             }}
           >
             <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
-              <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-                <AppIcon name="translate" size={20} color={colors.goldAccent} style={{ marginRight: 8 }} />
-                <Text style={{ color: colors.textPrimary, fontSize: 17, fontWeight: '800' }}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', flex: 1, minWidth: 0, marginRight: 10 }}>
+                <AppIcon name="translate" size={20} color={colors.goldAccent} style={{ marginRight: 8, flexShrink: 0 }} />
+                <Text
+                  numberOfLines={2}
+                  style={{ color: colors.textPrimary, fontSize: 16, lineHeight: 21, fontWeight: '800', flexShrink: 1 }}
+                >
                   Choose Voice & Chat Language
                 </Text>
               </View>
-              <Pressable onPress={() => setLanguageModalVisible(false)} hitSlop={8}>
-                <AppIcon name="close" size={20} color={colors.textMuted} />
+              <Pressable
+                testID="consultation.langModalClose"
+                accessibilityRole="button"
+                accessibilityLabel="Close language selector"
+                onPress={(e) => {
+                  e.stopPropagation();
+                  languageModalGuardTsRef.current = Date.now();
+                  setLanguageModalVisible(false);
+                }}
+                hitSlop={10}
+                style={({ pressed }) => ({
+                  width: 32,
+                  height: 32,
+                  borderRadius: 16,
+                  backgroundColor: colors.surfaceVariant,
+                  borderWidth: 1,
+                  borderColor: colors.cardBorder,
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  flexShrink: 0,
+                  opacity: pressed ? 0.7 : 1,
+                })}
+              >
+                <AppIcon name="close_rounded" size={18} color={colors.textPrimary} />
               </Pressable>
             </View>
 
@@ -3342,11 +3527,22 @@ export default function ConsultationScreen() {
                 return (
                   <Pressable
                     key={lang.name}
-                    onPress={() => {
+                    onPress={(e) => {
+                      e.stopPropagation();
+                      languageModalGuardTsRef.current = Date.now();
                       setSelectedLanguage(lang.name);
                       useLanguageStore.getState().setLanguage(lang.name as any);
                       setLanguageModalVisible(false);
-                      stopCallAudioImmediate();
+
+                      if (!isAi) {
+                        // In a live human call, keep the WebRTC audio/video stream untouched & never show Kundli automatically
+                        return;
+                      }
+
+                      voiceToggleSeqRef.current += 1;
+                      stopAstrologerSpeech();
+                      setIsAiSpeaking(false);
+                      setSpeakingMsgIdx(null);
 
                       const switchMsg = lang.name === 'Telugu'
                         ? `భాషను తెలుగులోకి మార్చారు. నేను మీ జ్యోతిష ప్రశ్నలకు సమాధానం ఇవ్వడానికి సిద్ధంగా ఉన్నాను.`

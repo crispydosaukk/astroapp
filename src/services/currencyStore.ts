@@ -190,7 +190,7 @@ export const useCurrencyStore = create<CurrencyStoreState>((set, get) => ({
               humanAstrologerMaxRate: num(f.humanAstrologerMaxRate, 100),
               pariharaPlanPrice: num(f.pariharaPlanPrice, 499),
               pariharaPlanPriceUSD: num(f.pariharaPlanPriceUSD, 9.99),
-              exchangeRateINRtoUSD: 0.012,
+              exchangeRateINRtoUSD: num(f.exchangeRateINRtoUSD, 0.012),
             };
 
             set({ pricingSettings: updatedPricing });
@@ -275,26 +275,29 @@ export const useCurrencyStore = create<CurrencyStoreState>((set, get) => ({
   formatPromptFee: (): string => {
     const { currencyCode, pricingSettings } = get();
     if (currencyCode === 'USD') {
-      const fee = pricingSettings.aiChatPricePerPromptUSD || 0.15;
+      const fee = pricingSettings.aiChatPricePerPromptUSD ?? DEFAULT_PRICING_SETTINGS.aiChatPricePerPromptUSD;
       return `$${fee % 1 === 0 ? fee.toFixed(0) : fee.toFixed(2)} / prompt`;
     }
-    const fee = pricingSettings.aiChatPricePerPrompt || 5;
+    const fee = pricingSettings.aiChatPricePerPrompt ?? DEFAULT_PRICING_SETTINGS.aiChatPricePerPrompt;
     return `₹${fee} / prompt`;
   },
 
   getPromptCost: () => {
     const { currencyCode, pricingSettings } = get();
     if (currencyCode === 'USD') {
-      const cost = pricingSettings.aiChatPricePerPromptUSD || 0.15;
+      const cost = pricingSettings.aiChatPricePerPromptUSD ?? DEFAULT_PRICING_SETTINGS.aiChatPricePerPromptUSD;
       // In INR equivalence for wallet deduction against base balance
-      const costINR = Math.round(cost / (pricingSettings.exchangeRateINRtoUSD || 0.012)) || 12;
+      const costINR =
+        cost === 0
+          ? 0
+          : Math.max(1, Math.round(cost / (pricingSettings.exchangeRateINRtoUSD || 0.012)));
       return {
         cost,
         costINR,
         label: `$${cost.toFixed(2)}`,
       };
     }
-    const cost = pricingSettings.aiChatPricePerPrompt || 5;
+    const cost = pricingSettings.aiChatPricePerPrompt ?? DEFAULT_PRICING_SETTINGS.aiChatPricePerPrompt;
     return {
       cost,
       costINR: cost,
@@ -303,8 +306,13 @@ export const useCurrencyStore = create<CurrencyStoreState>((set, get) => ({
   },
 
   getRechargeOptions: (): RechargeOption[] => {
-    const { currencyCode } = get();
-    return currencyCode === 'USD' ? USD_RECHARGE_OPTIONS : INR_RECHARGE_OPTIONS;
+    const { currencyCode, pricingSettings } = get();
+    if (currencyCode !== 'USD') return INR_RECHARGE_OPTIONS;
+    const rate = pricingSettings.exchangeRateINRtoUSD || 0.012;
+    return USD_RECHARGE_OPTIONS.map((opt) => ({
+      ...opt,
+      valueINR: Math.round(opt.value / rate),
+    }));
   },
 }));
 

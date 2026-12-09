@@ -248,6 +248,8 @@ export async function rechargeWallet(
             body: JSON.stringify({
               fields: {
                 amount: { doubleValue: credited },
+                currency: { stringValue: 'INR' },
+                displayCurrency: { stringValue: options?.currency || 'INR' },
                 type: { stringValue: 'credit' },
                 description: { stringValue: `Wallet Recharge via ${paymentMethod}` },
                 status: { stringValue: 'completed' },
@@ -396,6 +398,7 @@ async function executeDeductWalletBalance(
             body: JSON.stringify({
               fields: {
                 amount: { doubleValue: amount },
+                currency: { stringValue: 'INR' },
                 type: { stringValue: 'debit' },
                 description: { stringValue: description || 'Service Payment' },
                 serviceType: { stringValue: extraOptions?.serviceType || 'consultation' },
@@ -415,8 +418,8 @@ async function executeDeductWalletBalance(
     const isReport = extraOptions?.serviceType === 'report' || extraOptions?.serviceType === 'guide';
     const isUSD = (await AsyncStorage.getItem('astroparihar_currency')) === 'USD';
     const sym = isUSD ? '$' : '₹';
-    const cleanNum = typeof amount === 'number' ? Number(amount.toFixed(2)) : parseFloat(String(amount)) || 0;
-    const formattedAmt = cleanNum % 1 === 0 ? cleanNum.toFixed(0) : cleanNum.toFixed(2);
+    const convertedNum = isUSD ? Number((amount * 0.012).toFixed(2)) : Number(amount.toFixed(2));
+    const formattedAmt = convertedNum % 1 === 0 ? convertedNum.toFixed(0) : convertedNum.toFixed(2);
     const displayAmt = extraOptions?.displayAmount || `-${sym}${formattedAmt}`;
 
     const newTx: WalletTransaction = {
@@ -475,6 +478,7 @@ export function refundWalletBalance(
             body: JSON.stringify({
               fields: {
                 amount: { doubleValue: amount },
+                currency: { stringValue: 'INR' },
                 type: { stringValue: 'credit' },
                 description: { stringValue: description },
                 status: { stringValue: 'refunded' },

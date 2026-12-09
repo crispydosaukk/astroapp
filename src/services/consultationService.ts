@@ -37,6 +37,7 @@ export interface ConsultationStatusResult {
   roomID?: string;
   astrologerName?: string;
   price?: number;
+  endedBy?: string;
   error?: string;
 }
 
@@ -157,6 +158,7 @@ export async function getConsultationStatus(
       const roomID = fields.roomID?.stringValue;
       const astrologerName = fields.astrologerName?.stringValue;
       const price = fields.price?.integerValue ? Number(fields.price.integerValue) : undefined;
+      const endedBy = fields.endedBy?.stringValue;
 
       return {
         success: true,
@@ -165,6 +167,7 @@ export async function getConsultationStatus(
         roomID,
         astrologerName,
         price,
+        endedBy,
       };
     } else {
       return { success: false, status: 'unknown', error: 'Consultation document not found' };
@@ -175,17 +178,49 @@ export async function getConsultationStatus(
 }
 
 /**
+ * Signal the peer WebRTC signaling room immediately that the call has ended.
+ */
+export async function signalCallRoomEnded(
+  roomID?: string | null,
+  endedBy: 'customer' | 'astrologer' | 'system' = 'system'
+): Promise<void> {
+  if (!roomID) return;
+  try {
+    await fetch(
+      `${FIRESTORE_BASE_URL}/webrtc_rooms/${encodeURIComponent(
+        roomID
+      )}?updateMask.fieldPaths=status&updateMask.fieldPaths=endedBy&updateMask.fieldPaths=endedAt&key=${FIREBASE_API_KEY}`,
+      {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          fields: {
+            status: { stringValue: 'ended' },
+            endedBy: { stringValue: endedBy },
+            endedAt: { stringValue: new Date().toISOString() },
+          },
+        }),
+      }
+    );
+  } catch {}
+}
+
+/**
  * 3. Cancel consultation if astrologer did not respond in time or user backs out
  */
 export async function cancelConsultationBooking(
   consultationId: string,
-  reason: string = 'User cancelled'
+  reason: string = 'User cancelled',
+  roomID?: string
 ): Promise<boolean> {
   if (!consultationId) return false;
+  if (roomID) {
+    signalCallRoomEnded(roomID, 'customer').catch(() => {});
+  }
 
   try {
     const res = await fetch(
-      `${FIRESTORE_BASE_URL}/consultations/${encodeURIComponent(consultationId)}?updateMask.fieldPaths=status&updateMask.fieldPaths=cancelledReason&key=${FIREBASE_API_KEY}`,
+      `${FIRESTORE_BASE_URL}/consultations/${encodeURIComponent(consultationId)}?updateMask.fieldPaths=status&updateMask.fieldPaths=cancelledReason&updateMask.fieldPaths=endedBy&key=${FIREBASE_API_KEY}`,
       {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
@@ -193,6 +228,7 @@ export async function cancelConsultationBooking(
           fields: {
             status: { stringValue: 'cancelled' },
             cancelledReason: { stringValue: reason },
+            endedBy: { stringValue: 'customer' },
           },
         }),
       }
@@ -208,19 +244,32 @@ export async function cancelConsultationBooking(
  * 4. Mark consultation as completed upon call termination
  */
 export async function completeConsultationBooking(
-  consultationId: string
+  consultationId: string,
+  opts?: { endedBy?: 'customer' | 'astrologer' | 'system'; roomID?: string }
 ): Promise<boolean> {
   if (!consultationId) return false;
+  const completedAt = new Date().toISOString();
+  const endedBy = opts?.endedBy;
+
+  if (opts?.roomID && endedBy) {
+    signalCallRoomEnded(opts.roomID, endedBy).catch(() => {});
+  }
+
+  const maskParts = ['status', 'completedAt', ...(endedBy ? ['endedBy'] : [])]
+    .map((p) => `updateMask.fieldPaths=${p}`)
+    .join('&');
 
   try {
     const res = await fetch(
-      `${FIRESTORE_BASE_URL}/consultations/${encodeURIComponent(consultationId)}?updateMask.fieldPaths=status&key=${FIREBASE_API_KEY}`,
+      `${FIRESTORE_BASE_URL}/consultations/${encodeURIComponent(consultationId)}?${maskParts}&key=${FIREBASE_API_KEY}`,
       {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           fields: {
             status: { stringValue: 'completed' },
+            completedAt: { stringValue: completedAt },
+            ...(endedBy ? { endedBy: { stringValue: endedBy } } : {}),
           },
         }),
       }
@@ -489,7 +538,7 @@ export async function fetchAstrologerConsultations(
             value: { stringValue: astrologerId },
           },
         },
-        limit: 60,
+        limit: 500,
       },
     };
 
@@ -565,17 +614,24 @@ export async function acceptConsultationCall(
 /**
  * 12. Decline an incoming customer consultation request
  */
-export async function declineConsultationCall(consultationId: string): Promise<boolean> {
+export async function declineConsultationCall(
+  consultationId: string,
+  roomID?: string
+): Promise<boolean> {
   if (!consultationId) return false;
+  if (roomID) {
+    signalCallRoomEnded(roomID, 'astrologer').catch(() => {});
+  }
   try {
     const res = await fetch(
-      `${FIRESTORE_BASE_URL}/consultations/${encodeURIComponent(consultationId)}?updateMask.fieldPaths=status&key=${FIREBASE_API_KEY}`,
+      `${FIRESTORE_BASE_URL}/consultations/${encodeURIComponent(consultationId)}?updateMask.fieldPaths=status&updateMask.fieldPaths=endedBy&key=${FIREBASE_API_KEY}`,
       {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           fields: {
             status: { stringValue: 'declined' },
+            endedBy: { stringValue: 'astrologer' },
           },
         }),
       }
