@@ -202,7 +202,7 @@ export const DEFAULT_PROFILE_CONFIG: DynamicProfileConfig = {
   supportCardTitle: 'Spiritual Care & Help Desk',
   supportPhone: '+91 98765 43210',
   supportPhoneLabel: 'Helpline',
-  supportEmail: 'support@astroparihar.com',
+  supportEmail: 'admin@astroparihar.com',
   helplineHoursPrefix: 'Helpline: ',
   helplineHours: 'Mon - Sun: 8:00 AM – 11:00 PM IST',
 

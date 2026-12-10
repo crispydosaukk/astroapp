@@ -355,11 +355,11 @@ export const DEFAULT_SUPPORT_LEGAL_CONTENT: AppSupportLegalContent = {
       {
         emoji: '📧',
         title: 'Email Support',
-        desc: 'support@astroparihar.com',
+        desc: 'admin@astroparihar.com',
         color: '#2D9E6B',
         action: 'Send Email',
         actionType: 'email',
-        value: 'mailto:support@astroparihar.com',
+        value: 'mailto:admin@astroparihar.com',
       },
       {
         emoji: '📞',
@@ -419,7 +419,7 @@ export const DEFAULT_SUPPORT_LEGAL_CONTENT: AppSupportLegalContent = {
       ],
       [
         '7. Contact',
-        'For questions about these Terms, contact us at:\nlegal@astroparihar.com\n\nAstroParihar',
+        'For questions about these Terms, contact us at:\nadmin@astroparihar.com\n\nAstroParihar',
       ],
     ],
   },
@@ -450,7 +450,7 @@ export const DEFAULT_SUPPORT_LEGAL_CONTENT: AppSupportLegalContent = {
       ],
       [
         '6. Contact Us',
-        'For privacy-related queries:\nprivacy@astroparihar.com\n\nAstroParihar Privacy Team',
+        'For privacy-related queries:\nadmin@astroparihar.com\n\nAstroParihar Privacy Team',
       ],
     ],
   },

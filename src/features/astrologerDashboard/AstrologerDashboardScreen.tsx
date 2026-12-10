@@ -666,6 +666,25 @@ export default function AstrologerDashboardScreen() {
     setIsOnline(nextVal);
     showSnackBar(`You are now ${nextVal ? 'Online & Ready for Calls' : 'Offline'}`);
     await saveAstrologerProfileToFirestore(currentId, { isOnline: nextVal });
+    fetch(`${LIVE_BASE_URL}/api/admin/audit-logs`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        actorName: astrologerName || 'Astrologer',
+        actorEmail: email || undefined,
+        actorRole: 'Astrologer',
+        source: 'Mobile App',
+        module: 'Availability Status',
+        category: 'status',
+        action: nextVal ? 'ASTROLOGER_WENT_ONLINE' : 'ASTROLOGER_WENT_OFFLINE',
+        entity: `Astrologer: ${astrologerName || currentId}`,
+        entityId: currentId,
+        previousValue: !nextVal ? 'Online' : 'Offline',
+        newValue: nextVal ? 'Online' : 'Offline',
+        details: `Astrologer toggled availability to ${nextVal ? 'Online' : 'Offline'} from mobile app.`,
+        severity: 'info',
+      }),
+    }).catch(() => {});
     await AsyncStorage.removeItem('astroparihar_real_astrologers_cache');
   };
 
@@ -698,6 +717,25 @@ export default function AstrologerDashboardScreen() {
       isPublished: nextVal,
       updatedAt: new Date().toISOString(),
     });
+    fetch(`${LIVE_BASE_URL}/api/admin/audit-logs`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        actorName: astrologerName || 'Astrologer',
+        actorEmail: email || undefined,
+        actorRole: 'Astrologer',
+        source: 'Mobile App',
+        module: 'Website & App Directory Visibility',
+        category: 'status',
+        action: nextVal ? 'PROFILE_PUBLISHED_TO_DIRECTORY' : 'PROFILE_HIDDEN_FROM_DIRECTORY',
+        entity: `Astrologer: ${astrologerName || currentId}`,
+        entityId: currentId,
+        previousValue: !nextVal ? 'Visible' : 'Hidden',
+        newValue: nextVal ? 'Visible' : 'Hidden',
+        details: `Astrologer ${nextVal ? 'published' : 'hid'} public directory visibility from mobile app.`,
+        severity: 'info',
+      }),
+    }).catch(() => {});
     await AsyncStorage.removeItem('astroparihar_real_astrologers_cache');
   };
 
@@ -760,6 +798,24 @@ export default function AstrologerDashboardScreen() {
       );
 
       showSnackBar('Profile and public directory details saved to Firestore!');
+      fetch(`${LIVE_BASE_URL}/api/admin/audit-logs`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          actorName: astrologerName || 'Astrologer',
+          actorEmail: email || undefined,
+          actorRole: 'Astrologer',
+          source: 'Mobile App',
+          module: 'Astrologer Profile',
+          category: 'astrologer',
+          action: 'ASTROLOGER_PROFILE_UPDATED',
+          entity: `Astrologer: ${astrologerName || currentId}`,
+          entityId: currentId,
+          newValue: `${city || 'India'} · ₹${Number(pricePerMin) || 25}/min`,
+          details: `Astrologer saved profile details (bio, skills, languages, city, experience) in mobile app.`,
+          severity: 'info',
+        }),
+      }).catch(() => {});
     } catch {
       showSnackBar('Saved profile details locally.');
     } finally {
@@ -863,6 +919,7 @@ export default function AstrologerDashboardScreen() {
     const trimmed = nameDraft.trim();
     if (!trimmed || !currentId) return;
     setIsSavingName(true);
+    const previousName = astrologerName;
     const nowIso = new Date().toISOString();
     try {
       const ok = await saveAstrologerProfileToFirestore(currentId, {
@@ -870,6 +927,26 @@ export default function AstrologerDashboardScreen() {
         nameUpdatedAt: nowIso,
         updatedAt: nowIso,
       });
+      // Mirror name change event to server audit log (non-blocking)
+      fetch(`${LIVE_BASE_URL}/api/admin/audit-logs`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          actorName: trimmed,
+          actorEmail: email || undefined,
+          actorRole: 'Astrologer',
+          source: 'Mobile App',
+          module: 'Astrologer Profile',
+          category: 'astrologer',
+          action: 'ASTROLOGER_NAME_CHANGED',
+          entity: `Astrologer: ${trimmed}`,
+          entityId: currentId,
+          previousValue: previousName || '—',
+          newValue: trimmed,
+          details: `Astrologer changed display name from "${previousName || '—'}" to "${trimmed}" in mobile app.`,
+          severity: 'info',
+        }),
+      }).catch(() => {});
       await AsyncStorage.removeItem('astroparihar_real_astrologers_cache');
       const raw = await AsyncStorage.getItem(ASTRO_SESSION_KEY);
       const existing = raw ? JSON.parse(raw) : {};
