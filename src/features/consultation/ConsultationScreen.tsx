@@ -787,6 +787,20 @@ export default function ConsultationScreen() {
   const voiceToggleSeqRef = useRef(0);
   const hasSpokenGreetingRef = useRef(false);
   const [totalCharged, setTotalCharged] = useState(0);
+  const totalChargedRef = useRef(0);
+  totalChargedRef.current = totalCharged;
+  const balanceRef = useRef(0);
+  balanceRef.current = balance;
+  const [endedSummary, setEndedSummary] = useState<{
+    durationSec: number;
+    amountCharged: number;
+    remainingBalance: number;
+  } | null>(null);
+  const callStartedAtMsRef = useRef<number | null>(null);
+  const billedMinutesCountRef = useRef(0);
+  const billingInFlightRef = useRef(false);
+  const acceptedHandledRef = useRef(false);
+  const pollInFlightRef = useRef(false);
   const [messages, setMessages] = useState<Msg[]>([]);
   const messagesRef = useRef<Msg[]>([]);
   const isHoldPressRef = useRef(false);
@@ -979,25 +993,161 @@ export default function ConsultationScreen() {
   };
 
   const stopTimers = () => {
-    clearInterval(timers.current.countdown);
-    clearInterval(timers.current.poll);
-    clearInterval(timers.current.call);
-    clearInterval(timers.current.balance);
+    if (timers.current.countdown) {
+      clearInterval(timers.current.countdown);
+      timers.current.countdown = undefined;
+    }
+    if (timers.current.poll) {
+      clearInterval(timers.current.poll);
+      timers.current.poll = undefined;
+    }
+    if (timers.current.call) {
+      clearInterval(timers.current.call);
+      timers.current.call = undefined;
+    }
+    if (timers.current.balance) {
+      clearInterval(timers.current.balance);
+      timers.current.balance = undefined;
+    }
     stopCallAudioImmediate();
+  };
+
+  const startSynchronizedCallTimer = (opts: {
+    isAiCall: boolean;
+    maxCallSecs?: number;
+    activeConsultId?: string;
+  }) => {
+    // Always clear previous call/balance intervals so duplicate polling ticks can never spawn 2x timers
+    if (timers.current.call) {
+      clearInterval(timers.current.call);
+      timers.current.call = undefined;
+    }
+    if (timers.current.balance) {
+      clearInterval(timers.current.balance);
+      timers.current.balance = undefined;
+    }
+
+    const startMs = Date.now();
+    callStartedAtMsRef.current = startMs;
+    billedMinutesCountRef.current = 1; // Minute 1 already billed on connect
+    billingInFlightRef.current = false;
+
+    const tick = () => {
+      if (!mounted.current || callEndedRef.current || !callStartedAtMsRef.current) return;
+
+      const rawElapsed = Math.max(0, Math.floor((Date.now() - callStartedAtMsRef.current) / 1000));
+      const clampedElapsed =
+        !opts.isAiCall && opts.maxCallSecs && opts.maxCallSecs > 0
+          ? Math.min(rawElapsed, opts.maxCallSecs)
+          : rawElapsed;
+
+      if (clampedElapsed !== secondsRef.current) {
+        secondsRef.current = clampedElapsed;
+        setSeconds(clampedElapsed);
+      }
+
+      // Check booked duration limit for Human consultations
+      if (!opts.isAiCall && opts.maxCallSecs && rawElapsed >= opts.maxCallSecs && !callEndedRef.current) {
+        endCall({
+          forcedDurationSec: opts.maxCallSecs,
+          reasonText: 'Booked session duration completed.',
+        });
+        return;
+      }
+
+      // Synchronized per-minute billing driven by exact wall-clock elapsed time
+      const currentMinuteSlot = Math.floor(clampedElapsed / 60) + 1;
+      const withinBookedLimit = opts.isAiCall || currentMinuteSlot <= bookedDurationRef.current;
+
+      if (
+        withinBookedLimit &&
+        currentMinuteSlot > billedMinutesCountRef.current &&
+        !billingInFlightRef.current &&
+        !callEndedRef.current
+      ) {
+        billingInFlightRef.current = true;
+        billedMinutesCountRef.current = currentMinuteSlot;
+
+        deductWalletBalance(
+          ratePerMin,
+          opts.isAiCall
+            ? `AI Consultation with ${astro.name}`
+            : `${isVideo ? 'Video' : 'Voice'} Call with ${astro.name}`,
+          astro.name,
+          opts.activeConsultId,
+          { displayAmount: `-${formatPrice(ratePerMin)}` }
+        )
+          .then((res) => {
+            if (!mounted.current || callEndedRef.current) return;
+            if (res.success) {
+              balanceRef.current = res.newBalance;
+              setBalance(res.newBalance);
+              setTotalCharged((prev) => {
+                const next = Number((prev + ratePerMin).toFixed(2));
+                totalChargedRef.current = next;
+                return next;
+              });
+              if (!opts.isAiCall && res.newBalance < ratePerMin) {
+                addSystem(`⚠️ Low balance: ${formatPrice(res.newBalance)} left. Less than 1 minute remaining.`);
+              }
+            } else if (res.isDepleted) {
+              addSystem('Wallet balance exhausted. Ending session...');
+              setTimeout(() => {
+                if (!callEndedRef.current) endCall();
+              }, 800);
+            }
+          })
+          .catch(() => {})
+          .finally(() => {
+            billingInFlightRef.current = false;
+          });
+      }
+    };
+
+    timers.current.call = setInterval(tick, 500);
   };
 
   const endCall = async (opts?: {
     byPeer?: boolean;
     peerRole?: 'astrologer' | 'customer' | 'system';
     reasonText?: string;
+    forcedDurationSec?: number;
   }) => {
     if (callEndedRef.current) return;
     callEndedRef.current = true;
     setConnecting(false);
     setConfirmEndCallVisible(false);
     setCallKeepAlive(false).catch(() => {});
+
+    const computedElapsed =
+      opts?.forcedDurationSec !== undefined
+        ? Math.max(0, opts.forcedDurationSec)
+        : callStartedAtMsRef.current
+        ? Math.max(0, Math.floor((Date.now() - callStartedAtMsRef.current) / 1000))
+        : secondsRef.current;
+    const durationSec =
+      !isAi && bookedDurationRef.current > 0
+        ? Math.min(computedElapsed, bookedDurationRef.current * 60)
+        : computedElapsed;
+
     stopTimers();
     stopCallAudioImmediate();
+    secondsRef.current = durationSec;
+    setSeconds(durationSec);
+
+    const charged =
+      totalChargedRef.current > 0
+        ? totalChargedRef.current
+        : billedMinutesCountRef.current > 0
+        ? Number((billedMinutesCountRef.current * ratePerMin).toFixed(2))
+        : Number(ratePerMin.toFixed(2));
+    const finalBalance = balanceRef.current;
+    setEndedSummary({
+      durationSec,
+      amountCharged: charged,
+      remainingBalance: finalBalance,
+    });
+
     setIsWaitingAstrologer(false);
     setIsAiSpeaking(false);
     setIsListening(false);
@@ -1011,10 +1161,8 @@ export default function ConsultationScreen() {
     setEnded(true);
 
     const consultId = consultationIdRef.current || `call_${Date.now()}`;
-    const durationSec = secondsRef.current;
     const durationMins = Math.max(1, Math.round(durationSec / 60));
     const durationText = fmt(durationSec);
-    const charged = totalCharged > 0 ? totalCharged : Number(ratePerMin.toFixed(2));
     const dateFormatted = new Date().toLocaleDateString('en-GB', {
       day: '2-digit',
       month: 'short',
@@ -1285,10 +1433,7 @@ export default function ConsultationScreen() {
           });
         }
 
-        // 4. Start call timer
-        timers.current.call = setInterval(() => setSeconds((s) => s + 1), 1000);
-
-        // 5. Deduct 1st minute
+        // 4. Deduct 1st minute first, then start synchronized wall-clock timer & billing
         const firstMin = await deductWalletBalance(
           ratePerMin,
           `1st Min: AI Consultation with ${astro.name}`,
@@ -1298,8 +1443,12 @@ export default function ConsultationScreen() {
         );
         if (!mounted.current || callEndedRef.current) return;
         if (firstMin.success) {
+          balanceRef.current = firstMin.newBalance;
           setBalance(firstMin.newBalance);
-          setTotalCharged(Number(ratePerMin.toFixed(2)));
+          const initCharged = Number(ratePerMin.toFixed(2));
+          totalChargedRef.current = initCharged;
+          setTotalCharged(initCharged);
+          startSynchronizedCallTimer({ isAiCall: true });
           addSystem(`AI Consultation connected. First minute (${formatPrice(ratePerMin)}) billed.`);
           addSystem(`Session: ${roomID}`);
         } else if (firstMin.isDepleted) {
@@ -1308,24 +1457,6 @@ export default function ConsultationScreen() {
           setLowBalanceVisible(true);
           return;
         }
-
-        // 60-second billing interval
-        timers.current.balance = setInterval(async () => {
-          const res = await deductWalletBalance(
-            ratePerMin,
-            `AI Consultation with ${astro.name}`,
-            astro.name,
-            undefined,
-            { displayAmount: `-${formatPrice(ratePerMin)}` }
-          );
-          if (res.success) {
-            setBalance(res.newBalance);
-            setTotalCharged((prev) => Number((prev + ratePerMin).toFixed(2)));
-          } else if (res.isDepleted) {
-            addSystem('Wallet balance exhausted. Ending session...');
-            setTimeout(endCall, 800);
-          }
-        }, 60000);
       })();
 
       return;
@@ -1396,116 +1527,126 @@ export default function ConsultationScreen() {
           }
         }, 1000);
 
-        // Status Polling every 2.5s
+        // Status Polling every 1.5s (guarded against overlapping async ticks)
         timers.current.poll = setInterval(async () => {
-          const statusRes = await getConsultationStatus(activeConsultId);
-          if (!mounted.current || callEndedRef.current) return;
+          if (pollInFlightRef.current || acceptedHandledRef.current || callEndedRef.current || !mounted.current) {
+            return;
+          }
+          pollInFlightRef.current = true;
+          try {
+            const statusRes = await getConsultationStatus(activeConsultId);
+            if (!mounted.current || callEndedRef.current || acceptedHandledRef.current) return;
 
-          if (statusRes.status === 'active') {
-            // Astrologer accepted!
-            clearInterval(timers.current.countdown);
-            clearInterval(timers.current.poll);
+            if (statusRes.status === 'active') {
+              // Lock synchronously BEFORE any async calls so a second poll can never spawn duplicate timers!
+              acceptedHandledRef.current = true;
+              if (timers.current.countdown) {
+                clearInterval(timers.current.countdown);
+                timers.current.countdown = undefined;
+              }
+              if (timers.current.poll) {
+                clearInterval(timers.current.poll);
+                timers.current.poll = undefined;
+              }
 
-            const [useDirectRtc] = await Promise.all([
-              shouldUseDirectWebRtc().catch(() => true),
-              requestCallMediaPermissions(isVideo).catch(() => false),
-            ]);
-            if (!mounted.current || callEndedRef.current) return;
-            setIsWaitingAstrologer(false);
-            setConnecting(false);
-            setUseWebRtcFallback(useDirectRtc);
-            setConnected(true);
-
-            // Deduct 1st minute ONCE (via server start-call-billing; fall back to client wallet deduct only if server billing failed)
-            let serverBilledFirstMin = false;
-            try {
-              const billRes = await startCallBilling(activeConsultId);
-              serverBilledFirstMin = Boolean(billRes?.success);
-            } catch { }
-
-            if (serverBilledFirstMin) {
-              const syncedBal = await getWalletBalance();
-              notifyBalance(syncedBal);
+              const [useDirectRtc] = await Promise.all([
+                shouldUseDirectWebRtc().catch(() => true),
+                requestCallMediaPermissions(isVideo).catch(() => false),
+              ]);
               if (!mounted.current || callEndedRef.current) return;
-              setBalance(syncedBal);
-              setTotalCharged(Number(ratePerMin.toFixed(2)));
-              addSystem(`Astrologer accepted! ${bookedMins}-min call connected. First minute (${formatPrice(ratePerMin)}) billed.`);
-              addSystem(`Room: ${roomID}`);
-            } else {
-              const firstMin = await deductWalletBalance(
-                ratePerMin,
-                `1st Min: ${isVideo ? 'Video' : 'Voice'} Call with ${astro.name}`,
-                astro.name,
-                activeConsultId,
-                { displayAmount: `-${formatPrice(ratePerMin)}` }
-              );
-              if (firstMin.success) {
-                setBalance(firstMin.newBalance);
-                setTotalCharged(Number(ratePerMin.toFixed(2)));
+              setIsWaitingAstrologer(false);
+              setConnecting(false);
+              setUseWebRtcFallback(useDirectRtc);
+              setConnected(true);
+
+              // Deduct 1st minute ONCE (via server start-call-billing; fall back to client wallet deduct only if server billing failed)
+              let serverBilledFirstMin = false;
+              try {
+                const billRes = await startCallBilling(activeConsultId);
+                serverBilledFirstMin = Boolean(billRes?.success);
+              } catch { }
+
+              if (serverBilledFirstMin) {
+                const syncedBal = await getWalletBalance();
+                notifyBalance(syncedBal);
+                if (!mounted.current || callEndedRef.current) return;
+                balanceRef.current = syncedBal;
+                setBalance(syncedBal);
+                const initCharged = Number(ratePerMin.toFixed(2));
+                totalChargedRef.current = initCharged;
+                setTotalCharged(initCharged);
                 addSystem(`Astrologer accepted! ${bookedMins}-min call connected. First minute (${formatPrice(ratePerMin)}) billed.`);
                 addSystem(`Room: ${roomID}`);
-              }
-            }
-
-            // Start 1-second call timer and enforce selected booking duration
-            const maxCallSecs = bookedMins * 60;
-            timers.current.call = setInterval(() => {
-              setSeconds((prev) => {
-                const next = prev + 1;
-                if (next >= maxCallSecs && !callEndedRef.current) {
-                  setTimeout(() => {
-                    if (!callEndedRef.current) endCall();
-                  }, 100);
+              } else {
+                const firstMin = await deductWalletBalance(
+                  ratePerMin,
+                  `1st Min: ${isVideo ? 'Video' : 'Voice'} Call with ${astro.name}`,
+                  astro.name,
+                  activeConsultId,
+                  { displayAmount: `-${formatPrice(ratePerMin)}` }
+                );
+                if (!mounted.current || callEndedRef.current) return;
+                if (firstMin.success) {
+                  balanceRef.current = firstMin.newBalance;
+                  setBalance(firstMin.newBalance);
+                  const initCharged = Number(ratePerMin.toFixed(2));
+                  totalChargedRef.current = initCharged;
+                  setTotalCharged(initCharged);
+                  addSystem(`Astrologer accepted! ${bookedMins}-min call connected. First minute (${formatPrice(ratePerMin)}) billed.`);
+                  addSystem(`Room: ${roomID}`);
                 }
-                return next;
-              });
-            }, 1000);
+              }
 
-            // Start 60-second billing interval calling live /api/deduct-minute (skip deducting beyond bookedMins)
-            timers.current.balance = setInterval(async () => {
-              if (callEndedRef.current || secondsRef.current >= maxCallSecs - 2) return;
-              const res = await deductWalletBalance(
-                ratePerMin,
-                `${isVideo ? 'Video' : 'Voice'} Call with ${astro.name}`,
-                astro.name,
+              // Start single wall-clock synchronized call timer & per-minute billing
+              const maxCallSecs = bookedMins * 60;
+              startSynchronizedCallTimer({
+                isAiCall: false,
+                maxCallSecs,
                 activeConsultId,
-                { displayAmount: `-${formatPrice(ratePerMin)}` }
-              );
-              if (res.success) {
-                setBalance(res.newBalance);
-                setTotalCharged((prev) => Number((prev + ratePerMin).toFixed(2)));
-                if (res.newBalance < ratePerMin) {
-                  addSystem(`⚠️ Low balance: ${formatPrice(res.newBalance)} left. Less than 1 minute remaining.`);
-                }
-              } else if (res.isDepleted) {
-                addSystem('Wallet balance exhausted. Ending session...');
-                setTimeout(endCall, 800);
-              }
-            }, 60000);
+              });
 
-            // Also monitor if astrologer ends call externally (fast 1.5s status sync + instant WebView signal)
-            timers.current.poll = setInterval(async () => {
-              if (callEndedRef.current || !mounted.current) return;
-              const liveStatus = await getConsultationStatus(activeConsultId);
-              if (liveStatus.status === 'completed' || liveStatus.status === 'cancelled' || liveStatus.status === 'declined') {
-                clearInterval(timers.current.poll);
-                if (!callEndedRef.current) {
-                  endCall({
-                    byPeer: true,
-                    peerRole: (liveStatus.endedBy as any) || 'astrologer',
-                    reasonText:
-                      liveStatus.status === 'declined'
-                        ? `${astro.name} is unavailable and declined the call.`
-                        : `Call ended by ${astro.name}`,
-                  });
+              // Monitor if astrologer ends call externally (guarded 1.5s sync)
+              let endPollInFlight = false;
+              timers.current.poll = setInterval(async () => {
+                if (endPollInFlight || callEndedRef.current || !mounted.current) return;
+                endPollInFlight = true;
+                try {
+                  const liveStatus = await getConsultationStatus(activeConsultId);
+                  if (liveStatus.status === 'completed' || liveStatus.status === 'cancelled' || liveStatus.status === 'declined') {
+                    if (timers.current.poll) {
+                      clearInterval(timers.current.poll);
+                      timers.current.poll = undefined;
+                    }
+                    if (!callEndedRef.current) {
+                      endCall({
+                        byPeer: true,
+                        peerRole: (liveStatus.endedBy as any) || 'astrologer',
+                        reasonText:
+                          liveStatus.status === 'declined'
+                            ? `${astro.name} is unavailable and declined the call.`
+                            : `Call ended by ${astro.name}`,
+                      });
+                    }
+                  }
+                } finally {
+                  endPollInFlight = false;
                 }
+              }, 1500);
+            } else if (statusRes.status === 'declined' || statusRes.status === 'cancelled') {
+              acceptedHandledRef.current = true;
+              if (timers.current.countdown) {
+                clearInterval(timers.current.countdown);
+                timers.current.countdown = undefined;
               }
-            }, 1500);
-          } else if (statusRes.status === 'declined' || statusRes.status === 'cancelled') {
-            clearInterval(timers.current.countdown);
-            clearInterval(timers.current.poll);
-            showSnackBar(`${astro.name} is unavailable right now. No amount has been deducted.`, '#D97706');
-            setTimeout(() => { if (router.canGoBack()) router.back(); }, 1500);
+              if (timers.current.poll) {
+                clearInterval(timers.current.poll);
+                timers.current.poll = undefined;
+              }
+              showSnackBar(`${astro.name} is unavailable right now. No amount has been deducted.`, '#D97706');
+              setTimeout(() => { if (router.canGoBack()) router.back(); }, 1500);
+            }
+          } finally {
+            pollInFlightRef.current = false;
           }
         }, 1500);
       } catch (err: any) {
@@ -2183,7 +2324,11 @@ export default function ConsultationScreen() {
               >
                 <AppIcon name="timer_outlined" color="#FFD700" size={11} />
                 <Text testID="consultation.timer" style={{ marginLeft: 2.5, color: '#FFD700', fontSize: 10.5, fontWeight: '800', letterSpacing: 0.2 }}>
-                  {!isAi ? fmt(Math.max(0, bookedDurationMins * 60 - seconds)) : fmt(seconds)}
+                  {ended || endedSummary
+                    ? fmt(endedSummary ? endedSummary.durationSec : seconds)
+                    : !isAi
+                      ? fmt(Math.max(0, bookedDurationMins * 60 - seconds))
+                      : fmt(seconds)}
                 </Text>
               </View>
 
@@ -3268,9 +3413,18 @@ export default function ConsultationScreen() {
           ) : null}
           <View style={{ marginTop: 16, padding: 16, borderRadius: 16, backgroundColor: colors.surfaceVariant, borderWidth: 1, borderColor: colors.cardBorder, gap: 8 }}>
             {[
-              ['Duration', fmt(seconds)],
-              ['Amount Charged', formatPrice(totalCharged > 0 ? totalCharged : Math.round((seconds / 60) * ratePerMin))],
-              ['Remaining Balance', formatPrice(balance)],
+              ['Duration', fmt(endedSummary ? endedSummary.durationSec : seconds)],
+              [
+                'Amount Charged',
+                formatPrice(
+                  endedSummary
+                    ? endedSummary.amountCharged
+                    : totalCharged > 0
+                      ? totalCharged
+                      : Math.round((seconds / 60) * ratePerMin)
+                ),
+              ],
+              ['Remaining Balance', formatPrice(endedSummary ? endedSummary.remainingBalance : balance)],
             ].map(([l, v]) => (
               <View key={l} style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
                 <Text style={{ color: colors.textSecondary, fontSize: 13 }}>{l}</Text>

@@ -143,6 +143,12 @@ export default function AstrologerDashboardScreen() {
   const [requestSent, setRequestSent] = useState<boolean>(false);
 
   // Profile & Directory Fields
+  const [nameUpdatedAt, setNameUpdatedAt] = useState<string>('');
+  const [showNameEditModal, setShowNameEditModal] = useState<boolean>(false);
+  const [showNameConfirmModal, setShowNameConfirmModal] = useState<boolean>(false);
+  const [showNameLockedModal, setShowNameLockedModal] = useState<boolean>(false);
+  const [nameDraft, setNameDraft] = useState<string>('');
+  const [isSavingName, setIsSavingName] = useState<boolean>(false);
   const [aboutBio, setAboutBio] = useState<string>('');
   const [specialties, setSpecialties] = useState<string>('');
   const [languagesText, setLanguagesText] = useState<string>('');
@@ -290,6 +296,7 @@ export default function AstrologerDashboardScreen() {
       }
       if (session.bio) setAboutBio(session.bio);
       if (session.city) setCity(session.city);
+      if (session.nameUpdatedAt) setNameUpdatedAt(String(session.nameUpdatedAt));
       if (typeof session.isOnline === 'boolean') setIsOnline(session.isOnline);
       if (typeof session.showOnWebsite === 'boolean') setShowOnWebsite(session.showOnWebsite);
 
@@ -307,6 +314,9 @@ export default function AstrologerDashboardScreen() {
         const blocked = await evaluateRemoteRestriction(remoteData);
         if (blocked) return;
         if (remoteData.name) setAstrologerName(remoteData.name);
+        if (remoteData.nameUpdatedAt || remoteData.lastNameChangedAt) {
+          setNameUpdatedAt(String(remoteData.nameUpdatedAt || remoteData.lastNameChangedAt));
+        }
         if (remoteData.email) setEmail(remoteData.email);
         if (remoteData.phone) setPhone(String(remoteData.phone));
         if (typeof remoteData.isOnline === 'boolean') setIsOnline(remoteData.isOnline);
@@ -487,24 +497,32 @@ export default function AstrologerDashboardScreen() {
     };
   }, [activeCallSession]);
 
+  const activeCallEndAtMsRef = useRef<number | null>(null);
+
   // 3. In-Call Countdown Timer & Immediate Remote Termination Sync
   useEffect(() => {
-    if (!activeCallSession) return;
+    if (!activeCallSession) {
+      activeCallEndAtMsRef.current = null;
+      return;
+    }
+    if (!activeCallEndAtMsRef.current) {
+      const durMins = getSessionDurationMins(activeCallSession);
+      activeCallEndAtMsRef.current = Date.now() + durMins * 60 * 1000;
+    }
     const id = setInterval(() => {
-      setCallTimeLeft((prev) => {
-        if (prev <= 1) {
-          clearInterval(id);
-          const cur = activeCallSessionRef.current;
-          if (cur) {
-            setTimeout(() => {
-              handleEndActiveCall(cur, { byPeer: false });
-            }, 0);
-          }
-          return 0;
+      if (!activeCallEndAtMsRef.current) return;
+      const nextLeft = Math.max(0, Math.ceil((activeCallEndAtMsRef.current - Date.now()) / 1000));
+      setCallTimeLeft(nextLeft);
+      if (nextLeft <= 0) {
+        clearInterval(id);
+        const cur = activeCallSessionRef.current;
+        if (cur) {
+          setTimeout(() => {
+            handleEndActiveCall(cur, { byPeer: false });
+          }, 0);
         }
-        return prev - 1;
-      });
-    }, 1000);
+      }
+    }, 500);
     return () => clearInterval(id);
   }, [activeCallSession]);
 
@@ -690,8 +708,11 @@ export default function AstrologerDashboardScreen() {
       const langsArray = languagesText.split(',').map((l) => l.trim()).filter(Boolean);
       const certArray = certifications.split(',').map((c) => c.trim()).filter(Boolean);
 
+      const isPlaceholderName = ['verified astrologer', 'astrologer', 'astrologer candidate', 'unknown astrologer', 'acharya'].includes(
+        astrologerName.trim().toLowerCase()
+      );
       await saveAstrologerProfileToFirestore(currentId, {
-        name: astrologerName,
+        ...(isPlaceholderName ? {} : { name: astrologerName }),
         about: aboutBio,
         bio: aboutBio,
         skills: skillsArray,
@@ -743,6 +764,136 @@ export default function AstrologerDashboardScreen() {
       showSnackBar('Saved profile details locally.');
     } finally {
       setIsSavingProfile(false);
+    }
+  };
+
+  const NAME_CHANGE_COOLDOWN_DAYS = 60;
+  const isGenericDisplayName = (val: string) =>
+    ['', 'verified astrologer', 'astrologer', 'astrologer candidate', 'unknown astrologer', 'acharya'].includes(
+      val.trim().toLowerCase()
+    );
+
+  const nameChangePolicy = useMemo(() => {
+    // Allow setting a real name if no change timestamp exists yet or current name is a placeholder
+    if (!nameUpdatedAt || isGenericDisplayName(astrologerName)) {
+      return {
+        canEdit: true,
+        daysRemaining: 0,
+        lastUpdatedStr: '',
+        nextAllowedStr: '',
+      };
+    }
+    const lastMs = Date.parse(nameUpdatedAt);
+    if (Number.isNaN(lastMs)) {
+      return {
+        canEdit: true,
+        daysRemaining: 0,
+        lastUpdatedStr: '',
+        nextAllowedStr: '',
+      };
+    }
+    const cooldownMs = NAME_CHANGE_COOLDOWN_DAYS * 24 * 60 * 60 * 1000;
+    const elapsedMs = Date.now() - lastMs;
+    if (elapsedMs >= cooldownMs) {
+      return {
+        canEdit: true,
+        daysRemaining: 0,
+        lastUpdatedStr: new Date(lastMs).toLocaleDateString('en-GB', {
+          day: '2-digit',
+          month: 'short',
+          year: 'numeric',
+        }),
+        nextAllowedStr: '',
+      };
+    }
+    const daysRemaining = Math.max(1, Math.ceil((cooldownMs - elapsedMs) / (24 * 60 * 60 * 1000)));
+    return {
+      canEdit: false,
+      daysRemaining,
+      lastUpdatedStr: new Date(lastMs).toLocaleDateString('en-GB', {
+        day: '2-digit',
+        month: 'short',
+        year: 'numeric',
+      }),
+      nextAllowedStr: new Date(lastMs + cooldownMs).toLocaleDateString('en-GB', {
+        day: '2-digit',
+        month: 'short',
+        year: 'numeric',
+      }),
+    };
+  }, [nameUpdatedAt, astrologerName]);
+
+  const handleContactAdminForNameChange = () => {
+    const subject = encodeURIComponent(`Astrologer Name Change Request (${currentId || phone || 'Portal'})`);
+    const body = encodeURIComponent(
+      `Namaste Admin Team,\n\nI would like to request a display name update on my AstroParihar Astrologer profile.\n\nCurrent Name: ${astrologerName}\nPhone: ${phone}\nAstrologer ID: ${currentId}\nRequested New Name: `
+    );
+    Linking.openURL(`mailto:${adminSupportEmail}?subject=${subject}&body=${body}`).catch(() => {
+      showSnackBar(`Please contact Admin at ${adminSupportEmail} for urgent name changes.`);
+    });
+  };
+
+  const handleOpenNameEdit = () => {
+    if (!nameChangePolicy.canEdit) {
+      setShowNameLockedModal(true);
+      return;
+    }
+    setNameDraft(isGenericDisplayName(astrologerName) ? '' : astrologerName);
+    setShowNameEditModal(true);
+  };
+
+  const handleProceedToNameConfirm = () => {
+    const trimmed = nameDraft.trim();
+    if (trimmed.length < 2) {
+      showSnackBar('Please enter a valid full name (at least 2 characters).', AppColors.error);
+      return;
+    }
+    if (isGenericDisplayName(trimmed)) {
+      showSnackBar('Please enter your actual display name.', AppColors.error);
+      return;
+    }
+    if (trimmed === astrologerName.trim()) {
+      showSnackBar('New name is the same as your current name.');
+      return;
+    }
+    setShowNameConfirmModal(true);
+  };
+
+  const handleConfirmSaveName = async () => {
+    const trimmed = nameDraft.trim();
+    if (!trimmed || !currentId) return;
+    setIsSavingName(true);
+    const nowIso = new Date().toISOString();
+    try {
+      const ok = await saveAstrologerProfileToFirestore(currentId, {
+        name: trimmed,
+        nameUpdatedAt: nowIso,
+        updatedAt: nowIso,
+      });
+      await AsyncStorage.removeItem('astroparihar_real_astrologers_cache');
+      const raw = await AsyncStorage.getItem(ASTRO_SESSION_KEY);
+      const existing = raw ? JSON.parse(raw) : {};
+      await AsyncStorage.setItem(
+        ASTRO_SESSION_KEY,
+        JSON.stringify({
+          ...existing,
+          name: trimmed,
+          nameUpdatedAt: nowIso,
+        })
+      );
+      setAstrologerName(trimmed);
+      setNameUpdatedAt(nowIso);
+      setShowNameConfirmModal(false);
+      setShowNameEditModal(false);
+      showSnackBar(
+        ok
+          ? `Display name updated to "${trimmed}". Next change available after 60 days (or contact Admin).`
+          : `Saved "${trimmed}" locally. Contact Admin (${adminSupportEmail}) if needed.`
+      );
+    } catch {
+      showSnackBar('Could not update display name. Please try again or contact Admin.', AppColors.error);
+    } finally {
+      setIsSavingName(false);
     }
   };
 
@@ -894,6 +1045,7 @@ export default function AstrologerDashboardScreen() {
       shouldUseDirectWebRtc().catch(() => true),
       requestCallMediaPermissions(isVideoCall).catch(() => false),
     ]);
+    activeCallEndAtMsRef.current = Date.now() + durMins * 60 * 1000;
     setCallTimeLeft(durMins * 60);
     setUseWebRtcFallback(useDirectRtc);
     setUseWebZegoView(Platform.OS !== 'web');
@@ -2421,7 +2573,43 @@ export default function AstrologerDashboardScreen() {
               <Text style={{ color: colors.textPrimary, fontSize: 19, fontWeight: '800', marginTop: 10 }}>
                 {astrologerName}
               </Text>
-              <Text style={{ color: colors.goldAccent, fontSize: 12.5, fontWeight: '700', marginTop: 2 }}>
+              <Pressable
+                onPress={handleOpenNameEdit}
+                style={{
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  gap: 5,
+                  marginTop: 6,
+                  paddingHorizontal: 11,
+                  paddingVertical: 5,
+                  borderRadius: 100,
+                  backgroundColor: nameChangePolicy.canEdit
+                    ? withAlpha(colors.goldAccent, 24)
+                    : colors.surfaceVariant,
+                  borderWidth: 1,
+                  borderColor: nameChangePolicy.canEdit
+                    ? colors.goldAccent
+                    : colors.cardBorder,
+                }}
+              >
+                <AppIcon
+                  name={nameChangePolicy.canEdit ? 'edit' : 'lock_outline'}
+                  size={13}
+                  color={nameChangePolicy.canEdit ? colors.goldAccent : colors.textMuted}
+                />
+                <Text
+                  style={{
+                    color: nameChangePolicy.canEdit ? colors.textPrimary : colors.textMuted,
+                    fontSize: 11.5,
+                    fontWeight: '700',
+                  }}
+                >
+                  {nameChangePolicy.canEdit
+                    ? 'Edit Name'
+                    : `Name Locked (${nameChangePolicy.daysRemaining}d left)`}
+                </Text>
+              </Pressable>
+              <Text style={{ color: colors.goldAccent, fontSize: 12.5, fontWeight: '700', marginTop: 6 }}>
                 {specialties || 'Vedic Jyotish'}
               </Text>
 
@@ -2470,6 +2658,64 @@ export default function AstrologerDashboardScreen() {
             >
               <Text style={{ color: colors.textPrimary, fontSize: 15.5, fontWeight: '800' }}>
                 {cms.profileLocationTitle || 'Location & Contact'}
+              </Text>
+
+              <Text style={[styles.fieldLabel, { color: colors.textSecondary }]}>
+                Display Name (Editable once every 60 days)
+              </Text>
+              <Pressable
+                onPress={handleOpenNameEdit}
+                style={[
+                  styles.input,
+                  {
+                    backgroundColor: colors.surfaceVariant,
+                    borderColor: colors.cardBorder,
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    paddingVertical: 11,
+                  },
+                ]}
+              >
+                <Text
+                  numberOfLines={1}
+                  style={{ color: colors.textPrimary, fontSize: 14, fontWeight: '600', flex: 1, marginRight: 8 }}
+                >
+                  {astrologerName}
+                </Text>
+                <View
+                  style={{
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    gap: 4,
+                    paddingHorizontal: 9,
+                    paddingVertical: 4,
+                    borderRadius: 8,
+                    backgroundColor: nameChangePolicy.canEdit
+                      ? withAlpha(colors.goldAccent, 30)
+                      : withAlpha(colors.textMuted, 25),
+                  }}
+                >
+                  <AppIcon
+                    name={nameChangePolicy.canEdit ? 'edit' : 'lock_outline'}
+                    size={12}
+                    color={nameChangePolicy.canEdit ? colors.goldAccent : colors.textSecondary}
+                  />
+                  <Text
+                    style={{
+                      color: nameChangePolicy.canEdit ? colors.textPrimary : colors.textSecondary,
+                      fontSize: 11,
+                      fontWeight: '700',
+                    }}
+                  >
+                    {nameChangePolicy.canEdit ? 'Change' : `${nameChangePolicy.daysRemaining}d lock`}
+                  </Text>
+                </View>
+              </Pressable>
+              <Text style={{ color: colors.textMuted, fontSize: 11, marginTop: 4 }}>
+                {nameChangePolicy.canEdit
+                  ? `Name can only be changed once every 60 days. For special corrections, contact Admin (${adminSupportEmail}).`
+                  : `Last changed on ${nameChangePolicy.lastUpdatedStr}. Next change allowed on ${nameChangePolicy.nextAllowedStr}. Need urgent help? Contact Admin.`}
               </Text>
 
               <Text style={[styles.fieldLabel, { color: colors.textSecondary }]}>Email (Verified)</Text>
@@ -3191,6 +3437,239 @@ export default function AstrologerDashboardScreen() {
             style={{ marginTop: 18, width: '100%' }}
             paddingV={12}
           />
+        </View>
+      </Dialog>
+
+      {/* Name Edit Modal (Available once every 60 days) */}
+      <Dialog
+        visible={showNameEditModal}
+        onClose={() => {
+          if (!isSavingName) setShowNameEditModal(false);
+        }}
+      >
+        <View>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 10 }}>
+            <View
+              style={{
+                width: 42,
+                height: 42,
+                borderRadius: 14,
+                backgroundColor: withAlpha(colors.goldAccent, 28),
+                alignItems: 'center',
+                justifyContent: 'center',
+              }}
+            >
+              <AppIcon name="badge" size={22} color={colors.goldAccent} />
+            </View>
+            <View style={{ flex: 1 }}>
+              <Text style={{ color: colors.textPrimary, fontSize: 17, fontWeight: '800' }}>
+                Edit Display Name
+              </Text>
+              <Text style={{ color: colors.textMuted, fontSize: 11.5, marginTop: 1 }}>
+                Allowed once every 60 days
+              </Text>
+            </View>
+          </View>
+
+          <View
+            style={{
+              padding: 11,
+              borderRadius: 12,
+              backgroundColor: withAlpha(colors.goldAccent, 22),
+              borderWidth: 1,
+              borderColor: withAlpha(colors.goldAccent, 80),
+              marginBottom: 12,
+            }}
+          >
+            <Text style={{ color: colors.textPrimary, fontSize: 12, lineHeight: 18 }}>
+              You can change your display name only once every <Text style={{ fontWeight: '800' }}>60 days</Text>. After saving, it will be locked for 60 days. For urgent changes before 60 days, please contact Admin ({adminSupportEmail}).
+            </Text>
+          </View>
+
+          <Text style={[styles.fieldLabel, { color: colors.textSecondary, marginTop: 0 }]}>
+            New Display Name
+          </Text>
+          <TextInput
+            value={nameDraft}
+            onChangeText={setNameDraft}
+            placeholder="Enter your full display name"
+            placeholderTextColor={colors.textMuted}
+            maxLength={60}
+            style={[
+              styles.input,
+              {
+                backgroundColor: colors.surfaceVariant,
+                borderColor: colors.cardBorder,
+                color: colors.textPrimary,
+              },
+            ]}
+          />
+
+          <Pressable
+            onPress={handleContactAdminForNameChange}
+            style={{
+              flexDirection: 'row',
+              alignItems: 'center',
+              gap: 6,
+              marginTop: 10,
+              alignSelf: 'flex-start',
+            }}
+          >
+            <AppIcon name="mail_outline" size={14} color={colors.goldAccent} />
+            <Text style={{ color: colors.goldAccent, fontSize: 12, fontWeight: '700' }}>
+              Need help? Contact Admin ({adminSupportEmail})
+            </Text>
+          </Pressable>
+
+          <View style={{ flexDirection: 'row', gap: 10, marginTop: 16 }}>
+            <OutlinedButton
+              label="Cancel"
+              onPress={() => setShowNameEditModal(false)}
+              color={colors.textSecondary}
+              borderColor={colors.cardBorder}
+              style={{ flex: 1 }}
+              paddingV={12}
+            />
+            <ElevatedButton
+              label="Save Name"
+              onPress={handleProceedToNameConfirm}
+              style={{ flex: 1 }}
+              paddingV={12}
+            />
+          </View>
+        </View>
+      </Dialog>
+
+      {/* Confirmation Popup While Saving Name */}
+      <Dialog
+        visible={showNameConfirmModal}
+        onClose={() => {
+          if (!isSavingName) setShowNameConfirmModal(false);
+        }}
+      >
+        <View style={{ alignItems: 'center' }}>
+          <View
+            style={{
+              width: 54,
+              height: 54,
+              borderRadius: 18,
+              backgroundColor: withAlpha(colors.goldAccent, 30),
+              alignItems: 'center',
+              justifyContent: 'center',
+              marginBottom: 12,
+            }}
+          >
+            <AppIcon name="info_outline" size={28} color={colors.goldAccent} />
+          </View>
+          <Text style={{ color: colors.textPrimary, fontSize: 18, fontWeight: '800', textAlign: 'center' }}>
+            Confirm Display Name Change
+          </Text>
+          <Text style={{ color: colors.textSecondary, fontSize: 12.5, textAlign: 'center', marginTop: 8, lineHeight: 19 }}>
+            Are you sure you want to update your name to{' '}
+            <Text style={{ color: colors.textPrimary, fontWeight: '800' }}>"{nameDraft.trim()}"</Text>?
+          </Text>
+          <View
+            style={{
+              width: '100%',
+              marginTop: 12,
+              padding: 12,
+              borderRadius: 12,
+              backgroundColor: colors.surfaceVariant,
+              borderWidth: 1,
+              borderColor: colors.cardBorder,
+            }}
+          >
+            <Text style={{ color: colors.textPrimary, fontSize: 12, lineHeight: 18, textAlign: 'center' }}>
+              Once saved, you can only change your name again after <Text style={{ fontWeight: '800' }}>60 days</Text>. For any urgent corrections during the lock period, please contact Admin at{' '}
+              <Text style={{ fontWeight: '800', color: colors.goldAccent }}>{adminSupportEmail}</Text>.
+            </Text>
+          </View>
+          <View style={{ flexDirection: 'row', gap: 10, marginTop: 16, width: '100%' }}>
+            <OutlinedButton
+              label="Cancel"
+              onPress={() => !isSavingName && setShowNameConfirmModal(false)}
+              color={colors.textSecondary}
+              borderColor={colors.cardBorder}
+              style={{ flex: 1 }}
+              paddingV={12}
+            />
+            <ElevatedButton
+              label={isSavingName ? 'Saving...' : 'Yes, Save Name'}
+              loading={isSavingName}
+              onPress={handleConfirmSaveName}
+              style={{ flex: 1 }}
+              paddingV={12}
+            />
+          </View>
+        </View>
+      </Dialog>
+
+      {/* 60-Day Name Change Cooldown Popup */}
+      <Dialog visible={showNameLockedModal} onClose={() => setShowNameLockedModal(false)}>
+        <View style={{ alignItems: 'center' }}>
+          <View
+            style={{
+              width: 54,
+              height: 54,
+              borderRadius: 18,
+              backgroundColor: 'rgba(217, 119, 6, 0.14)',
+              alignItems: 'center',
+              justifyContent: 'center',
+              marginBottom: 12,
+            }}
+          >
+            <AppIcon name="lock_clock" size={28} color="#D97706" />
+          </View>
+          <Text style={{ color: colors.textPrimary, fontSize: 18, fontWeight: '800', textAlign: 'center' }}>
+            Name Edit Locked (60-Day Policy)
+          </Text>
+          <Text style={{ color: colors.textSecondary, fontSize: 13, textAlign: 'center', marginTop: 8, lineHeight: 19 }}>
+            You can change your display name only once every <Text style={{ fontWeight: '800', color: colors.textPrimary }}>60 days</Text>.
+          </Text>
+          <View
+            style={{
+              width: '100%',
+              marginTop: 12,
+              padding: 12,
+              borderRadius: 12,
+              backgroundColor: colors.surfaceVariant,
+              borderWidth: 1,
+              borderColor: colors.cardBorder,
+              gap: 4,
+            }}
+          >
+            <Text style={{ color: colors.textPrimary, fontSize: 12.5, fontWeight: '700', textAlign: 'center' }}>
+              {nameChangePolicy.daysRemaining} day(s) remaining
+            </Text>
+            {nameChangePolicy.nextAllowedStr ? (
+              <Text style={{ color: colors.textMuted, fontSize: 11.5, textAlign: 'center' }}>
+                Last updated: {nameChangePolicy.lastUpdatedStr} · Unlocks on {nameChangePolicy.nextAllowedStr}
+              </Text>
+            ) : null}
+            <Text style={{ color: colors.textSecondary, fontSize: 12, textAlign: 'center', marginTop: 6, lineHeight: 17 }}>
+              To change your name urgently before 60 days, please contact Admin ({adminSupportEmail}).
+            </Text>
+          </View>
+          <View style={{ flexDirection: 'row', gap: 10, marginTop: 16, width: '100%' }}>
+            <OutlinedButton
+              label="Close"
+              onPress={() => setShowNameLockedModal(false)}
+              color={colors.textSecondary}
+              borderColor={colors.cardBorder}
+              style={{ flex: 1 }}
+              paddingV={12}
+            />
+            <ElevatedButton
+              label="Contact Admin"
+              icon="mail_outline"
+              onPress={() => {
+                setShowNameLockedModal(false);
+                handleContactAdminForNameChange();
+              }}
+              style={{ flex: 1 }}
+              paddingV={12}
+            />
+          </View>
         </View>
       </Dialog>
 

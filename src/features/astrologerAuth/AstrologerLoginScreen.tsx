@@ -19,6 +19,7 @@ import {
   BackHandler,
   Keyboard,
   KeyboardAvoidingView,
+  LayoutAnimation,
   Linking,
   Platform,
   Pressable,
@@ -99,6 +100,7 @@ export default function AstrologerLoginScreen() {
   const [astrologerName, setAstrologerName] = useState('Acharya');
   const [verifiedAstrologerId, setVerifiedAstrologerId] = useState<string | null>(null);
   const [showLanguageSheet, setShowLanguageSheet] = useState(false);
+  const [keyboardHeight, setKeyboardHeight] = useState(0);
   const globalLanguage = useLanguageStore((s) => s.selectedLanguage);
   const setGlobalLanguage = useLanguageStore((s) => s.setLanguage);
 
@@ -134,6 +136,24 @@ export default function AstrologerLoginScreen() {
       return true;
     });
     return () => sub.remove();
+  }, []);
+
+  useEffect(() => {
+    const showEvent = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
+    const hideEvent = Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide';
+    const showSub = Keyboard.addListener(showEvent, (e) => {
+      const h = e?.endCoordinates?.height || 0;
+      LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
+      setKeyboardHeight((prev) => (prev === h ? prev : h));
+    });
+    const hideSub = Keyboard.addListener(hideEvent, () => {
+      LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
+      setKeyboardHeight((prev) => (prev === 0 ? prev : 0));
+    });
+    return () => {
+      showSub.remove();
+      hideSub.remove();
+    };
   }, []);
 
   // Countdown timer for OTP resend
@@ -450,15 +470,18 @@ export default function AstrologerLoginScreen() {
 
       <KeyboardAvoidingView
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-        style={{ flex: 1 }}
+        style={{
+          flex: 1,
+          paddingBottom: Platform.OS === 'android' && keyboardHeight > 0 ? keyboardHeight : 0,
+        }}
       >
         <ScrollView
           contentContainerStyle={{
             paddingHorizontal: 22,
-            paddingTop: 16,
-            paddingBottom: insets.bottom + 28,
+            paddingTop: keyboardHeight > 0 ? 12 : 16,
+            paddingBottom: keyboardHeight > 0 ? 18 : insets.bottom + 28,
             flexGrow: 1,
-            justifyContent: 'center',
+            justifyContent: keyboardHeight > 0 ? 'flex-start' : 'center',
           }}
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}
@@ -470,11 +493,12 @@ export default function AstrologerLoginScreen() {
               {
                 backgroundColor: colors.surface,
                 borderColor: colors.cardBorder,
+                paddingVertical: keyboardHeight > 0 ? 18 : 26,
               },
             ]}
           >
             {/* Card Header */}
-            <View style={{ alignItems: 'center', marginBottom: 22 }}>
+            <View style={{ alignItems: 'center', marginBottom: keyboardHeight > 0 ? 14 : 22 }}>
               <View
                 style={[
                   styles.iconCircle,
@@ -666,6 +690,16 @@ export default function AstrologerLoginScreen() {
                           }}
                         >
                           {error}
+                        </Text>
+                        <Text
+                          style={{
+                            color: colors.isLight ? '#991B1B' : '#FCA5A5',
+                            fontSize: 11.5,
+                            fontWeight: '700',
+                            marginTop: 6,
+                          }}
+                        >
+                          {`Contact Admin: ${supportEmail}`}
                         </Text>
 
                         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10, marginTop: 14 }}>
@@ -876,6 +910,16 @@ export default function AstrologerLoginScreen() {
                         >
                           {error}
                         </Text>
+                        <Text
+                          style={{
+                            color: colors.isLight ? '#991B1B' : '#FCA5A5',
+                            fontSize: 11.5,
+                            fontWeight: '700',
+                            marginTop: 6,
+                          }}
+                        >
+                          {`Contact Admin: ${supportEmail}`}
+                        </Text>
                         <View style={{ flexDirection: 'row', marginTop: 12 }}>
                           <Pressable
                             onPress={openContactAdmin}
@@ -949,6 +993,16 @@ export default function AstrologerLoginScreen() {
                           }}
                         >
                           {error}
+                        </Text>
+                        <Text
+                          style={{
+                            color: colors.isLight ? '#991B1B' : '#FCA5A5',
+                            fontSize: 11.5,
+                            fontWeight: '700',
+                            marginTop: 6,
+                          }}
+                        >
+                          {`Contact Admin: ${supportEmail}`}
                         </Text>
                         <Text
                           style={{

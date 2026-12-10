@@ -144,9 +144,11 @@ export default function SignInScreen() {
     const hideEvent = Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide';
     const showSub = Keyboard.addListener(showEvent, (e) => {
       const h = e.endCoordinates.height;
+      LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
       setKeyboardHeight((prev) => (prev === h ? prev : h));
     });
     const hideSub = Keyboard.addListener(hideEvent, () => {
+      LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
       setKeyboardHeight((prev) => (prev === 0 ? prev : 0));
     });
     return () => {
@@ -346,17 +348,22 @@ export default function SignInScreen() {
         <ScrollView
           contentContainerStyle={{
             paddingHorizontal: 24,
-            paddingTop: 16,
-            paddingBottom: insets.bottom + 24,
+            paddingTop: keyboardHeight > 0 ? 10 : 16,
+            paddingBottom: keyboardHeight > 0 ? 16 : insets.bottom + 24,
             flexGrow: 1,
-            justifyContent: 'center',
+            justifyContent: keyboardHeight > 0 ? 'flex-start' : 'center',
           }}
           keyboardShouldPersistTaps="handled"
           keyboardDismissMode="on-drag"
         >
           {/* Logo Header */}
-          <View style={{ alignItems: 'center', marginBottom: 28 }}>
-            <View style={{ width: Math.min(width * 0.7, 260), height: Math.min(width * 0.7, 260) * 0.5 }}>
+          <View style={{ alignItems: 'center', marginBottom: keyboardHeight > 0 ? 14 : 28 }}>
+            <View
+              style={{
+                width: Math.min(width * 0.7, keyboardHeight > 0 ? 190 : 260),
+                height: Math.min(width * 0.7, keyboardHeight > 0 ? 190 : 260) * 0.5,
+              }}
+            >
               <Image
                 source={
                   signInCms.logoImageUrl

@@ -456,6 +456,11 @@ function toFirestoreValue(val: any): any {
   return { stringValue: String(val) };
 }
 
+function isGenericAstroName(val: any): boolean {
+  const s = String(val || '').trim().toLowerCase();
+  return !s || ['verified astrologer', 'astrologer', 'astrologer candidate', 'unknown astrologer', 'acharya'].includes(s);
+}
+
 /**
  * 8. Fetch Astrologer Profile from Firestore (`astrologers/{id}` or `candidates/{id}`)
  */
@@ -464,21 +469,26 @@ export async function fetchAstrologerProfileFromFirestore(
 ): Promise<Record<string, any> | null> {
   if (!astrologerId) return null;
   try {
-    const res1 = await fetch(
-      `${FIRESTORE_BASE_URL}/astrologers/${encodeURIComponent(astrologerId)}?key=${FIREBASE_API_KEY}`
-    );
-    if (res1.ok) {
-      const docData = await res1.json();
-      return parseFirestoreDoc(docData);
-    }
+    const [res1, res2] = await Promise.all([
+      fetch(`${FIRESTORE_BASE_URL}/astrologers/${encodeURIComponent(astrologerId)}?key=${FIREBASE_API_KEY}`),
+      fetch(`${FIRESTORE_BASE_URL}/candidates/${encodeURIComponent(astrologerId)}?key=${FIREBASE_API_KEY}`),
+    ]);
 
-    const res2 = await fetch(
-      `${FIRESTORE_BASE_URL}/candidates/${encodeURIComponent(astrologerId)}?key=${FIREBASE_API_KEY}`
-    );
-    if (res2.ok) {
-      const docData = await res2.json();
-      return parseFirestoreDoc(docData);
+    const astDoc = res1.ok ? parseFirestoreDoc(await res1.json()) : null;
+    const candDoc = res2.ok ? parseFirestoreDoc(await res2.json()) : null;
+
+    if (astDoc && candDoc) {
+      const merged = { ...candDoc, ...astDoc };
+      if (isGenericAstroName(astDoc.name)) {
+        const candRealName = [candDoc.name, candDoc.fullName, candDoc.applicationData?.name].find(
+          (n) => !isGenericAstroName(n)
+        );
+        if (candRealName) merged.name = String(candRealName).trim();
+      }
+      return merged;
     }
+    if (astDoc) return astDoc;
+    if (candDoc) return candDoc;
   } catch (err) {
     console.warn('fetchAstrologerProfileFromFirestore error:', err);
   }
@@ -513,6 +523,30 @@ export async function saveAstrologerProfileToFirestore(
         body: JSON.stringify({ fields }),
       }
     );
+
+    // Best-effort sync of name / nameUpdatedAt to candidates/{id} when present
+    if (res.ok && (updates.name || updates.nameUpdatedAt)) {
+      const candPatch: Record<string, any> = {};
+      if (updates.name && !isGenericAstroName(updates.name)) candPatch.name = updates.name;
+      if (updates.nameUpdatedAt) candPatch.nameUpdatedAt = updates.nameUpdatedAt;
+      const candKeys = Object.keys(candPatch);
+      if (candKeys.length > 0) {
+        const candMask = candKeys.map((k) => `updateMask.fieldPaths=${encodeURIComponent(k)}`).join('&');
+        const candFields: Record<string, any> = {};
+        candKeys.forEach((k) => {
+          candFields[k] = toFirestoreValue(candPatch[k]);
+        });
+        fetch(
+          `${FIRESTORE_BASE_URL}/candidates/${encodeURIComponent(astrologerId)}?${candMask}&key=${FIREBASE_API_KEY}`,
+          {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ fields: candFields }),
+          }
+        ).catch(() => {});
+      }
+    }
+
     return res.ok;
   } catch (err) {
     console.warn('saveAstrologerProfileToFirestore error:', err);
