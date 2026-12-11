@@ -1782,6 +1782,7 @@ function AiAstrologersCarousel({ aiAstrologers = [] }: { aiAstrologers?: LiveAst
   const aiCms = useAppScreensCmsStore((s) => s.config.home.aiAstrologers);
   const formatRate = useCurrencyStore((s) => s.formatRate);
   const aiChatPrice = useCurrencyStore((s) => s.pricingSettings.aiChatPricePerMinute) || 25;
+  const aiChatPriceUSD = useCurrencyStore((s) => s.pricingSettings.aiChatPricePerMinuteUSD) || 0.30;
   const displayList = aiAstrologers && aiAstrologers.length > 0 ? aiAstrologers : DEFAULT_AI_ASTROLOGERS;
 
   return (
@@ -1914,7 +1915,7 @@ function AiAstrologersCarousel({ aiAstrologers = [] }: { aiAstrologers?: LiveAst
 
               <View style={{ marginTop: 6, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
                 <Text style={{ color: colors.textPrimary, fontSize: 12, fontWeight: '700' }}>
-                  {formatRate(aiChatPrice)}
+                  {formatRate(aiChatPrice, aiChatPriceUSD)}
                 </Text>
                 <View
                   style={{
@@ -2344,6 +2345,7 @@ export default function HomeDashboardScreen() {
       const [realList, aiList] = await Promise.all([
         fetchRealAstrologers(forceFresh),
         fetchAiAstrologers(forceFresh),
+        useCurrencyStore.getState().refreshPricingSettings(),
       ]);
       if (Array.isArray(realList)) setRealAstrologers(realList);
       if (aiList && aiList.length > 0) setAiAstrologers(aiList);

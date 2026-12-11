@@ -314,7 +314,7 @@ export function AstrologerCard({ data, index }: { data: AstrologerData; index: n
       const roomID = generateZegoRoomId('ai_call');
       push(AppRoutes.consultationScreen, {
         type: 'voice',
-        astrologer: { ...data, price: effectivePrice },
+        astrologer: { ...data, price: aiVoicePrice },
         roomID,
       });
     } else {
@@ -325,12 +325,18 @@ export function AstrologerCard({ data, index }: { data: AstrologerData; index: n
   const id = `liveAstrologers.card.${index}`;
   const colors = useThemeColors();
   const cms = useAppScreensCmsStore((s) => s.config.liveAstrologers);
+  const formatPrice = useCurrencyStore((s) => s.formatPrice);
   const formatRate = useCurrencyStore((s) => s.formatRate);
   const pricingSettings = useCurrencyStore((s) => s.pricingSettings);
   const defaultRate = pricingSettings.humanAstrologerDefaultRate || 25;
+  const aiChatPrice = pricingSettings.aiChatPricePerMinute || 5;
+  const aiChatPriceUSD = pricingSettings.aiChatPricePerMinuteUSD || 0.50;
+  const aiVoicePrice = pricingSettings.aiVoicePricePerMinute || 10;
+  const aiVoicePriceUSD = pricingSettings.aiVoicePricePerMinuteUSD || 0.75;
   const effectivePrice = isAi
-    ? (pricingSettings.aiChatPricePerMinute || 25)
+    ? aiVoicePrice
     : (Number(data.price) > 0 ? Number(data.price) : defaultRate);
+  const effectivePriceUSD = isAi ? aiVoicePriceUSD : undefined;
 
   return (
     <Animated.View style={[{ marginBottom: 12 }, anim]}>
@@ -430,7 +436,7 @@ export function AstrologerCard({ data, index }: { data: AstrologerData; index: n
                 }}
               >
                 <Text style={{ color: colors.isLight ? '#92400E' : colors.goldAccent, fontSize: 12.5, fontWeight: '800' }}>
-                  {formatRate(effectivePrice)}
+                  {formatRate(effectivePrice, effectivePriceUSD)}
                 </Text>
               </View>
             </View>
@@ -519,8 +525,8 @@ export function AstrologerCard({ data, index }: { data: AstrologerData; index: n
                     }}
                   >
                     <AppIcon name={isAi ? 'auto_awesome_rounded' : 'chat_bubble_outline_rounded'} color="#FFFFFF" size={12} />
-                    <Text style={{ marginLeft: 4, color: '#FFFFFF', fontSize: 11.5, fontWeight: '700' }}>
-                      {isAi ? cms.cardChatAi : cms.cardChat}
+                    <Text numberOfLines={1} style={{ marginLeft: 4, color: '#FFFFFF', fontSize: 11, fontWeight: '700' }}>
+                      {isAi ? `${cms.cardChatAi} · ${formatPrice(aiChatPrice, aiChatPriceUSD)}/m` : cms.cardChat}
                     </Text>
                   </Pressable>
 
@@ -540,8 +546,8 @@ export function AstrologerCard({ data, index }: { data: AstrologerData; index: n
                     }}
                   >
                     <AppIcon name={isAi ? 'headset_mic_rounded' : 'call_rounded'} color={colors.isLight ? '#8B5E0D' : colors.goldAccent} size={12} />
-                    <Text style={{ marginLeft: 4, color: colors.isLight ? '#8B5E0D' : colors.goldAccent, fontSize: 11.5, fontWeight: '700' }}>
-                      {isAi ? cms.cardVoiceAi : cms.cardCall}
+                    <Text numberOfLines={1} style={{ marginLeft: 4, color: colors.isLight ? '#8B5E0D' : colors.goldAccent, fontSize: 11, fontWeight: '700' }}>
+                      {isAi ? `${cms.cardVoiceAi} · ${formatPrice(aiVoicePrice, aiVoicePriceUSD)}/m` : cms.cardCall}
                     </Text>
                   </Pressable>
                 </>
@@ -994,6 +1000,7 @@ export default function LiveAstrologersScreen() {
       const [realList, aiList] = await Promise.all([
         fetchRealAstrologers(forceFresh),
         fetchAiAstrologers(forceFresh),
+        useCurrencyStore.getState().refreshPricingSettings(),
       ]);
 
       if (Array.isArray(realList)) {
@@ -1010,7 +1017,7 @@ export default function LiveAstrologersScreen() {
           rating: a.rating,
           reviews: a.reviews,
           consultations: `${a.reviews}+`,
-          price: useCurrencyStore.getState().pricingSettings.aiChatPricePerMinute || 25,
+          price: useCurrencyStore.getState().pricingSettings.aiVoicePricePerMinute || 10,
           isOnline: a.isOnline,
           languages: a.languages,
           imageUrl: a.imageUrl,

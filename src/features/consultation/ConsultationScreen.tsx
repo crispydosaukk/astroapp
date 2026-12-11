@@ -647,7 +647,13 @@ export default function ConsultationScreen() {
   const isAi = Boolean((astro as any)?.isAi || astro.name?.includes('(AI)') || (astro.title && astro.title.toLowerCase().includes('ai')));
   // Unified dynamic pricing for all AI astrologers (admin controlled)
   const dynamicAiVoiceRate = useCurrencyStore((s) => s.pricingSettings.aiVoicePricePerMinute) || 25;
+  const dynamicAiVoiceRateUSD = useCurrencyStore((s) => s.pricingSettings.aiVoicePricePerMinuteUSD) || 0.30;
   const ratePerMin = isAi ? dynamicAiVoiceRate : Number(astro.price ?? 25);
+  const ratePerMinUSD = isAi ? dynamicAiVoiceRateUSD : undefined;
+
+  useEffect(() => {
+    void useCurrencyStore.getState().refreshPricingSettings();
+  }, []);
   const initialAstroGender: 'male' | 'female' =
     (astro as any)?.voiceGender === 'female' || (astro as any)?.gender === 'female'
       ? 'female'
@@ -3868,7 +3874,7 @@ export default function ConsultationScreen() {
                   {selectedLanguage === 'Telugu' ? 'నిమిషానికి రుసుము:' : selectedLanguage === 'Hindi' ? 'प्रति मिनट दर:' : 'Rate per Minute:'}
                 </Text>
                 <Text style={{ color: '#FFFFFF', fontSize: 13, fontWeight: '700' }}>
-                  {formatPrice(ratePerMin)} / min
+                  {formatPrice(ratePerMin, ratePerMinUSD)} / min
                 </Text>
               </View>
 
@@ -3879,7 +3885,7 @@ export default function ConsultationScreen() {
                   {selectedLanguage === 'Telugu' ? '5 నిమిషాలకు అవసరమైనది:' : selectedLanguage === 'Hindi' ? '5 मिनट हेतु आवश्यक:' : 'Required for 5 Min:'}
                 </Text>
                 <Text style={{ color: '#FFD700', fontSize: 15, fontWeight: '900' }}>
-                  {formatPrice(ratePerMin * 5)}
+                  {formatPrice(ratePerMin * 5, ratePerMinUSD !== undefined ? ratePerMinUSD * 5 : undefined)}
                 </Text>
               </View>
             </View>
@@ -3895,10 +3901,10 @@ export default function ConsultationScreen() {
               }}
             >
               {selectedLanguage === 'Telugu'
-                ? `జ్యోతిష నిపుణులతో నిరంతరాయంగా మాట్లాడటానికి కనీసం 5 నిమిషాల బ్యాలెన్స్ (${formatPrice(ratePerMin * 5)}) నిర్వహించాలి. దయచేసి రీఛార్జ్ చేయండి.`
+                ? `జ్యోతిష నిపుణులతో నిరంతరాయంగా మాట్లాడటానికి కనీసం 5 నిమిషాల బ్యాలెన్స్ (${formatPrice(ratePerMin * 5, ratePerMinUSD !== undefined ? ratePerMinUSD * 5 : undefined)}) నిర్వహించాలి. దయచేసి రీఛార్జ్ చేయండి.`
                 : selectedLanguage === 'Hindi'
-                  ? `निर्बाध परामर्श हेतु वॉलेट में न्यूनतम 5 मिनट का बैलेंस (${formatPrice(ratePerMin * 5)}) होना आवश्यक है। कृपया आगे बढ़ने के लिए रिचार्ज करें।`
-                  : `To maintain an uninterrupted divine consultation, please maintain at least 5 minutes balance (${formatPrice(ratePerMin * 5)}) in your wallet.`}
+                  ? `निर्बाध परामर्श हेतु वॉलेट में न्यूनतम 5 मिनट का बैलेंस (${formatPrice(ratePerMin * 5, ratePerMinUSD !== undefined ? ratePerMinUSD * 5 : undefined)}) होना आवश्यक है। कृपया आगे बढ़ने के लिए रिचार्ज करें।`
+                  : `To maintain an uninterrupted divine consultation, please maintain at least 5 minutes balance (${formatPrice(ratePerMin * 5, ratePerMinUSD !== undefined ? ratePerMinUSD * 5 : undefined)}) in your wallet.`}
             </Text>
 
             {/* Action Buttons */}

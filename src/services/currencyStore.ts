@@ -1,5 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { create } from 'zustand';
+import { BASE_URL } from '@/config/api';
 
 export type CurrencyCode = 'INR' | 'USD';
 
@@ -73,6 +74,7 @@ interface CurrencyStoreState {
   initialized: boolean;
 
   initCurrency: () => Promise<void>;
+  refreshPricingSettings: () => Promise<void>;
   setCurrencyCode: (code: CurrencyCode) => Promise<void>;
   toggleCurrency: () => Promise<void>;
   convertPrice: (amountInINR: number | string, amountInUSD?: number | string) => number;
@@ -161,47 +163,113 @@ export const useCurrencyStore = create<CurrencyStoreState>((set, get) => ({
         initialized: true,
       });
 
-      // 4. Fetch dynamic pricing from Firestore settings/general
-      (async () => {
-        try {
-          const controller = new AbortController();
-          const timer = setTimeout(() => controller.abort(), 4000);
-          const res = await fetch(FIRESTORE_SETTINGS_URL, { signal: controller.signal });
-          clearTimeout(timer);
-          if (res.ok) {
-            const data = await res.json();
-            const f = data.fields || {};
-            const num = (v: any, fallback: number) => {
-              if (!v) return fallback;
-              const val = v.doubleValue !== undefined ? Number(v.doubleValue) : v.integerValue !== undefined ? Number(v.integerValue) : fallback;
-              return isNaN(val) ? fallback : val;
-            };
-
-            const updatedPricing: DynamicPricingSettings = {
-              newUserTrialMinutes: num(f.newUserTrialMinutes, 5),
-              aiChatPricePerMinute: num(f.aiChatPricePerMinute, 25),
-              aiChatPricePerPrompt: num(f.aiChatPricePerPrompt, num(f.aiChatPricePerMinute, 25)),
-              aiVoicePricePerMinute: num(f.aiVoicePricePerMinute, 25),
-              aiChatPricePerMinuteUSD: num(f.aiChatPricePerMinuteUSD, 0.30),
-              aiChatPricePerPromptUSD: num(f.aiChatPricePerPromptUSD, num(f.aiChatPricePerMinuteUSD, 0.30)),
-              aiVoicePricePerMinuteUSD: num(f.aiVoicePricePerMinuteUSD, 0.30),
-              humanAstrologerDefaultRate: num(f.humanAstrologerDefaultRate, 25),
-              humanAstrologerMinRate: num(f.humanAstrologerMinRate, 15),
-              humanAstrologerMaxRate: num(f.humanAstrologerMaxRate, 100),
-              pariharaPlanPrice: num(f.pariharaPlanPrice, 499),
-              pariharaPlanPriceUSD: num(f.pariharaPlanPriceUSD, 9.99),
-              exchangeRateINRtoUSD: num(f.exchangeRateINRtoUSD, 0.012),
-            };
-
-            set({ pricingSettings: updatedPricing });
-          }
-        } catch {
-          // Keep defaults if network fails
-        }
-      })();
+      // 4. Fetch dynamic pricing from backend/Firestore settings/general
+      void get().refreshPricingSettings();
     } catch (e) {
       console.warn('Currency initialization error:', e);
       set({ initialized: true });
+    }
+  },
+
+  refreshPricingSettings: async () => {
+    const parseRawNum = (v: any, fallback: number) => {
+      const n = Number(v);
+      return Number.isFinite(n) && v !== null && v !== '' ? n : fallback;
+    };
+
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 4000);
+      const apiRes = await fetch(`${BASE_URL}/api/settings/pricing?_t=${Date.now()}`, {
+        signal: controller.signal,
+        cache: 'no-store',
+        headers: { 'Cache-Control': 'no-cache, no-store, must-revalidate' },
+      });
+      clearTimeout(timer);
+      if (apiRes.ok) {
+        const json = await apiRes.json();
+        const p = json?.pricing;
+        if (p) {
+          const prev = get().pricingSettings;
+          set({
+            pricingSettings: {
+              newUserTrialMinutes: parseRawNum(p.newUserTrialMinutes, prev.newUserTrialMinutes),
+              aiChatPricePerMinute: parseRawNum(p.aiChatPricePerMinute, prev.aiChatPricePerMinute),
+              aiChatPricePerPrompt: parseRawNum(
+                p.aiChatPricePerPrompt,
+                parseRawNum(p.aiChatPricePerMinute, prev.aiChatPricePerMinute)
+              ),
+              aiVoicePricePerMinute: parseRawNum(p.aiVoicePricePerMinute, prev.aiVoicePricePerMinute),
+              aiChatPricePerMinuteUSD: parseRawNum(p.aiChatPricePerMinuteUSD, prev.aiChatPricePerMinuteUSD),
+              aiChatPricePerPromptUSD: parseRawNum(
+                p.aiChatPricePerPromptUSD,
+                parseRawNum(p.aiChatPricePerMinuteUSD, prev.aiChatPricePerMinuteUSD)
+              ),
+              aiVoicePricePerMinuteUSD: parseRawNum(p.aiVoicePricePerMinuteUSD, prev.aiVoicePricePerMinuteUSD),
+              humanAstrologerDefaultRate: parseRawNum(p.humanAstrologerDefaultRate, prev.humanAstrologerDefaultRate),
+              humanAstrologerMinRate: parseRawNum(p.humanAstrologerMinRate, prev.humanAstrologerMinRate),
+              humanAstrologerMaxRate: parseRawNum(p.humanAstrologerMaxRate, prev.humanAstrologerMaxRate),
+              pariharaPlanPrice: parseRawNum(p.pariharaPlanPrice, prev.pariharaPlanPrice),
+              pariharaPlanPriceUSD: parseRawNum(p.pariharaPlanPriceUSD, prev.pariharaPlanPriceUSD),
+              exchangeRateINRtoUSD: parseRawNum(p.exchangeRateINRtoUSD, prev.exchangeRateINRtoUSD),
+            },
+          });
+          return;
+        }
+      }
+    } catch {
+      // Fallback to direct Firestore settings/general REST document
+    }
+
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 4000);
+      const res = await fetch(`${FIRESTORE_SETTINGS_URL}&_t=${Date.now()}`, {
+        signal: controller.signal,
+        cache: 'no-store',
+      });
+      clearTimeout(timer);
+      if (res.ok) {
+        const data = await res.json();
+        const f = data.fields || {};
+        const num = (v: any, fallback: number) => {
+          if (!v) return fallback;
+          const val =
+            v.doubleValue !== undefined
+              ? Number(v.doubleValue)
+              : v.integerValue !== undefined
+              ? Number(v.integerValue)
+              : fallback;
+          return isNaN(val) ? fallback : val;
+        };
+
+        const prev = get().pricingSettings;
+        set({
+          pricingSettings: {
+            newUserTrialMinutes: num(f.newUserTrialMinutes, prev.newUserTrialMinutes),
+            aiChatPricePerMinute: num(f.aiChatPricePerMinute, prev.aiChatPricePerMinute),
+            aiChatPricePerPrompt: num(
+              f.aiChatPricePerPrompt,
+              num(f.aiChatPricePerMinute, prev.aiChatPricePerMinute)
+            ),
+            aiVoicePricePerMinute: num(f.aiVoicePricePerMinute, prev.aiVoicePricePerMinute),
+            aiChatPricePerMinuteUSD: num(f.aiChatPricePerMinuteUSD, prev.aiChatPricePerMinuteUSD),
+            aiChatPricePerPromptUSD: num(
+              f.aiChatPricePerPromptUSD,
+              num(f.aiChatPricePerMinuteUSD, prev.aiChatPricePerMinuteUSD)
+            ),
+            aiVoicePricePerMinuteUSD: num(f.aiVoicePricePerMinuteUSD, prev.aiVoicePricePerMinuteUSD),
+            humanAstrologerDefaultRate: num(f.humanAstrologerDefaultRate, prev.humanAstrologerDefaultRate),
+            humanAstrologerMinRate: num(f.humanAstrologerMinRate, prev.humanAstrologerMinRate),
+            humanAstrologerMaxRate: num(f.humanAstrologerMaxRate, prev.humanAstrologerMaxRate),
+            pariharaPlanPrice: num(f.pariharaPlanPrice, prev.pariharaPlanPrice),
+            pariharaPlanPriceUSD: num(f.pariharaPlanPriceUSD, prev.pariharaPlanPriceUSD),
+            exchangeRateINRtoUSD: num(f.exchangeRateINRtoUSD, prev.exchangeRateINRtoUSD),
+          },
+        });
+      }
+    } catch {
+      // Keep current defaults if network fails
     }
   },
 

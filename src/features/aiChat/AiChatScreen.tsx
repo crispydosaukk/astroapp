@@ -1872,6 +1872,12 @@ export default function AiChatScreen() {
   ]);
 
   const { currencyCode, currencySymbol, formatPrice, getPromptCost, getRechargeOptions } = useCurrencyStore();
+
+  useFocusEffect(
+    useCallback(() => {
+      void useCurrencyStore.getState().refreshPricingSettings();
+    }, [])
+  );
   const promptCost = getPromptCost();
   const rechargeOptions = getRechargeOptions();
   const [selectedRechargeIdx, setSelectedRechargeIdx] = useState(2);
