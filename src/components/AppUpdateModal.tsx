@@ -1,6 +1,6 @@
 import Constants from 'expo-constants';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AppState, Linking, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { Alert, AppState, Linking, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { AppIcon } from '@/components/AppIcon';
 import { ElevatedButton } from '@/components/common';
 import { PortalOverlay } from '@/components/overlays';
@@ -33,10 +33,45 @@ function compareSemver(a?: string | null, b?: string | null): number {
   return 0;
 }
 
+function isValidIosStoreUrl(url?: string | null): boolean {
+  const clean = (url || '').trim();
+  if (!clean) return false;
+  if (/apps\.apple\.com|itunes\.apple\.com/i.test(clean)) {
+    return /\/id\d+/i.test(clean);
+  }
+  return /^https?:\/\/.+/i.test(clean);
+}
+
+function normalizeIosUpdateFields(params: {
+  targetLatest: string;
+  minSupported: string;
+  url: string;
+}): { targetLatest: string; minSupported: string; url: string } {
+  const cleanUrl = (params.url || '').trim();
+  const isLegacyPlaceholderUrl =
+    !cleanUrl ||
+    cleanUrl === 'https://apps.apple.com/app/astroparihar' ||
+    (/apps\.apple\.com|itunes\.apple\.com/i.test(cleanUrl) && !/\/id\d+/i.test(cleanUrl));
+
+  if (!isLegacyPlaceholderUrl) {
+    return {
+      targetLatest: params.targetLatest,
+      minSupported: params.minSupported,
+      url: cleanUrl,
+    };
+  }
+
+  return {
+    targetLatest: params.targetLatest === '2.5.6' ? '1.0.16' : params.targetLatest,
+    minSupported: params.minSupported === '2.0.0' ? '1.0.0' : params.minSupported,
+    url: '',
+  };
+}
+
 function getInstalledAppVersion(): string {
   const nativeVer = (Constants as any)?.nativeAppVersion as string | undefined;
   const expoVer = Constants.expoConfig?.version;
-  return (nativeVer || expoVer || (Platform.OS === 'ios' ? '2.5.6' : '1.0.10')).trim();
+  return (nativeVer || expoVer || '1.0.16').trim();
 }
 
 export function AppUpdateModal() {
@@ -95,10 +130,18 @@ export function AppUpdateModal() {
   useEffect(() => {
     const cfg = cmsAppUpdate || DEFAULT_APP_SCREENS_CMS.appUpdate;
     const isIos = Platform.OS === 'ios';
-    const targetLatest = isIos ? cfg.latestIosVersion : cfg.latestAndroidVersion;
-    const minSupported = isIos ? cfg.minSupportedIosVersion : cfg.minSupportedAndroidVersion;
-    const url = isIos ? cfg.iosStoreUrl : cfg.androidStoreUrl;
-    evaluateUpdateState({ cfg, targetLatest, minSupported, url });
+    const rawLatest = isIos ? cfg.latestIosVersion : cfg.latestAndroidVersion;
+    const rawMin = isIos ? cfg.minSupportedIosVersion : cfg.minSupportedAndroidVersion;
+    const rawUrl = isIos ? cfg.iosStoreUrl : cfg.androidStoreUrl;
+    const normalized = isIos
+      ? normalizeIosUpdateFields({ targetLatest: rawLatest, minSupported: rawMin, url: rawUrl })
+      : { targetLatest: rawLatest, minSupported: rawMin, url: rawUrl };
+    evaluateUpdateState({
+      cfg,
+      targetLatest: normalized.targetLatest,
+      minSupported: normalized.minSupported,
+      url: normalized.url,
+    });
   }, [cmsAppUpdate, evaluateUpdateState]);
 
   const checkLiveStoreVersion = useCallback(
@@ -129,30 +172,35 @@ export function AppUpdateModal() {
           ...DEFAULT_APP_SCREENS_CMS.appUpdate,
           ...(data.config || {}),
         };
-        const targetLatest =
+        const rawLatest =
           typeof data.latestVersion === 'string' && data.latestVersion
             ? data.latestVersion
             : platform === 'ios'
             ? cfg.latestIosVersion
             : cfg.latestAndroidVersion;
-        const minSupported =
+        const rawMin =
           typeof data.minSupportedVersion === 'string' && data.minSupportedVersion
             ? data.minSupportedVersion
             : platform === 'ios'
             ? cfg.minSupportedIosVersion
             : cfg.minSupportedAndroidVersion;
-        const targetUrl =
+        const rawUrl =
           typeof data.storeUrl === 'string' && data.storeUrl
             ? data.storeUrl
             : platform === 'ios'
             ? cfg.iosStoreUrl
             : cfg.androidStoreUrl;
 
+        const normalized =
+          platform === 'ios'
+            ? normalizeIosUpdateFields({ targetLatest: rawLatest, minSupported: rawMin, url: rawUrl })
+            : { targetLatest: rawLatest, minSupported: rawMin, url: rawUrl };
+
         evaluateUpdateState({
           cfg,
-          targetLatest,
-          minSupported,
-          url: targetUrl,
+          targetLatest: normalized.targetLatest,
+          minSupported: normalized.minSupported,
+          url: normalized.url,
           forcedFlag: Boolean(data.forceUpdate),
         });
       } catch {
@@ -182,11 +230,13 @@ export function AppUpdateModal() {
   }, [checkLiveStoreVersion]);
 
   const handleOpenStore = useCallback(async () => {
+    const cleanStoreUrl = (storeUrl || '').trim();
     const fallbackUrl =
-      storeUrl ||
-      (Platform.OS === 'ios'
-        ? 'https://apps.apple.com/app/astroparihar'
-        : 'https://play.google.com/store/apps/details?id=com.astroparihar.app');
+      Platform.OS === 'ios'
+        ? isValidIosStoreUrl(cleanStoreUrl)
+          ? cleanStoreUrl
+          : 'https://astroparihar.com'
+        : cleanStoreUrl || 'https://play.google.com/store/apps/details?id=com.astroparihar.app';
 
     if (Platform.OS === 'android') {
       const idMatch = fallbackUrl.match(/[?&]id=([^&]+)/);
@@ -202,8 +252,21 @@ export function AppUpdateModal() {
     }
 
     try {
+      const supported = await Linking.canOpenURL(fallbackUrl);
+      if (!supported) {
+        Alert.alert(
+          'Store Link Unavailable',
+          'Please check the App Store or visit astroparihar.com for the latest version.'
+        );
+        return;
+      }
       await Linking.openURL(fallbackUrl);
-    } catch {}
+    } catch {
+      Alert.alert(
+        'Unable to Open Store',
+        'Please check the App Store or visit astroparihar.com for the latest version.'
+      );
+    }
   }, [storeUrl]);
 
   const handleDismiss = useCallback(() => {
