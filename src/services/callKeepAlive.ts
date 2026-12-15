@@ -5,14 +5,19 @@ const CallKeepAliveNative = NativeModules.CallKeepAlive as
   | undefined;
 
 /**
- * Keeps Android CPU/Wi-Fi/Screen awake and configures communication audio routing
- * during active live voice/video consultations so WebRTC never disconnects after 2-3 minutes.
+ * Keeps CPU/Wi-Fi/Screen awake and configures communication audio routing
+ * during active live voice/video consultations on both Android and iOS
+ * so WebRTC and per-minute billing timers stay alive reliably.
+ *
+ * Note: On iOS, native audio session keep-alive is configured in AppDelegate.swift
+ * and WebView screen wakeLock is managed in webrtcCallHtml.ts so zero extra
+ * native pods or npm dependencies are required.
  */
 export async function setCallKeepAlive(active: boolean): Promise<void> {
-  if (Platform.OS !== 'android') return;
+  if (Platform.OS === 'web') return;
   try {
     await CallKeepAliveNative?.setCallActive?.(active);
   } catch {
-    // Non-fatal fallback if native binary hasn't been rebuilt yet
+    // Non-fatal fallback if native module hasn't been linked
   }
 }

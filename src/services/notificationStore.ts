@@ -225,6 +225,56 @@ export function setAstrologerPushSessionActive(active: boolean) {
 }
 
 /**
+ * Schedules a high-priority local notification banner & sound for incoming
+ * customer consultation requests on both Android and iOS.
+ */
+export async function scheduleIncomingConsultationAlert(params: {
+  consultationId: string;
+  roomID?: string;
+  customerName?: string;
+  callType?: string;
+  durationMins?: number;
+  rateLabel?: string;
+}): Promise<void> {
+  if (Platform.OS === 'web') return;
+  try {
+    configureForegroundNotificationHandler();
+    await ensureAndroidChannel();
+    const { status } = await Notifications.getPermissionsAsync();
+    if (status !== 'granted') return;
+
+    const callKind = String(params.callType || '').toLowerCase() === 'video' ? 'Video' : 'Audio';
+    const caller = params.customerName || 'Customer';
+    const mins = params.durationMins || 5;
+    const rateSuffix = params.rateLabel ? ` • ${params.rateLabel}` : '';
+    const actionRoute = `/astrologer-dashboard-screen?consultationId=${encodeURIComponent(
+      params.consultationId
+    )}&roomID=${encodeURIComponent(params.roomID || '')}`;
+
+    await Notifications.scheduleNotificationAsync({
+      content: {
+        title: `📞 Incoming ${callKind} Consultation`,
+        body: `${caller} is calling now (${mins} mins${rateSuffix}). Tap to accept and join.`,
+        sound: 'default',
+        priority: Notifications.AndroidNotificationPriority.MAX,
+        data: {
+          consultationId: params.consultationId,
+          roomID: params.roomID || '',
+          actionRoute,
+          category: 'consultation',
+        },
+        ...(Platform.OS === 'ios' ? { interruptionLevel: 'timeSensitive' as any } : {}),
+      },
+      trigger: Platform.OS === 'android'
+        ? ({ channelId: 'astroparihar_default' } as any)
+        : null,
+    });
+  } catch {
+    // Non-fatal if OS permissions denied or simulator notification suppressed
+  }
+}
+
+/**
  * Registers the device push token (Expo + FCM/APNs) for a signed-in Astrologer
  * so incoming customer consultation bookings ring/alert on their phone even in background.
  */

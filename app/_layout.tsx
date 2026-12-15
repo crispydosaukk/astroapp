@@ -79,7 +79,22 @@ export default function RootLayout() {
     const store = useNotificationStore.getState();
     const signedIn = Boolean(authUid || authPhone);
     if (!signedIn) {
-      store.resetForGuest();
+      AsyncStorage.getItem('astro_verified_session')
+        .then((raw) => {
+          let hasAstro = false;
+          if (raw) {
+            try {
+              const p = JSON.parse(raw);
+              hasAstro = Boolean(p && (p.id || p.phone));
+            } catch {}
+          }
+          if (!hasAstro) {
+            store.resetForGuest();
+          } else {
+            store.fetchNotifications();
+          }
+        })
+        .catch(() => store.resetForGuest());
       return;
     }
     store.fetchNotifications();
@@ -113,6 +128,17 @@ export default function RootLayout() {
       return Boolean(st.isAuthenticated && st.user && (st.user.uid || st.user.phone));
     };
 
+    const hasAstroSessionNow = async () => {
+      try {
+        const raw = await AsyncStorage.getItem('astro_verified_session');
+        if (!raw) return false;
+        const parsed = JSON.parse(raw);
+        return Boolean(parsed && (parsed.id || parsed.phone));
+      } catch {
+        return false;
+      }
+    };
+
     syncAnySessionPushToken();
 
     const appStateSub = AppState.addEventListener('change', (state) => {
@@ -127,11 +153,10 @@ export default function RootLayout() {
             .then(({ registerOrHeartbeatSession }) => registerOrHeartbeatSession())
             .catch(() => {});
         } else {
-          AsyncStorage.getItem('astro_verified_session')
-            .then((raw) => {
-              if (!raw) useNotificationStore.getState().resetForGuest();
-            })
-            .catch(() => {});
+          hasAstroSessionNow().then((hasAstro) => {
+            if (!hasAstro) useNotificationStore.getState().resetForGuest();
+            else useNotificationStore.getState().fetchNotifications();
+          });
         }
         useAppScreensCmsStore.getState().fetchConfig(true);
       }
@@ -167,9 +192,19 @@ export default function RootLayout() {
       }
       if (actionRoute && actionRoute.startsWith('/')) {
         const cleanRoute = actionRoute.split('?')[0];
-        setTimeout(() => push(cleanRoute), 180);
+        const queryPart = actionRoute.split('?')[1] || '';
+        const paramsMap = new URLSearchParams(queryPart);
+        const consultationIdParam = paramsMap.get('consultationId') || (typeof data?.consultationId === 'string' ? data.consultationId : '');
+        setTimeout(
+          () =>
+            push(
+              cleanRoute,
+              consultationIdParam ? { consultationId: consultationIdParam, tab: 'consultations' } : undefined
+            ),
+          180
+        );
       } else if (hasAstro) {
-        setTimeout(() => push('/astrologer-dashboard-screen'), 180);
+        setTimeout(() => push('/astrologer-dashboard-screen', { tab: 'consultations' }), 180);
       }
     };
 
@@ -180,8 +215,8 @@ export default function RootLayout() {
       })
       .catch(() => {});
 
-    const recvSub = Notifications.addNotificationReceivedListener(() => {
-      if (isSignedInNow()) {
+    const recvSub = Notifications.addNotificationReceivedListener(async () => {
+      if (isSignedInNow() || (await hasAstroSessionNow())) {
         useNotificationStore.getState().fetchNotifications();
       }
     });

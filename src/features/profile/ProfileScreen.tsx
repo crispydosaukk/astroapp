@@ -954,9 +954,9 @@ export default function ProfileScreen() {
 
   // Resolve dynamic localized label
   const resolveLabel = (labelKey?: string, defaultLabel?: string) => {
-    if (defaultLabel) return defaultLabel;
-    if (labelKey) return t(labelKey, defaultLabel || '');
-    return '';
+    const key = labelKey || defaultLabel || '';
+    if (!key) return '';
+    return t(key, defaultLabel || key);
   };
 
   return (
@@ -1581,7 +1581,7 @@ export default function ProfileScreen() {
                     letterSpacing: 1.2,
                   }}
                 >
-                  {section.title || resolveLabel(section.labelKey, section.title)}
+                  {resolveLabel(section.labelKey, section.title)}
                 </Text>
 
                 <View
@@ -1605,7 +1605,7 @@ export default function ProfileScreen() {
                     if (it.action === 'currencyToggle')
                       trailingValue = currencyCode === 'INR' ? '₹ INR' : '$ USD';
 
-                    const itemDisplayLabel = it.defaultLabel || resolveLabel(it.labelKey, it.defaultLabel);
+                    const itemDisplayLabel = resolveLabel(it.labelKey, it.defaultLabel);
                     const dynamicBadge =
                       (it.id === 'notifications' || it.route === AppRoutes.notificationsScreen) &&
                       unreadNotificationsCount > 0

@@ -27,6 +27,7 @@ import { generateKundliMatchReport } from '@/services/reportService';
 import { AppRoutes, push } from '@/navigation/routes';
 import { useAuthStore } from '@/features/auth/authStore';
 import { useAppScreensCmsStore } from '@/services/appScreensCmsStore';
+import { useLanguageStore } from '@/theme/languageStore';
 
 const GUNA_MILAN = [
   { name: 'Varna', score: 1, max: 1, status: 'Compatible', desc: 'Spiritual compatibility and ego levels are well matched.' },
@@ -118,6 +119,7 @@ function PersonCard({
 }) {
   const colors = useThemeColors();
   const cms = useAppScreensCmsStore((s) => s.config.matchKundli);
+  const selectedLanguage = useLanguageStore((s) => s.selectedLanguage);
 
   const onPickDate = async () => {
     const picked = await pickDate({
@@ -198,6 +200,7 @@ export default function MatchKundliScreen() {
   const insets = useSafeAreaInsets();
   const colors = useThemeColors();
   const cms = useAppScreensCmsStore((s) => s.config.matchKundli);
+  const selectedLanguage = useLanguageStore((s) => s.selectedLanguage);
   const [showResults, setShowResults] = useState(false);
   const [isCalculating, setIsCalculating] = useState(false);
   const [isGeneratingReport, setIsGeneratingReport] = useState(false);
@@ -276,6 +279,7 @@ export default function MatchKundliScreen() {
         score,
         verdict: verdictTitle,
         ashtakoot: gunas,
+        language: selectedLanguage,
       });
       showSnackBar('Kundli Compatibility Report generated! Saved to Match & Kundli Reports.', colors.surfaceVariant);
       push(AppRoutes.matchReportsScreen);

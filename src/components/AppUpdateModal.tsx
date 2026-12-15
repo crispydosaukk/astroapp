@@ -10,6 +10,7 @@ import { AppUpdateCmsConfig, DEFAULT_APP_SCREENS_CMS } from '@/services/appScree
 import { useAppScreensCmsStore } from '@/services/appScreensCmsStore';
 import { AppColors, withAlpha } from '@/theme/colors';
 import { useThemeColors } from '@/theme/themeStore';
+import { useLanguageStore } from '@/theme/languageStore';
 
 function parseSemver(v?: string | null): number[] {
   if (!v) return [0, 0, 0];
@@ -254,17 +255,19 @@ export function AppUpdateModal() {
     try {
       const supported = await Linking.canOpenURL(fallbackUrl);
       if (!supported) {
+        const tr = useLanguageStore.getState().translateText;
         Alert.alert(
-          'Store Link Unavailable',
-          'Please check the App Store or visit astroparihar.com for the latest version.'
+          tr('Store Link Unavailable'),
+          tr('Please check the App Store or visit astroparihar.com for the latest version.')
         );
         return;
       }
       await Linking.openURL(fallbackUrl);
     } catch {
+      const tr = useLanguageStore.getState().translateText;
       Alert.alert(
-        'Unable to Open Store',
-        'Please check the App Store or visit astroparihar.com for the latest version.'
+        tr('Unable to Open Store'),
+        tr('Please check the App Store or visit astroparihar.com for the latest version.')
       );
     }
   }, [storeUrl]);

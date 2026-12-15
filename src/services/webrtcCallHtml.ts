@@ -94,19 +94,21 @@ export function buildWebRtcCallHtml(params: {
     .btn { width: 46px; height: 46px; border-radius: 23px; border: none; color: #fff; font-size: 18px; background: rgba(255,255,255,0.16); display: flex; align-items: center; justify-content: center; cursor: pointer; }
     .btn.muted { background: #DC2626; }
     .btn.end { width: 58px; background: #DC2626; font-weight: 800; }
+    #audioUnlockBtn { position: absolute; top: 16px; left: 50%; transform: translateX(-50%); z-index: 30; padding: 10px 18px; border-radius: 999px; border: 1px solid #C9A84C; background: rgba(201,168,76,0.95); color: #050811; font-size: 13px; font-weight: 800; display: none; box-shadow: 0 6px 18px rgba(0,0,0,0.45); cursor: pointer; }
   </style>
 </head>
 <body>
   <div class="stage">
     <audio id="remoteAudio" autoplay playsinline></audio>
-    <video id="remoteVideo" autoplay playsinline style="display:none;"></video>
+    <video id="remoteVideo" autoplay playsinline webkit-playsinline style="display:none;"></video>
+    <button id="audioUnlockBtn" type="button">🔊 Tap to Enable Call Audio</button>
     <div id="statusWrap" class="statusWrap">
       <div class="avatar">🔮</div>
       <div id="statusTitle" class="title">Connecting secure call room...</div>
       <div id="statusSub" class="sub"></div>
       <div id="errBox" class="err"></div>
     </div>
-    <video id="localVideo" autoplay playsinline muted></video>
+    <video id="localVideo" autoplay playsinline webkit-playsinline muted></video>
     <div class="controls">
       <button id="micBtn" class="btn" type="button" aria-label="Toggle Mute">🎙️</button>
       <button id="camBtn" class="btn" type="button" aria-label="Toggle Camera" style="display:none;">📷</button>
@@ -126,6 +128,7 @@ export function buildWebRtcCallHtml(params: {
       var localVideo = document.getElementById('localVideo');
       var remoteVideo = document.getElementById('remoteVideo');
       var remoteAudio = document.getElementById('remoteAudio');
+      var audioUnlockBtn = document.getElementById('audioUnlockBtn');
       var statusWrap = document.getElementById('statusWrap');
       var statusTitle = document.getElementById('statusTitle');
       var statusSub = document.getElementById('statusSub');
@@ -193,6 +196,44 @@ export function buildWebRtcCallHtml(params: {
           }
         } catch (e) {}
       }
+
+      function attemptPlayMedia() {
+        try {
+          if (audioKeepAliveCtx && audioKeepAliveCtx.state === 'suspended' && audioKeepAliveCtx.resume) {
+            audioKeepAliveCtx.resume().catch(function(){});
+          }
+        } catch (e) {}
+        var targetEl = IS_VIDEO ? remoteVideo : remoteAudio;
+        if (!targetEl || !targetEl.srcObject) return;
+        try {
+          targetEl.muted = false;
+          targetEl.volume = 1.0;
+          var p = targetEl.play && targetEl.play();
+          if (p && typeof p.then === 'function') {
+            p.then(function() {
+              if (audioUnlockBtn) audioUnlockBtn.style.display = 'none';
+            }).catch(function() {
+              if (audioUnlockBtn) audioUnlockBtn.style.display = 'block';
+            });
+          }
+        } catch (e) {
+          if (audioUnlockBtn) audioUnlockBtn.style.display = 'block';
+        }
+      }
+
+      function installIosAudioUnlock() {
+        var onUnlockGesture = function() {
+          startAudioContextKeepAlive();
+          attemptPlayMedia();
+        };
+        document.addEventListener('touchstart', onUnlockGesture, { passive: true });
+        document.addEventListener('pointerdown', onUnlockGesture, { passive: true });
+        document.addEventListener('click', onUnlockGesture, { passive: true });
+        if (audioUnlockBtn) {
+          audioUnlockBtn.addEventListener('click', onUnlockGesture);
+        }
+      }
+      installIosAudioUnlock();
 
       function stopAll() {
         stopped = true;
@@ -484,7 +525,7 @@ export function buildWebRtcCallHtml(params: {
               audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
               video: IS_VIDEO ? { facingMode: facingMode } : false
             }),
-            5000
+            20000
           );
         } catch (firstErr) {
           if (IS_VIDEO) {
@@ -492,7 +533,7 @@ export function buildWebRtcCallHtml(params: {
             statusTitle.textContent = 'Camera busy — connecting audio...';
             return await raceTimeout(
               navigator.mediaDevices.getUserMedia({ audio: true, video: false }),
-              4000
+              15000
             );
           }
           throw firstErr;
@@ -541,6 +582,7 @@ export function buildWebRtcCallHtml(params: {
           pc.ontrack = function(ev) {
             var addUnique = function(t) {
               if (!t) return;
+              if (t.kind === 'audio') t.enabled = true;
               var exists = remoteStream.getTracks().some(function(rt) { return rt.id === t.id; });
               if (!exists) remoteStream.addTrack(t);
             };
@@ -551,16 +593,22 @@ export function buildWebRtcCallHtml(params: {
             } else if (ev.track) {
               addUnique(ev.track);
             }
-            remoteAudio.srcObject = remoteStream;
-            remoteAudio.play && remoteAudio.play().catch(function(){});
             if (IS_VIDEO) {
+              remoteAudio.muted = true;
+              remoteAudio.pause && remoteAudio.pause();
+              remoteAudio.srcObject = null;
+              remoteVideo.muted = false;
+              remoteVideo.volume = 1.0;
               remoteVideo.srcObject = remoteStream;
               remoteVideo.style.display = 'block';
-              remoteVideo.play && remoteVideo.play().catch(function(){});
               statusWrap.style.display = 'none';
             } else {
+              remoteAudio.muted = false;
+              remoteAudio.volume = 1.0;
+              remoteAudio.srcObject = remoteStream;
               statusTitle.textContent = 'Live Voice Consultation Active';
             }
+            attemptPlayMedia();
           };
 
           function handleStateChange(st) {

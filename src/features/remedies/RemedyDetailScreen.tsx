@@ -1158,7 +1158,7 @@ export default function RemedyDetailScreen() {
               }}
             >
               <Text style={{ color: colors.textPrimary, fontSize: 11.5, fontWeight: '700' }}>
-                {`🧭 ${displayDirection}${displayDirectionHindi ? ` (${displayDirectionHindi})` : ''}`}
+                {`🧭 ${displayDirection}${selectedLanguage === 'Hindi' && displayDirectionHindi ? ` (${displayDirectionHindi})` : ''}`}
               </Text>
             </View>
           )}

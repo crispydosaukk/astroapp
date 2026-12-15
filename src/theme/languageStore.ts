@@ -1,5 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { create } from 'zustand';
+import { APP_FULL_TRANSLATIONS } from './appFullTranslations';
 
 export type AppLanguage = 'Telugu' | 'Hindi' | 'Tamil' | 'Kannada' | 'Malayalam' | 'English';
 
@@ -4036,10 +4037,6 @@ const ASTROLOGER_PORTAL_TRANSLATIONS: Record<Exclude<AppLanguage, 'English'>, Re
   }
 };
 
-(Object.keys(ASTROLOGER_PORTAL_TRANSLATIONS) as Array<Exclude<AppLanguage, 'English'>>).forEach((langKey) => {
-  Object.assign(TRANSLATIONS[langKey], ASTROLOGER_PORTAL_TRANSLATIONS[langKey]);
-});
-
 const KUNDLI_AND_CALL_TRANSLATIONS: Record<Exclude<AppLanguage, 'English'>, TranslationMap> = {
   Telugu: {
     "Surya": "సూర్యుడు",
@@ -4376,6 +4373,10 @@ const KUNDLI_AND_CALL_TRANSLATIONS: Record<Exclude<AppLanguage, 'English'>, Tran
   Object.assign(TRANSLATIONS[langKey], KUNDLI_AND_CALL_TRANSLATIONS[langKey]);
 });
 
+(Object.keys(APP_FULL_TRANSLATIONS) as Array<Exclude<AppLanguage, 'English'>>).forEach((langKey) => {
+  Object.assign(TRANSLATIONS[langKey], APP_FULL_TRANSLATIONS[langKey]);
+});
+
 export function translateStringWithDict(text: string, lang: AppLanguage): string {
   if (!text || typeof text !== 'string') return text;
   if (lang === 'English') return text;
@@ -4422,7 +4423,7 @@ export function translateStringWithDict(text: string, lang: AppLanguage): string
   }
 
   // 5. Symbols & Emojis extraction (leading and trailing emojis/arrows/symbols)
-  const symRegex = /^([\s\uD800-\uDBFF\uDC00-\uDFFF\u2600-\u27BF✦✨⭐💫❤️💼💰🏥🌿💍🪐📜📅🕯️🙏🌟★❋🎁🕉️🌐💳👨‍🔮⚡+🔐>➔↗›→]+)?(.*?)([\s\uD800-\uDBFF\uDC00-\uDFFF\u2600-\u27BF✦✨⭐💫❤️💼💰🏥🌿💍🪐📜📅🕯️🙏🌟★❋🎁🕉️🌐💳👨‍🔮⚡+🔐>➔↗›→!?.:]+)?$/u;
+  const symRegex = /^([\s\uD800-\uDBFF\uDC00-\uDFFF\u2600-\u27BF✦✨⭐💫❤️💼💰🏥🌿💍🪐📜📅🕯️🙏🌟★❋🎁🕉️🌐💳👨‍🔮⚡+🔐🧭🪔🔮📞🎙️🎧⏰📍☀️⚖️📖🪙🔱🪷⚔️🐘🌸🤲🏠💎📿>➔↗›→]+)?(.*?)([\s\uD800-\uDBFF\uDC00-\uDFFF\u2600-\u27BF✦✨⭐💫❤️💼💰🏥🌿💍🪐📜📅🕯️🙏🌟★❋🎁🕉️🌐💳👨‍🔮⚡+🔐🧭🪔🔮📞🎙️🎧⏰📍☀️⚖️📖🪙🔱🪷⚔️🐘🌸🤲🏠💎📿>➔↗›→!?.:]+)?$/u;
   const symMatch = trimmed.match(symRegex);
   if (symMatch && symMatch[2]) {
     const leadSym = symMatch[1] || '';
@@ -4443,6 +4444,152 @@ export function translateStringWithDict(text: string, lang: AppLanguage): string
   }
 
   // 6. Regex patterns for dynamic quantities, timings, and phrases
+  // S1. Quoted text: "Quote text" -> "Localized quote text"
+  const quotedMatch = trimmed.match(/^"([^"]+)"$/);
+  if (quotedMatch) {
+    const inner = translateStringWithDict(quotedMatch[1].trim(), lang);
+    if (inner !== quotedMatch[1].trim()) {
+      return `${leadWs}"${inner}"${trailWs}`;
+    }
+  }
+
+  // S2. Em-dash attribution: "— Bhagavad Gita 2.20"
+  const dashAttrMatch = trimmed.match(/^—\s*(.+)$/);
+  if (dashAttrMatch) {
+    const inner = translateStringWithDict(dashAttrMatch[1].trim(), lang);
+    if (inner !== dashAttrMatch[1].trim()) {
+      return `${leadWs}— ${inner}${trailWs}`;
+    }
+  }
+
+  // S3. "Found 3 services matching \"query\""
+  const foundServMatch = trimmed.match(/^Found\s+(\d+)\s+services?\s+matching\s+"?([^"]+)"?$/i);
+  if (foundServMatch) {
+    const cnt = foundServMatch[1];
+    const q = foundServMatch[2];
+    if (lang === 'Telugu') return `${leadWs}"${q}" కు ${cnt} సేవలు కనుగొనబడ్డాయి${trailWs}`;
+    if (lang === 'Hindi') return `${leadWs}"${q}" के लिए ${cnt} सेवाएं मिलीं${trailWs}`;
+    if (lang === 'Tamil') return `${leadWs}"${q}" க்கு ${cnt} சேவைகள் கிடைத்தன${trailWs}`;
+    if (lang === 'Kannada') return `${leadWs}"${q}" ಗೆ ${cnt} ಸೇವೆಗಳು ಕಂಡುಬಂದಿವೆ${trailWs}`;
+    if (lang === 'Malayalam') return `${leadWs}"${q}" നായി ${cnt} സേവനങ്ങൾ കണ്ടെത്തി${trailWs}`;
+  }
+
+  // S4. "Tailored for <Name>"
+  const tailoredMatch = trimmed.match(/^Tailored for\s+(.+)$/i);
+  if (tailoredMatch) {
+    const targetName = translateStringWithDict(tailoredMatch[1].trim(), lang);
+    if (lang === 'Telugu') return `${leadWs}${targetName} కోసం రూపొందించబడింది${trailWs}`;
+    if (lang === 'Hindi') return `${leadWs}${targetName} के लिए विशेष रूप से तैयार${trailWs}`;
+    if (lang === 'Tamil') return `${leadWs}${targetName} க்காக வடிவமைக்கப்பட்டது${trailWs}`;
+    if (lang === 'Kannada') return `${leadWs}${targetName} ಗಾಗಿ ರೂಪಿಸಲಾಗಿದೆ${trailWs}`;
+    if (lang === 'Malayalam') return `${leadWs}${targetName} നായി തയ്യാറാക്കിയത്${trailWs}`;
+  }
+
+  // S5. Quantities: "108 times", "48 Days", "20 min", "5 Mins", "36 pages (PDF)", "5 FAQs", "2 New", "Direction 1"
+  const qtyTimesMatch = trimmed.match(/^(\d+)\s+times$/i);
+  if (qtyTimesMatch) {
+    const n = qtyTimesMatch[1];
+    if (lang === 'Telugu') return `${leadWs}${n} సార్లు${trailWs}`;
+    if (lang === 'Hindi') return `${leadWs}${n} बार${trailWs}`;
+    if (lang === 'Tamil') return `${leadWs}${n} முறை${trailWs}`;
+    if (lang === 'Kannada') return `${leadWs}${n} ಬಾರಿ${trailWs}`;
+    if (lang === 'Malayalam') return `${leadWs}${n} തവണ${trailWs}`;
+  }
+  const qtyDaysMatch = trimmed.match(/^(\d+)\s+Days?$/i);
+  if (qtyDaysMatch) {
+    const n = qtyDaysMatch[1];
+    if (lang === 'Telugu') return `${leadWs}${n} రోజులు${trailWs}`;
+    if (lang === 'Hindi') return `${leadWs}${n} दिन${trailWs}`;
+    if (lang === 'Tamil') return `${leadWs}${n} நாட்கள்${trailWs}`;
+    if (lang === 'Kannada') return `${leadWs}${n} ದಿನಗಳು${trailWs}`;
+    if (lang === 'Malayalam') return `${leadWs}${n} ദിവസം${trailWs}`;
+  }
+  const qtyMinsMatch = trimmed.match(/^(\d+)\s+(?:min|mins|minute|minutes)$/i);
+  if (qtyMinsMatch) {
+    const n = qtyMinsMatch[1];
+    if (lang === 'Telugu') return `${leadWs}${n} నిమి.${trailWs}`;
+    if (lang === 'Hindi') return `${leadWs}${n} मि.${trailWs}`;
+    if (lang === 'Tamil') return `${leadWs}${n} நிமி.${trailWs}`;
+    if (lang === 'Kannada') return `${leadWs}${n} ನಿಮಿ.${trailWs}`;
+    if (lang === 'Malayalam') return `${leadWs}${n} മിനി.${trailWs}`;
+  }
+  const qtyPagesMatch = trimmed.match(/^(\d+)\s+pages?\s*\(PDF\)$/i);
+  if (qtyPagesMatch) {
+    const n = qtyPagesMatch[1];
+    if (lang === 'Telugu') return `${leadWs}${n} పేజీలు (PDF)${trailWs}`;
+    if (lang === 'Hindi') return `${leadWs}${n} पृष्ठ (PDF)${trailWs}`;
+    if (lang === 'Tamil') return `${leadWs}${n} பக்கங்கள் (PDF)${trailWs}`;
+    if (lang === 'Kannada') return `${leadWs}${n} ಪುಟಗಳು (PDF)${trailWs}`;
+    if (lang === 'Malayalam') return `${leadWs}${n} പേജുകൾ (PDF)${trailWs}`;
+  }
+  const dirNumMatch = trimmed.match(/^Direction\s+(\d+)$/i);
+  if (dirNumMatch) {
+    const n = dirNumMatch[1];
+    if (lang === 'Telugu') return `${leadWs}దిక్కు ${n}${trailWs}`;
+    if (lang === 'Hindi') return `${leadWs}दिशा ${n}${trailWs}`;
+    if (lang === 'Tamil') return `${leadWs}திசை ${n}${trailWs}`;
+    if (lang === 'Kannada') return `${leadWs}ದಿಕ್ಕು ${n}${trailWs}`;
+    if (lang === 'Malayalam') return `${leadWs}ദിക്ക് ${n}${trailWs}`;
+  }
+  const qtyFaqsMatch = trimmed.match(/^(\d+)\s+FAQs$/i);
+  if (qtyFaqsMatch) {
+    const n = qtyFaqsMatch[1];
+    if (lang === 'Telugu') return `${leadWs}${n} ప్రశ్నలు${trailWs}`;
+    if (lang === 'Hindi') return `${leadWs}${n} प्रश्न${trailWs}`;
+    if (lang === 'Tamil') return `${leadWs}${n} கேள்விகள்${trailWs}`;
+    if (lang === 'Kannada') return `${leadWs}${n} ಪ್ರಶ್ನೆಗಳು${trailWs}`;
+    if (lang === 'Malayalam') return `${leadWs}${n} ചോദ്യങ്ങൾ${trailWs}`;
+  }
+  const qtyNewMatch = trimmed.match(/^(\d+)\s+New$/i);
+  if (qtyNewMatch) {
+    const n = qtyNewMatch[1];
+    if (lang === 'Telugu') return `${leadWs}${n} కొత్తవి${trailWs}`;
+    if (lang === 'Hindi') return `${leadWs}${n} नए${trailWs}`;
+    if (lang === 'Tamil') return `${leadWs}${n} புதியவை${trailWs}`;
+    if (lang === 'Kannada') return `${leadWs}${n} ಹೊಸದು${trailWs}`;
+    if (lang === 'Malayalam') return `${leadWs}${n} പുതിയത്${trailWs}`;
+  }
+  const resendSecMatch = trimmed.match(/^Resend(?:\s+OTP)?\s+in\s+(\d+)s$/i);
+  if (resendSecMatch) {
+    const s = resendSecMatch[1];
+    if (lang === 'Telugu') return `${leadWs}${s} సెకన్లలో మళ్లీ పంపండి${trailWs}`;
+    if (lang === 'Hindi') return `${leadWs}${s} सेकंड में पुनः भेजें${trailWs}`;
+    if (lang === 'Tamil') return `${leadWs}${s} வினாடிகளில் மீண்டும் அனுப்பு${trailWs}`;
+    if (lang === 'Kannada') return `${leadWs}${s} ಸೆಕೆಂಡುಗಳಲ್ಲಿ ಮತ್ತೆ ಕಳುಹಿಸಿ${trailWs}`;
+    if (lang === 'Malayalam') return `${leadWs}${s} സെക്കൻഡിൽ വീണ്ടും അയയ്ക്കുക${trailWs}`;
+  }
+
+  // S6. Generic "<N> <TranslatedLabel>" (e.g., "8 Remedies", "6 Free Tools", "4 Mahadasha", "50 AI Astrologers")
+  const countNounMatch = trimmed.match(/^(\d+)\+?\s+([A-Za-z][A-Za-z &-]{1,40})$/);
+  if (countNounMatch) {
+    const cnt = countNounMatch[1];
+    const noun = countNounMatch[2].trim();
+    const trNoun = map[noun] || map[noun.toLowerCase()];
+    if (trNoun) {
+      return `${leadWs}${cnt} ${trNoun}${trailWs}`;
+    }
+  }
+
+  // S7. "Outlook for 2026" / "Ask About My Career" / "Ask Acharya Parihar About ..."
+  const outlookMatch = trimmed.match(/^Outlook for\s+(.+)$/i);
+  if (outlookMatch) {
+    const yr = outlookMatch[1].trim();
+    if (lang === 'Telugu') return `${leadWs}${yr} సంవత్సరపు అంచనా${trailWs}`;
+    if (lang === 'Hindi') return `${leadWs}${yr} का भविष्यफल${trailWs}`;
+    if (lang === 'Tamil') return `${leadWs}${yr} கணிப்பு${trailWs}`;
+    if (lang === 'Kannada') return `${leadWs}${yr} ಮುನ್ನೋಟ${trailWs}`;
+    if (lang === 'Malayalam') return `${leadWs}${yr} ഫലപ്രവചനം${trailWs}`;
+  }
+  const askMyMatch = trimmed.match(/^Ask About My\s+(.+)$/i);
+  if (askMyMatch) {
+    const topic = translateStringWithDict(askMyMatch[1].trim(), lang);
+    if (lang === 'Telugu') return `${leadWs}నా ${topic} గురించి అడగండి${trailWs}`;
+    if (lang === 'Hindi') return `${leadWs}मेरे ${topic} के बारे में पूछें${trailWs}`;
+    if (lang === 'Tamil') return `${leadWs}என் ${topic} பற்றி கேளுங்கள்${trailWs}`;
+    if (lang === 'Kannada') return `${leadWs}ನನ್ನ ${topic} ಬಗ್ಗೆ ಕೇಳಿ${trailWs}`;
+    if (lang === 'Malayalam') return `${leadWs}എന്റെ ${topic} സംബന്ധിച്ച് ചോദിക്കുക${trailWs}`;
+  }
+
   // A. "Until 05:29 PM"
   const untilMatch = trimmed.match(/^Until\s+(.*)$/i);
   if (untilMatch) {
@@ -4878,12 +5025,69 @@ export function translateStringWithDict(text: string, lang: AppLanguage): string
     }
   }
 
+  // Z4. Date format "24 Nov 2026"
+  const dateMonthMatch = trimmed.match(/^(\d{1,2})\s+(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\s+(\d{4})$/i);
+  if (dateMonthMatch) {
+    const [, dayNum, monRaw, yr] = dateMonthMatch;
+    const monKey = monRaw.slice(0, 1).toUpperCase() + monRaw.slice(1, 3).toLowerCase();
+    const monthMaps: Record<string, Record<string, string>> = {
+      Jan: { Telugu: 'జనవరి', Hindi: 'जनवरी', Tamil: 'ஜனவரி', Kannada: 'ಜನವರಿ', Malayalam: 'ജനുവരി' },
+      Feb: { Telugu: 'ఫిబ్రవరి', Hindi: 'फ़रवरी', Tamil: 'பிப்ரவரி', Kannada: 'ಫೆಬ್ರವರಿ', Malayalam: 'ഫെബ്രുവരി' },
+      Mar: { Telugu: 'మార్చి', Hindi: 'मार्च', Tamil: 'மார்ச்', Kannada: 'ಮಾರ್ಚ್', Malayalam: 'മാർച്ച്' },
+      Apr: { Telugu: 'ఏప్రిల్', Hindi: 'अप्रैल', Tamil: 'ஏப்ரல்', Kannada: 'ಏಪ್ರಿಲ್', Malayalam: 'ഏപ്രിൽ' },
+      May: { Telugu: 'మే', Hindi: 'मई', Tamil: 'மே', Kannada: 'ಮೇ', Malayalam: 'മേയ്' },
+      Jun: { Telugu: 'జూన్', Hindi: 'जून', Tamil: 'ஜூன்', Kannada: 'ಜೂನ್', Malayalam: 'ജൂൺ' },
+      Jul: { Telugu: 'జూలై', Hindi: 'जुलाई', Tamil: 'ஜூலை', Kannada: 'ಜುಲೈ', Malayalam: 'ജൂലൈ' },
+      Aug: { Telugu: 'ఆగస్టు', Hindi: 'अगस्त', Tamil: 'ஆகஸ்ட்', Kannada: 'ಆಗಸ್ಟ್', Malayalam: 'ഓഗസ്റ്റ്' },
+      Sep: { Telugu: 'సెప్టెంబర్', Hindi: 'सितंबर', Tamil: 'செப்டம்பர்', Kannada: 'ಸೆಪ್ಟೆಂಬರ್', Malayalam: 'സെപ്റ്റംബർ' },
+      Oct: { Telugu: 'అక్టోబర్', Hindi: 'अक्टूबर', Tamil: 'அக்டோபர்', Kannada: 'ಅಕ್ಟೋಬರ್', Malayalam: 'ഒക്ടോബർ' },
+      Nov: { Telugu: 'నవంబర్', Hindi: 'नवंबर', Tamil: 'நவம்பர்', Kannada: 'ನವೆಂಬರ್', Malayalam: 'നവംബർ' },
+      Dec: { Telugu: 'డిசம்பர்', Hindi: 'दिसंबर', Tamil: 'டிசம்பர்', Kannada: 'ಡಿಸೆಂಬರ್', Malayalam: 'ഡിസംബർ' },
+    };
+    const trMon = monthMaps[monKey]?.[lang];
+    if (trMon) return `${leadWs}${dayNum} ${trMon} ${yr}${trailWs}`;
+  }
+
+  // Z5. Duration ranges like "3–4 hours" or "15 min" / "20 min" / "30 min"
+  const hoursRangeMatch = trimmed.match(/^(\d+(?:[–\-]\d+)?)\s*hours?$/i);
+  if (hoursRangeMatch) {
+    const val = hoursRangeMatch[1];
+    if (lang === 'Telugu') return `${leadWs}${val} గంటలు${trailWs}`;
+    if (lang === 'Hindi') return `${leadWs}${val} घंटे${trailWs}`;
+    if (lang === 'Tamil') return `${leadWs}${val} மணி நேரம்${trailWs}`;
+    if (lang === 'Kannada') return `${leadWs}${val} ಗಂಟೆಗಳು${trailWs}`;
+    if (lang === 'Malayalam') return `${leadWs}${val} മണിക്കൂർ${trailWs}`;
+  }
+  const minsMatch = trimmed.match(/^(\d+)\s*min$/i);
+  if (minsMatch) {
+    const val = minsMatch[1];
+    if (lang === 'Telugu') return `${leadWs}${val} నిమిషాలు${trailWs}`;
+    if (lang === 'Hindi') return `${leadWs}${val} मिनट${trailWs}`;
+    if (lang === 'Tamil') return `${leadWs}${val} நிமிடம்${trailWs}`;
+    if (lang === 'Kannada') return `${leadWs}${val} ನಿಮಿಷ${trailWs}`;
+    if (lang === 'Malayalam') return `${leadWs}${val} മിനിറ്റ്${trailWs}`;
+  }
+
   // 7. Punctuation stripped match
   const lastChar = trimmed[trimmed.length - 1];
   if ([':', '?', '!', '.', '…'].includes(lastChar)) {
     const withoutPunct = trimmed.slice(0, -1).trim();
     if (map[withoutPunct]) {
       return `${leadWs}${map[withoutPunct]}${lastChar}${trailWs}`;
+    }
+  }
+
+  // 8. Multi-sentence fallback (translates compound paragraphs sentence-by-sentence cleanly)
+  if (trimmed.includes('. ') || trimmed.includes('? ') || trimmed.includes('! ')) {
+    const sentences = trimmed.split(/(?<=[.!?])\s+/);
+    if (sentences.length > 1 && sentences.every((s) => s.length < trimmed.length)) {
+      let anyChanged = false;
+      const trSentences = sentences.map((sent) => {
+        const trSent = translateStringWithDict(sent, lang);
+        if (trSent !== sent) anyChanged = true;
+        return trSent;
+      });
+      if (anyChanged) return `${leadWs}${trSentences.join(' ')}${trailWs}`;
     }
   }
 

@@ -539,65 +539,83 @@ export default function SignInScreen() {
                   <View style={{ flex: 1, height: 1, backgroundColor: colors.divider }} />
                 </View>
 
-                <Pressable
-                  testID="signIn.astrologerLoginButton"
-                  onPress={() => push(AppRoutes.astrologerLoginScreen, phone ? { phone } : undefined)}
-                  style={{
-                    paddingVertical: 13,
-                    paddingHorizontal: 16,
-                    borderRadius: 14,
-                    borderWidth: 1.5,
-                    borderColor: colors.goldAccent,
-                    backgroundColor: colors.isLight
-                      ? 'rgba(201, 168, 76, 0.12)'
-                      : 'rgba(201, 168, 76, 0.14)',
-                    flexDirection: 'row',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                  }}
-                >
-                  <AppIcon name="auto_awesome" size={17} color={colors.goldAccent} />
-                  <Text
-                    style={{
-                      color: colors.isLight ? '#713B32' : colors.goldAccent,
-                      fontSize: 14,
-                      fontWeight: '800',
-                      marginLeft: 8,
-                    }}
+                <View style={{ gap: 10 }}>
+                  <Pressable
+                    testID="signIn.astrologerLoginButton"
+                    onPress={() => push(AppRoutes.astrologerLoginScreen, phone ? { phone } : undefined)}
+                    style={({ pressed }) => ({
+                      paddingVertical: 13,
+                      paddingHorizontal: 16,
+                      borderRadius: 14,
+                      borderWidth: 1.5,
+                      borderColor: colors.goldAccent,
+                      backgroundColor: colors.isLight
+                        ? 'rgba(201, 168, 76, 0.14)'
+                        : 'rgba(201, 168, 76, 0.16)',
+                      opacity: pressed ? 0.85 : 1,
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                    })}
                   >
-                    {signInCms.astrologerLoginButton}
-                  </Text>
-                  <AppIcon
-                    name="arrow_forward_ios_rounded"
-                    size={13}
-                    color={colors.isLight ? '#713B32' : colors.goldAccent}
-                    style={{ marginLeft: 6 }}
-                  />
-                </Pressable>
-
-                <Pressable
-                  testID="signIn.astrologerApplyLink"
-                  onPress={() => push(AppRoutes.astrologerApplyScreen, phone ? { phone } : undefined)}
-                  style={{
-                    marginTop: 10,
-                    paddingVertical: 4,
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                  }}
-                >
-                  <Text style={{ color: colors.textSecondary, fontSize: 12, fontWeight: '600' }}>
-                    {signInCms.notRegisteredPrompt}{' '}
+                    <AppIcon name="login" size={17} color={colors.goldAccent} />
                     <Text
                       style={{
-                        color: colors.goldAccent,
+                        color: colors.isLight ? '#713B32' : colors.goldAccent,
+                        fontSize: 14,
                         fontWeight: '800',
-                        textDecorationLine: 'underline',
+                        marginLeft: 8,
                       }}
                     >
-                      {signInCms.applyLinkLabel}
+                      {signInCms.astrologerLoginButton || 'Astrologer Login'}
                     </Text>
-                  </Text>
-                </Pressable>
+                    <AppIcon
+                      name="arrow_forward_ios_rounded"
+                      size={13}
+                      color={colors.isLight ? '#713B32' : colors.goldAccent}
+                      style={{ marginLeft: 6 }}
+                    />
+                  </Pressable>
+
+                  <Pressable
+                    testID="signIn.astrologerApplyLink"
+                    onPress={() => push(AppRoutes.astrologerApplyScreen, phone ? { phone } : undefined)}
+                    style={({ pressed }) => ({
+                      paddingVertical: 13,
+                      paddingHorizontal: 16,
+                      borderRadius: 14,
+                      borderWidth: 1.5,
+                      borderColor: colors.isLight ? '#713B32' : 'rgba(240, 234, 214, 0.35)',
+                      backgroundColor: colors.isLight ? '#FDF8F0' : colors.surfaceVariant,
+                      opacity: pressed ? 0.85 : 1,
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                    })}
+                  >
+                    <AppIcon
+                      name="how_to_reg"
+                      size={17}
+                      color={colors.isLight ? '#713B32' : colors.textPrimary}
+                    />
+                    <Text
+                      style={{
+                        color: colors.isLight ? '#713B32' : colors.textPrimary,
+                        fontSize: 14,
+                        fontWeight: '800',
+                        marginLeft: 8,
+                      }}
+                    >
+                      {signInCms.applyLinkLabel || 'Astrologer Registration'}
+                    </Text>
+                    <AppIcon
+                      name="arrow_forward_ios_rounded"
+                      size={13}
+                      color={colors.isLight ? '#713B32' : colors.textPrimary}
+                      style={{ marginLeft: 6 }}
+                    />
+                  </Pressable>
+                </View>
 
                 <Text style={{ color: colors.textMuted, textAlign: 'center', marginTop: 16, ...lh(11, 1.4) }}>
                   {signInCms.consentPrefix}{' '}

@@ -139,11 +139,7 @@ export function AppNavigation({ state, navigation }: BottomTabBarProps) {
             <TabItem
               key={spec.route}
               spec={spec}
-              label={
-                spec.defaultLabel !== TAB_SPECS.find((b) => b.route === spec.route)?.defaultLabel
-                  ? spec.defaultLabel
-                  : t(spec.labelKey, spec.defaultLabel)
-              }
+              label={t(spec.labelKey, spec.defaultLabel)}
               active={currentName === spec.route}
               onPress={() => onTabTap(spec)}
               accent={accent}

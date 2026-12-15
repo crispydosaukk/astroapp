@@ -22,6 +22,7 @@ import { generatePanchangReport } from '@/services/reportService';
 import { AppRoutes, push } from '@/navigation/routes';
 import { useAuthStore } from '@/features/auth/authStore';
 import { useAppScreensCmsStore } from '@/services/appScreensCmsStore';
+import { useLanguageStore } from '@/theme/languageStore';
 
 const PANCHANG = [
   { label: 'Tithi', value: 'Chaturdashi (14th)', sub: 'Krishna Paksha', icon: 'nights_stay_outlined', color: '#9370DB' },
@@ -62,6 +63,7 @@ export default function PanchangScreen() {
   const insets = useSafeAreaInsets();
   const colors = useThemeColors();
   const cms = useAppScreensCmsStore((s) => s.config.panchang);
+  const selectedLanguage = useLanguageStore((s) => s.selectedLanguage);
   const [selectedDate, setSelectedDate] = useState(new Date());
   const [dateOffset, setDateOffset] = useState(0);
   const [w, setW] = useState(Dimensions.get('window').width - 40);
@@ -177,6 +179,7 @@ export default function PanchangScreen() {
         dateStr: formattedDate,
         locationStr: locationName,
         panchangData: panchangData || {},
+        language: selectedLanguage,
       });
       showSnackBar('Panchang & Muhurat Report generated successfully!', colors.surfaceVariant);
       push(AppRoutes.kundliReportsScreen);

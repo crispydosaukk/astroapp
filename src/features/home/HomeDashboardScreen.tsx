@@ -847,6 +847,7 @@ function QuickActionsGrid({ refreshKey }: { refreshKey?: number }) {
 function AshtaPariharRemediesCard({ refreshKey }: { refreshKey?: number }) {
   const colors = useThemeColors();
   const homeCms = useAppScreensCmsStore((s) => s.config.home);
+  const selectedLanguage = useLanguageStore((s) => s.selectedLanguage);
   const [remedies, setRemedies] = useState<Remedy[]>(REMEDIES);
 
   useEffect(() => {
@@ -873,8 +874,8 @@ function AshtaPariharRemediesCard({ refreshKey }: { refreshKey?: number }) {
           headers: { 'Cache-Control': 'no-cache, no-store, must-revalidate', Pragma: 'no-cache' },
         };
         const [servRes, remRes] = await Promise.all([
-          fetch(`${API_ENDPOINTS.services}?_t=${ts}`, noCacheOpts).catch(() => null),
-          fetch(`${API_ENDPOINTS.remedies}?_t=${ts}`, noCacheOpts).catch(() => null),
+          fetch(`${API_ENDPOINTS.services}?language=${encodeURIComponent(selectedLanguage)}&_t=${ts}`, noCacheOpts).catch(() => null),
+          fetch(`${API_ENDPOINTS.remedies}?language=${encodeURIComponent(selectedLanguage)}&_t=${ts}`, noCacheOpts).catch(() => null),
         ]);
         clearTimeout(timer);
 
@@ -929,7 +930,7 @@ function AshtaPariharRemediesCard({ refreshKey }: { refreshKey?: number }) {
     return () => {
       isMounted = false;
     };
-  }, [refreshKey]);
+  }, [refreshKey, selectedLanguage]);
 
   return (
     <View style={{ marginTop: 22 }}>

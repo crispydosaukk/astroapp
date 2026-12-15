@@ -745,7 +745,7 @@ export function SnackbarHost() {
       >
         <AppIcon name={iconName} size={18} color={iconColor} />
       </View>
-      <RNText
+      <Text
         allowFontScaling={false}
         style={{
           flex: 1,
@@ -758,7 +758,7 @@ export function SnackbarHost() {
         }}
       >
         {message}
-      </RNText>
+      </Text>
     </Animated.View>
   );
 }

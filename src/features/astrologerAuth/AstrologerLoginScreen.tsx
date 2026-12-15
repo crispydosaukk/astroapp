@@ -35,6 +35,7 @@ import { ElevatedButton } from '@/components/common';
 import { BottomSheet, Dialog, SheetContainer, showSnackBar } from '@/components/overlays';
 import { lh, Text, TextInput } from '@/components/Text';
 import { API_ENDPOINTS } from '@/config/api';
+import { router } from 'expo-router';
 import { AppRoutes, go, pop, push, useExtra } from '@/navigation/routes';
 import { AppColors, withAlpha } from '@/theme/colors';
 import { AppLanguage, useLanguageStore } from '@/theme/languageStore';
@@ -127,7 +128,17 @@ export default function AstrologerLoginScreen() {
   }, []);
 
   const handleBackToLogin = () => {
-    go(AppRoutes.signInScreen);
+    if (step === 'otp') {
+      setStep('phone');
+      setError('');
+      setErrorType(null);
+      return;
+    }
+    if (router.canGoBack()) {
+      router.back();
+    } else {
+      router.replace(AppRoutes.signInScreen as any);
+    }
   };
 
   useEffect(() => {
@@ -136,7 +147,7 @@ export default function AstrologerLoginScreen() {
       return true;
     });
     return () => sub.remove();
-  }, []);
+  }, [step]);
 
   useEffect(() => {
     const showEvent = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
@@ -292,8 +303,8 @@ export default function AstrologerLoginScreen() {
           setError('Your application is currently under review by our team. You will be able to log in once approved.');
         }
       } else {
-        setErrorType('not_registered');
-        setError('Mobile number is not registered as an astrologer on AstroParihar.');
+        setErrorType('general');
+        setError('Unable to reach server. Please check your internet connection and try again.');
       }
     } finally {
       setLoading(false);

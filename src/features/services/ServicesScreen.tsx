@@ -19,7 +19,6 @@ import {
   Pressable,
   RefreshControl,
   ScrollView,
-  TextInput,
   useWindowDimensions,
   View,
 } from 'react-native';
@@ -27,7 +26,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AppBar } from '@/components/AppBar';
 import { AppIcon } from '@/components/AppIcon';
 import { BottomSheet } from '@/components/overlays';
-import { Text } from '@/components/Text';
+import { Text, TextInput } from '@/components/Text';
 import { API_ENDPOINTS } from '@/config/api';
 import { AppRoutes, push } from '@/navigation/routes';
 import { fillCmsTemplate, useAppScreensCmsStore } from '@/services/appScreensCmsStore';
@@ -1144,7 +1143,7 @@ export default function ServicesScreen() {
                             {/* Bottom: Item Count CTA */}
                             <View style={{ marginTop: 8, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
                               <Text style={{ color: colors.goldAccent, fontSize: 10.5, fontWeight: '700' }}>
-                                {cat.items.length} {cat.tabLabel || servicesCms.fallbackTabLabel}
+                                {`${cat.items.length} ${cat.tabLabel || servicesCms.fallbackTabLabel}`}
                               </Text>
                               <AppIcon name="arrow_forward_ios_rounded" color={colors.goldAccent} size={10} />
                             </View>

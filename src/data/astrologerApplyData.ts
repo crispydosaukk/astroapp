@@ -3,6 +3,8 @@
  * Used in the 5-step Astrologer Onboarding & Screening Portal (/apply).
  */
 
+import { translateStringWithDict } from '@/theme/languageStore';
+
 export type SupportedLanguage = 'en' | 'hi' | 'te' | 'ta' | 'kn' | 'ml';
 
 export const SUPPORTED_APPLY_LANGUAGES: { code: SupportedLanguage; label: string; nativeLabel: string }[] = [
@@ -776,6 +778,10 @@ export const getQuestionText = (q: any, lang: string = 'en'): string => {
   if ((l === 'te' || l === 'telugu') && q.questionTe) return q.questionTe;
   if ((l === 'ta' || l === 'tamil') && q.questionTa) return q.questionTa;
   if ((l === 'hi' || l === 'hindi') && q.questionHi) return q.questionHi;
+  if (l === 'ml' || l === 'malayalam') {
+    if (q.questionMl) return q.questionMl;
+    if (q.question) return translateStringWithDict(q.question, 'Malayalam');
+  }
   return q.question || '';
 };
 
@@ -785,6 +791,10 @@ export const getOptionsList = (q: any, lang: string = 'en'): string[] => {
   if ((l === 'te' || l === 'telugu') && q.optionsTe && q.optionsTe.length === q.options?.length) return q.optionsTe;
   if ((l === 'ta' || l === 'tamil') && q.optionsTa && q.optionsTa.length === q.options?.length) return q.optionsTa;
   if ((l === 'hi' || l === 'hindi') && q.optionsHi && q.optionsHi.length === q.options?.length) return q.optionsHi;
+  if (l === 'ml' || l === 'malayalam') {
+    if (q.optionsMl && q.optionsMl.length === q.options?.length) return q.optionsMl;
+    return (q.options || []).map((opt: string) => translateStringWithDict(opt, 'Malayalam'));
+  }
   return q.options || [];
 };
 
@@ -794,6 +804,10 @@ export const getExplanationText = (q: any, lang: string = 'en'): string => {
   if ((l === 'te' || l === 'telugu') && q.explanationTe) return q.explanationTe;
   if ((l === 'ta' || l === 'tamil') && q.explanationTa) return q.explanationTa;
   if ((l === 'hi' || l === 'hindi') && q.explanationHi) return q.explanationHi;
+  if (l === 'ml' || l === 'malayalam') {
+    if (q.explanationMl) return q.explanationMl;
+    if (q.explanation) return translateStringWithDict(q.explanation, 'Malayalam');
+  }
   return q.explanation || '';
 };
 
@@ -803,6 +817,10 @@ export const getTopicText = (q: any, lang: string = 'en'): string => {
   if ((l === 'te' || l === 'telugu') && q.topicTe) return q.topicTe;
   if ((l === 'ta' || l === 'tamil') && q.topicTa) return q.topicTa;
   if ((l === 'hi' || l === 'hindi') && q.topicHi) return q.topicHi;
+  if (l === 'ml' || l === 'malayalam') {
+    if (q.topicMl) return q.topicMl;
+    if (q.topic) return translateStringWithDict(q.topic, 'Malayalam');
+  }
   return q.topic || 'Vedic Jyotish';
 };
 

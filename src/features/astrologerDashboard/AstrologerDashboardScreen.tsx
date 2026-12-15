@@ -12,11 +12,12 @@ import { Image } from 'expo-image';
 import * as ImagePicker from 'expo-image-picker';
 import * as Speech from 'expo-speech';
 import { StatusBar } from 'expo-status-bar';
-import { useFocusEffect } from 'expo-router';
+import { router, useFocusEffect } from 'expo-router';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   AppState,
+  BackHandler,
   Linking,
   Platform,
   Pressable,
@@ -35,7 +36,8 @@ import { BottomSheet, Dialog, PortalOverlay, SheetContainer, showSnackBar } from
 import { lh, Text, TextInput } from '@/components/Text';
 import { LIVE_BASE_URL } from '@/config/api';
 import { ASTRO_SESSION_KEY } from '@/features/astrologerAuth/AstrologerLoginScreen';
-import { AppRoutes, go } from '@/navigation/routes';
+import { useAuthStore } from '@/features/auth/authStore';
+import { AppRoutes, go, useExtra } from '@/navigation/routes';
 import {
   acceptConsultationCall,
   completeConsultationBooking,
@@ -54,7 +56,7 @@ import { shareEarningsStatementPdf } from '@/services/earningsPdfService';
 import { AppColors, withAlpha } from '@/theme/colors';
 import { useThemeColors } from '@/theme/themeStore';
 import { useAppScreensCmsStore } from '@/services/appScreensCmsStore';
-import { registerAstrologerPushToken } from '@/services/notificationStore';
+import { registerAstrologerPushToken, scheduleIncomingConsultationAlert } from '@/services/notificationStore';
 import { requestCallMediaPermissions } from '@/utils/mediaPermissions';
 import { shouldUseDirectWebRtc } from '@/services/zegoService';
 import { buildWebRtcCallHtml, ZEGO_ERROR_DETECTOR_JS } from '@/services/webrtcCallHtml';
@@ -110,8 +112,16 @@ export default function AstrologerDashboardScreen() {
     : PRIMARY_SKILL_OPTIONS;
 
   // Navigation Tabs
-  const [activeTab, setActiveTab] = useState<MainTab>('overview');
+  const portalExtra = useExtra<{ tab?: MainTab; consultationId?: string }>();
+  const [activeTab, setActiveTab] = useState<MainTab>(portalExtra?.tab || 'overview');
   const [consultSubTab, setConsultSubTab] = useState<ConsultSubTab>('requests');
+
+  useEffect(() => {
+    if (portalExtra?.consultationId || portalExtra?.tab === 'consultations') {
+      setActiveTab('consultations');
+      setConsultSubTab('requests');
+    }
+  }, [portalExtra?.consultationId, portalExtra?.tab]);
 
   // Astrologer Session & Firestore Profile State (hydrated strictly from real session + Firestore)
   const [currentId, setCurrentId] = useState<string>('');
@@ -224,7 +234,13 @@ export default function AstrologerDashboardScreen() {
     } catch {}
   }, []);
 
+  const ringVibrateTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+
   const stopIncomingRing = useCallback(() => {
+    if (ringVibrateTimerRef.current) {
+      clearInterval(ringVibrateTimerRef.current);
+      ringVibrateTimerRef.current = null;
+    }
     try {
       Vibration.cancel();
     } catch {}
@@ -580,8 +596,26 @@ export default function AstrologerDashboardScreen() {
 
     incomingRequests.forEach((r) => alertedIncomingIdsRef.current.add(String(r.id)));
     if (Platform.OS !== 'web') {
+      scheduleIncomingConsultationAlert({
+        consultationId: String(newReq.id || ''),
+        roomID: newReq.roomID ? String(newReq.roomID) : undefined,
+        customerName: String(newReq.customerName || 'Customer'),
+        callType: String(newReq.type || 'audio'),
+        durationMins: getSessionDurationMins(newReq),
+        rateLabel: `₹${getSessionEstimatedTotal(newReq, pricePerMin)}`,
+      }).catch(() => {});
+
       try {
-        Vibration.vibrate([450, 650, 450, 650], true);
+        if (Platform.OS === 'android') {
+          Vibration.vibrate([450, 650, 450, 650], true);
+        } else {
+          Vibration.vibrate();
+          if (!ringVibrateTimerRef.current) {
+            ringVibrateTimerRef.current = setInterval(() => {
+              try { Vibration.vibrate(); } catch {}
+            }, 1400);
+          }
+        }
       } catch {}
       try {
         Speech.stop();
@@ -1227,6 +1261,43 @@ export default function AstrologerDashboardScreen() {
     go(AppRoutes.astrologerLoginScreen);
   };
 
+  const handlePortalBack = useCallback(() => {
+    if (activeCallSession) {
+      setShowCustomerDrawer(false);
+      return;
+    }
+    if (activeTab !== 'overview') {
+      setActiveTab('overview');
+      return;
+    }
+    if (router.canGoBack()) {
+      router.back();
+      return;
+    }
+    const authState = useAuthStore.getState();
+    const isCustomerSignedIn = Boolean(
+      authState.isAuthenticated && authState.user && (authState.user.uid || authState.user.phone)
+    );
+    router.replace((isCustomerSignedIn ? AppRoutes.homeDashboardScreen : AppRoutes.signInScreen) as any);
+  }, [activeCallSession, activeTab]);
+
+  useEffect(() => {
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (activeCallSession) {
+        stopAstroCallWebViewAudio();
+        handleEndActiveCall(activeCallSession);
+        return true;
+      }
+      if (activeTab !== 'overview') {
+        setActiveTab('overview');
+        return true;
+      }
+      handlePortalBack();
+      return true;
+    });
+    return () => sub.remove();
+  }, [activeCallSession, activeTab, handlePortalBack, stopAstroCallWebViewAudio]);
+
   const formatTimeDisplay = (sec: number) => {
     const m = Math.floor(sec / 60);
     const s = sec % 60;
@@ -1362,7 +1433,10 @@ export default function AstrologerDashboardScreen() {
             />
             <OutlinedButton
               label={cms.blockedReturnLoginBtn || 'Return to Astrologer Login'}
-              onPress={() => go(AppRoutes.astrologerLoginScreen)}
+              onPress={async () => {
+                await AsyncStorage.removeItem(ASTRO_SESSION_KEY).catch(() => {});
+                go(AppRoutes.astrologerLoginScreen);
+              }}
               paddingV={12}
               radius={14}
             />
@@ -1381,6 +1455,7 @@ export default function AstrologerDashboardScreen() {
       <StatusBar style={colors.isLight ? 'dark' : 'light'} />
       <AppBar
         title={cms.headerTitle || 'Astrologer Portal'}
+        onBack={handlePortalBack}
         testIDPrefix="astrologerDashboard.appBar"
         actions={[
           {
@@ -2984,7 +3059,7 @@ export default function AstrologerDashboardScreen() {
           }
         }}
       >
-        <SafeAreaView style={{ flex: 1, backgroundColor: '#050811' }}>
+        <SafeAreaView edges={['top', 'bottom']} style={{ flex: 1, backgroundColor: '#050811' }}>
           {/* Top Floating Call Control Bar (Matches `/call/[roomID]/page.tsx` lines 386-441) */}
           <View style={styles.callTopHeader}>
             <View style={{ flexDirection: 'row', alignItems: 'center' }}>
@@ -3049,6 +3124,7 @@ export default function AstrologerDashboardScreen() {
               domStorageEnabled
               androidLayerType="hardware"
               allowsInlineMediaPlayback
+              allowsAirPlayForMediaPlayback
               mediaPlaybackRequiresUserAction={false}
               mediaCapturePermissionGrantType="grant"
               onPermissionRequest={(request: any) => {

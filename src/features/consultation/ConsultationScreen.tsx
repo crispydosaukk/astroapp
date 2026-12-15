@@ -646,10 +646,20 @@ export default function ConsultationScreen() {
   const isVideo = extra?.type !== 'voice';
   const isAi = Boolean((astro as any)?.isAi || astro.name?.includes('(AI)') || (astro.title && astro.title.toLowerCase().includes('ai')));
   // Unified dynamic pricing for all AI astrologers (admin controlled)
-  const dynamicAiVoiceRate = useCurrencyStore((s) => s.pricingSettings.aiVoicePricePerMinute) || 25;
-  const dynamicAiVoiceRateUSD = useCurrencyStore((s) => s.pricingSettings.aiVoicePricePerMinuteUSD) || 0.30;
-  const ratePerMin = isAi ? dynamicAiVoiceRate : Number(astro.price ?? 25);
+  const dynamicAiVoiceRate = useCurrencyStore((s) => s.pricingSettings.aiVoicePricePerMinute) || 10;
+  const dynamicAiVoiceRateUSD = useCurrencyStore((s) => s.pricingSettings.aiVoicePricePerMinuteUSD) || 0.75;
+  const currencyCodeNow = useCurrencyStore((s) => s.currencyCode);
+  const exchangeRateINRtoUSD = useCurrencyStore((s) => s.pricingSettings.exchangeRateINRtoUSD) || 0.012;
+  const aiBillingInrEquivalent =
+    currencyCodeNow === 'USD'
+      ? Math.max(1, Math.round(dynamicAiVoiceRateUSD / exchangeRateINRtoUSD))
+      : dynamicAiVoiceRate;
+  const ratePerMin = isAi ? aiBillingInrEquivalent : Number(astro.price ?? 25);
   const ratePerMinUSD = isAi ? dynamicAiVoiceRateUSD : undefined;
+  const ratePerMinRef = useRef<number>(ratePerMin);
+  ratePerMinRef.current = ratePerMin;
+  const ratePerMinUsdRef = useRef<number | undefined>(ratePerMinUSD);
+  ratePerMinUsdRef.current = ratePerMinUSD;
 
   useEffect(() => {
     void useCurrencyStore.getState().refreshPricingSettings();
@@ -962,12 +972,17 @@ export default function ConsultationScreen() {
   );
 
   useEffect(() => {
-    const unsubBeforeRemove = navigation.addListener('beforeRemove', () => {
+    const unsubBeforeRemove = navigation.addListener('beforeRemove', (e: any) => {
+      if (connected && !ended && !callEndedRef.current) {
+        e?.preventDefault?.();
+        setConfirmEndCallVisible(true);
+        return;
+      }
       isFocusedRef.current = false;
       stopCallAudioImmediate();
     });
     return unsubBeforeRemove;
-  }, [navigation, stopCallAudioImmediate]);
+  }, [navigation, stopCallAudioImmediate, connected, ended]);
 
   // Review states
   const [reviewRating, setReviewRating] = useState(5);
@@ -1052,36 +1067,38 @@ export default function ConsultationScreen() {
         setSeconds(clampedElapsed);
       }
 
-      // Check booked duration limit for Human consultations
-      if (!opts.isAiCall && opts.maxCallSecs && rawElapsed >= opts.maxCallSecs && !callEndedRef.current) {
-        endCall({
-          forcedDurationSec: opts.maxCallSecs,
-          reasonText: 'Booked session duration completed.',
-        });
-        return;
-      }
+      const activeRateINR = Math.max(1, Number(ratePerMinRef.current) || ratePerMin || 1);
+      const activeRateUSD = ratePerMinUsdRef.current;
 
       // Synchronized per-minute billing driven by exact wall-clock elapsed time
+      // Catch up ALL missed slots if OS paused intervals while backgrounded/locked (critical on iOS)
       const currentMinuteSlot = Math.floor(clampedElapsed / 60) + 1;
-      const withinBookedLimit = opts.isAiCall || currentMinuteSlot <= bookedDurationRef.current;
+      const targetSlot = opts.isAiCall
+        ? currentMinuteSlot
+        : Math.min(currentMinuteSlot, Math.max(1, bookedDurationRef.current));
+      const slotsToBill = Math.max(0, targetSlot - billedMinutesCountRef.current);
 
       if (
-        withinBookedLimit &&
-        currentMinuteSlot > billedMinutesCountRef.current &&
+        slotsToBill > 0 &&
         !billingInFlightRef.current &&
         !callEndedRef.current
       ) {
         billingInFlightRef.current = true;
-        billedMinutesCountRef.current = currentMinuteSlot;
+        billedMinutesCountRef.current = targetSlot;
+        const chargeINR = Number((slotsToBill * activeRateINR).toFixed(2));
+        const chargeDisplay = formatPrice(
+          chargeINR,
+          activeRateUSD !== undefined ? Number((slotsToBill * activeRateUSD).toFixed(2)) : undefined
+        );
 
         deductWalletBalance(
-          ratePerMin,
+          chargeINR,
           opts.isAiCall
-            ? `AI Consultation with ${astro.name}`
-            : `${isVideo ? 'Video' : 'Voice'} Call with ${astro.name}`,
+            ? `AI Consultation with ${astro.name}${slotsToBill > 1 ? ` (${slotsToBill} mins)` : ''}`
+            : `${isVideo ? 'Video' : 'Voice'} Call with ${astro.name}${slotsToBill > 1 ? ` (${slotsToBill} mins)` : ''}`,
           astro.name,
           opts.activeConsultId,
-          { displayAmount: `-${formatPrice(ratePerMin)}` }
+          { displayAmount: `-${chargeDisplay}` }
         )
           .then((res) => {
             if (!mounted.current || callEndedRef.current) return;
@@ -1089,11 +1106,11 @@ export default function ConsultationScreen() {
               balanceRef.current = res.newBalance;
               setBalance(res.newBalance);
               setTotalCharged((prev) => {
-                const next = Number((prev + ratePerMin).toFixed(2));
+                const next = Number((prev + chargeINR).toFixed(2));
                 totalChargedRef.current = next;
                 return next;
               });
-              if (!opts.isAiCall && res.newBalance < ratePerMin) {
+              if (!opts.isAiCall && res.newBalance < activeRateINR) {
                 addSystem(`⚠️ Low balance: ${formatPrice(res.newBalance)} left. Less than 1 minute remaining.`);
               }
             } else if (res.isDepleted) {
@@ -1107,6 +1124,15 @@ export default function ConsultationScreen() {
           .finally(() => {
             billingInFlightRef.current = false;
           });
+      }
+
+      // Check booked duration limit for Human consultations AFTER flushing unbilled elapsed minutes
+      if (!opts.isAiCall && opts.maxCallSecs && rawElapsed >= opts.maxCallSecs && !callEndedRef.current) {
+        endCall({
+          forcedDurationSec: opts.maxCallSecs,
+          reasonText: 'Booked session duration completed.',
+        });
+        return;
       }
     };
 
@@ -1385,13 +1411,26 @@ export default function ConsultationScreen() {
                 ? `നമസ്കാരം! ഞാൻ നിങ്ങളുടെ വൈദിക ജ്യോതിഷി ${astroDisplayName}. നിങ്ങളുടെ ജാതകം പരിശോധിക്കാൻ തയ്യാറാണ്. കരിയർ, വിവാഹം, ധനം, പരിഹാരങ്ങൾ എന്നിവയെക്കുറിച്ച് ചോദിക്കാം.`
                 : `Namaste! I am your Vedic astrologer ${astro.name}. I am analyzing your birth chart. Please ask any question regarding career, marriage, finances, or planetary remedies.`;
 
-      // 1. Verify 5-minute minimum balance BEFORE connecting
+      // 1. Ensure fresh dynamic pricing & verify 5-minute minimum balance BEFORE connecting
       (async () => {
+        await useCurrencyStore.getState().refreshPricingSettings().catch(() => {});
+        const cState = useCurrencyStore.getState();
+        const freshVoiceInr = Number(cState.pricingSettings.aiVoicePricePerMinute || 10);
+        const freshVoiceUsd = Number(cState.pricingSettings.aiVoicePricePerMinuteUSD || 0.75);
+        const exRate = Number(cState.pricingSettings.exchangeRateINRtoUSD || 0.012);
+        const resolvedInr =
+          cState.currencyCode === 'USD'
+            ? Math.max(1, Math.round(freshVoiceUsd / exRate))
+            : freshVoiceInr;
+        ratePerMinRef.current = resolvedInr;
+        ratePerMinUsdRef.current = freshVoiceUsd;
+        const aiMinRequired = resolvedInr * 5;
+
         const curBal = await getWalletBalance();
         if (!mounted.current || callEndedRef.current) return;
         setBalance(curBal);
 
-        if (curBal < minRequired) {
+        if (curBal < aiMinRequired) {
           // DO NOT connect: Stop all connection, speech, and timers; show professional low balance dialog
           setConnecting(false);
           setConnected(false);
@@ -1441,21 +1480,21 @@ export default function ConsultationScreen() {
 
         // 4. Deduct 1st minute first, then start synchronized wall-clock timer & billing
         const firstMin = await deductWalletBalance(
-          ratePerMin,
+          resolvedInr,
           `1st Min: AI Consultation with ${astro.name}`,
           astro.name,
           undefined,
-          { displayAmount: `-${formatPrice(ratePerMin)}` }
+          { displayAmount: `-${formatPrice(resolvedInr, freshVoiceUsd)}` }
         );
         if (!mounted.current || callEndedRef.current) return;
         if (firstMin.success) {
           balanceRef.current = firstMin.newBalance;
           setBalance(firstMin.newBalance);
-          const initCharged = Number(ratePerMin.toFixed(2));
+          const initCharged = Number(resolvedInr.toFixed(2));
           totalChargedRef.current = initCharged;
           setTotalCharged(initCharged);
           startSynchronizedCallTimer({ isAiCall: true });
-          addSystem(`AI Consultation connected. First minute (${formatPrice(ratePerMin)}) billed.`);
+          addSystem(`AI Consultation connected. First minute (${formatPrice(resolvedInr, freshVoiceUsd)}) billed.`);
           addSystem(`Session: ${roomID}`);
         } else if (firstMin.isDepleted) {
           stopAstrologerSpeech();
@@ -1468,7 +1507,10 @@ export default function ConsultationScreen() {
       return;
     }
 
-    getWalletBalance().then(async (curBal) => {
+    Promise.all([
+      getWalletBalance(),
+      useCurrencyStore.getState().refreshPricingSettings().catch(() => {}),
+    ]).then(async ([curBal]) => {
       if (!mounted.current) return;
       setBalance(curBal);
 
@@ -2452,14 +2494,15 @@ export default function ConsultationScreen() {
                   <View
                     style={
                       callTab === 'stream'
-                        ? { flex: 1, overflow: 'hidden' }
+                        ? { flex: 1, overflow: 'hidden', zIndex: 2 }
                         : {
                             position: 'absolute',
-                            top: -9999,
-                            left: -9999,
-                            width: 1,
-                            height: 1,
-                            opacity: 0,
+                            top: 0,
+                            left: 0,
+                            right: 0,
+                            bottom: 0,
+                            opacity: 0.01,
+                            zIndex: 0,
                             overflow: 'hidden',
                           }
                     }
@@ -2475,6 +2518,7 @@ export default function ConsultationScreen() {
                       domStorageEnabled
                       androidLayerType="hardware"
                       allowsInlineMediaPlayback
+                      allowsAirPlayForMediaPlayback
                       mediaPlaybackRequiresUserAction={false}
                       mediaCapturePermissionGrantType="grant"
                       onPermissionRequest={(request: any) => {
@@ -2504,7 +2548,7 @@ export default function ConsultationScreen() {
                 )}
 
                 {callTab === 'chart' ? (
-                  <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingVertical: 6, paddingBottom: 28 }}>
+                  <ScrollView showsVerticalScrollIndicator={false} style={{ flex: 1, zIndex: 2, backgroundColor: '#080D1A' }} contentContainerStyle={{ paddingVertical: 6, paddingBottom: 28 }}>
                   {/* Devotee Birth Details Header Card */}
                   <View
                     style={{
@@ -3361,6 +3405,11 @@ export default function ConsultationScreen() {
                 const clean = deduplicateTranscript(data.transcript);
                 setSpokenTranscript(clean);
                 spokenTranscriptRef.current = clean;
+              } else if (data.type === 'UNSUPPORTED') {
+                if (Platform.OS === 'ios') {
+                  setSpeechError('Use keyboard dictation mic or type your question below on iOS.');
+                  setVoiceModalVisible(true);
+                }
               } else if (data.type === 'ERROR') {
                 console.warn('SpeechRecognition note:', data.error);
               }
