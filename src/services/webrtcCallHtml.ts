@@ -528,7 +528,6 @@ export function buildWebRtcCallHtml(params: {
             })
             .catch(function(){});
         };
-        };
       }
 
       async function getMediaWithFallback() {

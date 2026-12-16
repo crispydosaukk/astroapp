@@ -201,6 +201,7 @@ export default function AstrologerDashboardScreen() {
   // Live Consultations State (Polled from Firestore `consultations` collection)
   const [consultations, setConsultations] = useState<Array<Record<string, any>>>([]);
   const [loadingConsultations, setLoadingConsultations] = useState<boolean>(true);
+  const [initialDashboardReady, setInitialDashboardReady] = useState<boolean>(false);
   const [processingCallId, setProcessingCallId] = useState<string | null>(null);
 
   // Active Live Call Room Modal State (`/call/[roomID]` equivalent)
@@ -329,70 +330,75 @@ export default function AstrologerDashboardScreen() {
         go(AppRoutes.astrologerLoginScreen);
         return;
       }
-      setCurrentId(targetId);
-      setAstrologerName(session.name || 'Astrologer');
-      setPhone(session.phone || '');
-      setEmail(session.email || '');
+
       registerAstrologerPushToken(
         targetId,
         String(session.phone || ''),
         String(session.name || 'Astrologer')
       ).catch(() => {});
-      if (session.specialisation) setSpecialties(session.specialisation);
-      if (session.experience) setExperienceText(String(session.experience));
-      if (session.languages && (!Array.isArray(session.languages) || session.languages.length > 0)) {
-        setLanguagesText(
-          Array.isArray(session.languages) ? session.languages.join(', ') : String(session.languages)
-        );
-      }
-      if (session.bio) setAboutBio(session.bio);
-      if (session.city) setCity(session.city);
-      if (session.nameUpdatedAt) setNameUpdatedAt(String(session.nameUpdatedAt));
-      if (typeof session.isOnline === 'boolean') setIsOnline(session.isOnline);
-      if (typeof session.showOnWebsite === 'boolean') setShowOnWebsite(session.showOnWebsite);
 
-      // Fetch live profile, reviews, and payout requests concurrently from Firestore
-      const [remoteData, revResult, payouts] = await Promise.all([
+      // Fetch live profile, reviews, payouts, AND consultations concurrently BEFORE painting Overview metrics
+      // so probation/full-time banners, counts, earnings, and online status never flicker through stale defaults.
+      const [remoteData, revResult, payouts, consultDocs] = await Promise.all([
         fetchAstrologerProfileFromFirestore(targetId),
         fetchAstrologerReviews(targetId),
         fetchAstrologerPayouts(targetId),
+        fetchAstrologerConsultations(targetId),
       ]);
 
+      setCurrentId(targetId);
+      setConsultations(consultDocs);
+      setLoadingConsultations(false);
       setPayoutsList(payouts);
       setReviewsList(revResult.reviews);
 
       if (remoteData) {
         const blocked = await evaluateRemoteRestriction(remoteData);
-        if (blocked) return;
-        if (remoteData.name) setAstrologerName(remoteData.name);
+        if (blocked) {
+          setInitialDashboardReady(true);
+          return;
+        }
+        setAstrologerName(remoteData.name || session.name || 'Astrologer');
         if (remoteData.nameUpdatedAt || remoteData.lastNameChangedAt) {
           setNameUpdatedAt(String(remoteData.nameUpdatedAt || remoteData.lastNameChangedAt));
+        } else if (session.nameUpdatedAt) {
+          setNameUpdatedAt(String(session.nameUpdatedAt));
         }
-        if (remoteData.email) setEmail(remoteData.email);
-        if (remoteData.phone) setPhone(String(remoteData.phone));
-        if (typeof remoteData.isOnline === 'boolean') setIsOnline(remoteData.isOnline);
+        setEmail(remoteData.email || session.email || '');
+        setPhone(String(remoteData.phone || session.phone || ''));
+        if (typeof remoteData.isOnline === 'boolean') {
+          setIsOnline(remoteData.isOnline);
+        } else if (typeof session.isOnline === 'boolean') {
+          setIsOnline(session.isOnline);
+        }
         if (remoteData.showOnWebsite !== undefined || remoteData.isPublished !== undefined) {
           setShowOnWebsite(Boolean(remoteData.showOnWebsite || remoteData.isPublished));
+        } else if (typeof session.showOnWebsite === 'boolean') {
+          setShowOnWebsite(session.showOnWebsite);
         }
         if (remoteData.about || remoteData.bio || remoteData.applicationData?.bio) {
           setAboutBio(remoteData.about || remoteData.bio || remoteData.applicationData?.bio);
+        } else if (session.bio) {
+          setAboutBio(session.bio);
         }
         const skillsStr = Array.isArray(remoteData.skills)
           ? remoteData.skills.join(', ')
           : Array.isArray(remoteData.specialisations)
           ? remoteData.specialisations.join(', ')
-          : remoteData.skills || remoteData.specialisation || remoteData.speciality;
+          : remoteData.skills || remoteData.specialisation || remoteData.speciality || session.specialisation;
         if (skillsStr) setSpecialties(skillsStr);
 
         const langsStr = Array.isArray(remoteData.languages)
           ? remoteData.languages.join(', ')
-          : remoteData.languages;
+          : remoteData.languages || (Array.isArray(session.languages) ? session.languages.join(', ') : session.languages);
         if (langsStr) setLanguagesText(langsStr);
 
         if (remoteData.experienceYears) {
           setExperienceText(`${remoteData.experienceYears}+ Years`);
         } else if (remoteData.experience) {
           setExperienceText(String(remoteData.experience));
+        } else if (session.experience) {
+          setExperienceText(String(session.experience));
         }
         if (remoteData.amount !== undefined || remoteData.pricePerMin !== undefined) {
           setPricePerMin(Number(remoteData.amount ?? remoteData.pricePerMin ?? 25));
@@ -401,6 +407,7 @@ export default function AstrologerDashboardScreen() {
           setAvatarUrl(remoteData.profileImageUrl || remoteData.avatar);
         }
         if (remoteData.city) setCity(remoteData.city);
+        else if (session.city) setCity(session.city);
         if (remoteData.education || remoteData.learningBackground) {
           setEducation(remoteData.education || remoteData.learningBackground);
         }
@@ -460,12 +467,47 @@ export default function AstrologerDashboardScreen() {
           setRating(Number(remoteData.rating || 0));
           setReviewsCount(Number(remoteData.reviewsCount || remoteData.reviews || 0));
         }
-      } else if (revResult.reviewsCount > 0) {
-        setRating(revResult.averageRating);
-        setReviewsCount(revResult.reviewsCount);
+
+        // Keep cached session synced with latest live flags so next launch has zero stale flicker
+        AsyncStorage.setItem(
+          ASTRO_SESSION_KEY,
+          JSON.stringify({
+            ...session,
+            name: remoteData.name || session.name,
+            isOnline: typeof remoteData.isOnline === 'boolean' ? remoteData.isOnline : session.isOnline,
+            status: fullTime ? 'full_time' : status,
+            isFullTimeApproved: fullTime,
+          })
+        ).catch(() => {});
+      } else {
+        setAstrologerName(session.name || 'Astrologer');
+        setPhone(session.phone || '');
+        setEmail(session.email || '');
+        if (session.specialisation) setSpecialties(session.specialisation);
+        if (session.experience) setExperienceText(String(session.experience));
+        if (session.languages && (!Array.isArray(session.languages) || session.languages.length > 0)) {
+          setLanguagesText(
+            Array.isArray(session.languages) ? session.languages.join(', ') : String(session.languages)
+          );
+        }
+        if (session.bio) setAboutBio(session.bio);
+        if (session.city) setCity(session.city);
+        if (session.nameUpdatedAt) setNameUpdatedAt(String(session.nameUpdatedAt));
+        if (typeof session.isOnline === 'boolean') setIsOnline(session.isOnline);
+        if (typeof session.showOnWebsite === 'boolean') setShowOnWebsite(session.showOnWebsite);
+        const sessStatus = String(session.status || '').toLowerCase();
+        const sessFullTime = Boolean(session.isFullTimeApproved || sessStatus === 'full_time' || sessStatus === 'verified');
+        setAstrologerStatus(sessFullTime ? 'full_time' : 'probation');
+        setIsFullTimeApproved(sessFullTime);
+        if (revResult.reviewsCount > 0) {
+          setRating(revResult.averageRating);
+          setReviewsCount(revResult.reviewsCount);
+        }
       }
+      setInitialDashboardReady(true);
     } catch (err) {
       console.warn('loadAstrologerData error:', err);
+      setInitialDashboardReady(true);
     }
   }, []);
 
@@ -500,8 +542,7 @@ export default function AstrologerDashboardScreen() {
   const lastLocalOnlineToggleAtRef = useRef<number>(0);
 
   useEffect(() => {
-    if (!currentId || accountBlocked) return;
-    refreshConsultations(currentId);
+    if (!currentId || !initialDashboardReady || accountBlocked) return;
     let tickCount = 0;
     pollTimerRef.current = setInterval(async () => {
       refreshConsultations(currentId);
@@ -552,7 +593,7 @@ export default function AstrologerDashboardScreen() {
     return () => {
       if (pollTimerRef.current) clearInterval(pollTimerRef.current);
     };
-  }, [currentId, accountBlocked, refreshConsultations, evaluateRemoteRestriction]);
+  }, [currentId, initialDashboardReady, accountBlocked, refreshConsultations, evaluateRemoteRestriction]);
 
   // Keep Android screen/Wi-Fi/audio alive during active calls
   useEffect(() => {
@@ -804,6 +845,16 @@ export default function AstrologerDashboardScreen() {
       isOnline: nextVal,
       updatedAt: new Date().toISOString(),
     });
+    AsyncStorage.getItem(ASTRO_SESSION_KEY)
+      .then((raw) => {
+        if (!raw) return;
+        const parsed = JSON.parse(raw);
+        return AsyncStorage.setItem(
+          ASTRO_SESSION_KEY,
+          JSON.stringify({ ...parsed, isOnline: nextVal })
+        );
+      })
+      .catch(() => {});
     fetch(`${LIVE_BASE_URL}/api/admin/audit-logs`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -1829,6 +1880,33 @@ export default function AstrologerDashboardScreen() {
           </View>
         ))}
 
+        {/* =================================================================================
+            INITIAL SYNCHRONIZED LOADING STATE (Prevents Probation/Metrics/Online-Offline Flicker)
+           ================================================================================= */}
+        {!initialDashboardReady ? (
+          <View
+            style={{
+              backgroundColor: colors.surface,
+              borderColor: colors.cardBorder,
+              borderWidth: 1,
+              borderRadius: 20,
+              paddingVertical: 44,
+              paddingHorizontal: 24,
+              alignItems: 'center',
+              justifyContent: 'center',
+              marginTop: 8,
+            }}
+          >
+            <ActivityIndicator size="large" color={colors.goldAccent} />
+            <Text style={{ color: colors.textPrimary, fontSize: 15, fontWeight: '800', marginTop: 14, textAlign: 'center' }}>
+              Loading Astrologer Workspace...
+            </Text>
+            <Text style={{ color: colors.textSecondary, fontSize: 12, marginTop: 6, textAlign: 'center' }}>
+              Syncing live profile, status &amp; consultation metrics
+            </Text>
+          </View>
+        ) : (
+        <>
         {/* =================================================================================
             TAB 1: OVERVIEW (Matches `/astrologer-dashboard/page.tsx`)
            ================================================================================= */}
@@ -3044,6 +3122,8 @@ export default function AstrologerDashboardScreen() {
             </View>
           </View>
         ) : null}
+        </>
+        )}
       </ScrollView>
 
       {/* =====================================================================================
