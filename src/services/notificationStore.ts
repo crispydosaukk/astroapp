@@ -224,6 +224,95 @@ export function setAstrologerPushSessionActive(active: boolean) {
   hasAstrologerSessionCached = active;
 }
 
+export async function isAstrologerSessionActive(): Promise<boolean> {
+  try {
+    const raw = await AsyncStorage.getItem('astro_verified_session');
+    if (!raw) {
+      hasAstrologerSessionCached = false;
+      return false;
+    }
+    const parsed = JSON.parse(raw);
+    const active = Boolean(parsed && (parsed.id || parsed.phone));
+    hasAstrologerSessionCached = active;
+    return active;
+  } catch {
+    return hasAstrologerSessionCached;
+  }
+}
+
+export function isAstrologerCallNotificationData(data: Record<string, any> | undefined): boolean {
+  if (!data || typeof data !== 'object') return false;
+  const targetRole = String(data.targetRole || '').toLowerCase();
+  const category = String(data.category || '').toLowerCase();
+  const actionRoute = String(data.actionRoute || '').toLowerCase();
+  return (
+    targetRole === 'astrologer' ||
+    category === 'consultation' ||
+    actionRoute.includes('/astrologer-dashboard-screen')
+  );
+}
+
+/**
+ * Unregisters/deactivates push tokens for a specific portal (e.g. 'astrologer' on Astrologer Sign Out
+ * or 'customer' on Customer Logout) so notifications stop immediately for that logged-out account.
+ */
+export async function unregisterPushTokensForPortal(params: {
+  portal: 'astrologer' | 'customer' | 'all';
+  uid?: string;
+  phone?: string;
+}): Promise<void> {
+  if (params.portal === 'astrologer' || params.portal === 'all') {
+    hasAstrologerSessionCached = false;
+  }
+  if (Platform.OS === 'web') return;
+
+  try {
+    if (params.portal === 'astrologer' || params.portal === 'all') {
+      await Notifications.dismissAllNotificationsAsync().catch(() => {});
+    }
+
+    const storedExpo = (await AsyncStorage.getItem(STORAGE_TOKEN_KEY).catch(() => '')) || '';
+    let finalExpo = useNotificationStore.getState().expoPushToken || storedExpo || '';
+    let finalNative = useNotificationStore.getState().nativePushToken || '';
+
+    if (Device.isDevice && (!finalExpo || !finalNative)) {
+      try {
+        const { status } = await Notifications.getPermissionsAsync();
+        if (status === 'granted') {
+          if (!finalExpo) {
+            const projectId =
+              (Constants.expoConfig?.extra as any)?.eas?.projectId ||
+              (Constants as any)?.easConfig?.projectId;
+            const tokenResp = projectId
+              ? await Notifications.getExpoPushTokenAsync({ projectId })
+              : await Notifications.getExpoPushTokenAsync();
+            finalExpo = tokenResp?.data || finalExpo;
+          }
+          if (!finalNative) {
+            const devToken = await Notifications.getDevicePushTokenAsync();
+            if (typeof devToken?.data === 'string') finalNative = devToken.data;
+          }
+        }
+      } catch {}
+    }
+
+    if (!params.uid && !params.phone && !finalExpo && !finalNative) return;
+
+    await fetch(API_ENDPOINTS.registerPushToken, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        action: 'unregister',
+        portal: params.portal,
+        uid: params.uid || undefined,
+        phone: params.phone || undefined,
+        expoPushToken: finalExpo || undefined,
+        nativeToken: finalNative || undefined,
+      }),
+    }).catch(() => {});
+  } catch {}
+}
+
 /**
  * Schedules a high-priority local notification banner & sound for incoming
  * customer consultation requests on both Android and iOS.
@@ -238,6 +327,9 @@ export async function scheduleIncomingConsultationAlert(params: {
 }): Promise<void> {
   if (Platform.OS === 'web') return;
   try {
+    const astroActive = await isAstrologerSessionActive();
+    if (!astroActive) return;
+
     configureForegroundNotificationHandler();
     await ensureAndroidChannel();
     const { status } = await Notifications.getPermissionsAsync();
@@ -262,6 +354,7 @@ export async function scheduleIncomingConsultationAlert(params: {
           roomID: params.roomID || '',
           actionRoute,
           category: 'consultation',
+          targetRole: 'astrologer',
         },
         ...(Platform.OS === 'ios' ? { interruptionLevel: 'timeSensitive' as any } : {}),
       },
@@ -330,6 +423,7 @@ export async function registerAstrologerPushToken(
         uid: astroId,
         phone: phone || undefined,
         name: name || 'Astrologer',
+        portal: 'astrologer',
         expoPushToken: finalExpo || undefined,
         nativeToken: finalNative || undefined,
         platform: Platform.OS === 'android' ? 'android' : 'ios',
@@ -348,7 +442,7 @@ export function configureForegroundNotificationHandler() {
   handlerConfigured = true;
   try {
     Notifications.setNotificationHandler({
-      handleNotification: async () => {
+      handleNotification: async (notification) => {
         if (!isUserSignedIn()) {
           return {
             shouldShowAlert: false,
@@ -358,6 +452,21 @@ export function configureForegroundNotificationHandler() {
             shouldSetBadge: false,
           };
         }
+
+        const notifData = notification?.request?.content?.data as Record<string, any> | undefined;
+        if (isAstrologerCallNotificationData(notifData)) {
+          const astroActive = await isAstrologerSessionActive();
+          if (!astroActive) {
+            return {
+              shouldShowAlert: false,
+              shouldShowBanner: false,
+              shouldShowList: false,
+              shouldPlaySound: false,
+              shouldSetBadge: false,
+            };
+          }
+        }
+
         const prefs = useNotificationStore.getState().preferences;
         return {
           shouldShowAlert: prefs.enabled,
@@ -608,6 +717,8 @@ export const useNotificationStore = create<NotificationStoreState>((set, get) =>
               uid: authUser?.uid || undefined,
               phone: authUser?.phone || undefined,
               name: authUser?.name || undefined,
+              portal: 'customer',
+              hasActiveAstrologerSession: await isAstrologerSessionActive(),
               expoPushToken: finalExpo || undefined,
               nativeToken: finalNative || undefined,
               platform: Platform.OS === 'android' ? 'android' : 'ios',

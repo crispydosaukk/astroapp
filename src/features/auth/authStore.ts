@@ -220,7 +220,12 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       } catch {}
 
       try {
-        const { useNotificationStore } = await import('@/services/notificationStore');
+        const { unregisterPushTokensForPortal, useNotificationStore } = await import('@/services/notificationStore');
+        await unregisterPushTokensForPortal({
+          portal: 'customer',
+          uid: prevUser?.uid || undefined,
+          phone: prevUser?.phone || undefined,
+        }).catch(() => {});
         await useNotificationStore.getState().resetForGuest();
       } catch {}
 

@@ -27,7 +27,10 @@ import { useAuthStore } from '@/features/auth/authStore';
 import { push } from '@/navigation/routes';
 import {
   configureForegroundNotificationHandler,
+  isAstrologerCallNotificationData,
   registerAstrologerPushToken,
+  setAstrologerPushSessionActive,
+  unregisterPushTokensForPortal,
   useNotificationStore,
 } from '@/services/notificationStore';
 import { useAppScreensCmsStore } from '@/services/appScreensCmsStore';
@@ -89,8 +92,13 @@ export default function RootLayout() {
             } catch {}
           }
           if (!hasAstro) {
+            setAstrologerPushSessionActive(false);
+            if (Platform.OS !== 'web') {
+              unregisterPushTokensForPortal({ portal: 'astrologer' }).catch(() => {});
+            }
             store.resetForGuest();
           } else {
+            setAstrologerPushSessionActive(true);
             store.fetchNotifications();
           }
         })
@@ -113,12 +121,18 @@ export default function RootLayout() {
         if (astroRaw) {
           const astro = JSON.parse(astroRaw);
           if (astro && (astro.id || astro.phone)) {
+            setAstrologerPushSessionActive(true);
             await registerAstrologerPushToken(
               String(astro.id || `astro_${String(astro.phone || '').replace(/\D/g, '')}`),
               String(astro.phone || ''),
               String(astro.name || 'Astrologer')
             );
+            return;
           }
+        }
+        setAstrologerPushSessionActive(false);
+        if (Platform.OS !== 'web') {
+          await unregisterPushTokensForPortal({ portal: 'astrologer' });
         }
       } catch {}
     };
@@ -187,6 +201,11 @@ export default function RootLayout() {
         setTimeout(() => push('/sign-in-screen'), 180);
         return;
       }
+      if (isAstrologerCallNotificationData(data) && !hasAstro) {
+        unregisterPushTokensForPortal({ portal: 'astrologer' }).catch(() => {});
+        setTimeout(() => push('/astrologer-login-screen'), 180);
+        return;
+      }
       if (notifId) {
         useNotificationStore.getState().markAsRead(notifId);
       }
@@ -215,8 +234,14 @@ export default function RootLayout() {
       })
       .catch(() => {});
 
-    const recvSub = Notifications.addNotificationReceivedListener(async () => {
-      if (isSignedInNow() || (await hasAstroSessionNow())) {
+    const recvSub = Notifications.addNotificationReceivedListener(async (notification) => {
+      const data = notification?.request?.content?.data as Record<string, any> | undefined;
+      const hasAstro = await hasAstroSessionNow();
+      if (isAstrologerCallNotificationData(data) && !hasAstro) {
+        unregisterPushTokensForPortal({ portal: 'astrologer' }).catch(() => {});
+        return;
+      }
+      if (isSignedInNow() || hasAstro) {
         useNotificationStore.getState().fetchNotifications();
       }
     });

@@ -60,7 +60,11 @@ import { shareEarningsStatementPdf } from '@/services/earningsPdfService';
 import { AppColors, withAlpha } from '@/theme/colors';
 import { useThemeColors } from '@/theme/themeStore';
 import { useAppScreensCmsStore } from '@/services/appScreensCmsStore';
-import { registerAstrologerPushToken, scheduleIncomingConsultationAlert } from '@/services/notificationStore';
+import {
+  registerAstrologerPushToken,
+  scheduleIncomingConsultationAlert,
+  unregisterPushTokensForPortal,
+} from '@/services/notificationStore';
 import { requestCallMediaPermissions } from '@/utils/mediaPermissions';
 import { shouldUseDirectWebRtc } from '@/services/zegoService';
 import { buildWebRtcCallHtml, ZEGO_ERROR_DETECTOR_JS } from '@/services/webrtcCallHtml';
@@ -1434,10 +1438,27 @@ export default function AstrologerDashboardScreen() {
   };
 
   const confirmSignOut = async () => {
+    stopIncomingRing();
+    let signOutId = currentId;
+    let signOutPhone = phone;
     try {
+      const raw = await AsyncStorage.getItem(ASTRO_SESSION_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        signOutId = signOutId || String(parsed?.id || '');
+        signOutPhone = signOutPhone || String(parsed?.phone || '');
+      }
       await AsyncStorage.removeItem(ASTRO_SESSION_KEY);
       await AsyncStorage.removeItem('astroparihar_active_portal');
     } catch {}
+    await Promise.race([
+      unregisterPushTokensForPortal({
+        portal: 'astrologer',
+        uid: signOutId || undefined,
+        phone: signOutPhone || undefined,
+      }),
+      new Promise<void>((resolve) => setTimeout(resolve, 1800)),
+    ]).catch(() => {});
     setShowLogoutModal(false);
     showSnackBar('Signed out of Astrologer Dashboard');
     go(AppRoutes.astrologerLoginScreen);
