@@ -11,7 +11,8 @@
  * - High-res PDF download / share
  */
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
+import { router } from 'expo-router';
 import {
   ActivityIndicator,
   Alert,
@@ -67,7 +68,14 @@ export default function KundliReportsScreen() {
   const isUserLoggedIn = Boolean(isAuthenticated && authUser && (authUser.uid || authUser.phone));
 
   const { formatPrice } = useCurrencyStore();
-  const extra = useExtra<{ reportId?: string; autoOpen?: boolean; initialTab?: number }>();
+  const extra = useExtra<{
+    reportId?: string;
+    reportObj?: KundliReportItem;
+    autoOpen?: boolean;
+    initialTab?: number;
+    returnAstrologer?: any;
+  }>();
+  const hasAutoOpenedRef = useRef(false);
 
   const [tab, setTab] = useState(0); // Default to 'My Generated Reports'
   const [purchasedIds, setPurchasedIds] = useState<string[]>([]);
@@ -195,10 +203,14 @@ export default function KundliReportsScreen() {
     setLoadingReports(true);
     try {
       const reports = await getUserReports(authUser?.uid || authUser?.phone);
-      setUserReports(reports);
+      if (extra?.reportObj && !reports.some((r) => r.id === extra.reportObj!.id)) {
+        setUserReports([extra.reportObj, ...reports]);
+      } else {
+        setUserReports(reports);
+      }
     } catch (err) {
       console.warn('loadGeneratedReports error:', err);
-      setUserReports([]);
+      setUserReports(extra?.reportObj ? [extra.reportObj] : []);
     } finally {
       setLoadingReports(false);
       setRefreshingReports(false);
@@ -214,25 +226,34 @@ export default function KundliReportsScreen() {
   useEffect(() => {
     if (extra?.initialTab !== undefined) {
       setTab(extra.initialTab);
-    } else if (extra?.reportId || extra?.autoOpen) {
+    } else if (extra?.reportId || extra?.reportObj || extra?.autoOpen) {
       setTab(0); // Ensure 'My Generated Reports' tab is active
     }
-  }, [extra]);
+    hasAutoOpenedRef.current = false;
+  }, [extra?.initialTab, extra?.reportId, extra?.autoOpen, extra?.reportObj?.id]);
 
   useEffect(() => {
+    if (hasAutoOpenedRef.current) return;
+    if (extra?.autoOpen && extra?.reportObj && !viewingReport) {
+      hasAutoOpenedRef.current = true;
+      setViewingReport(extra.reportObj);
+      return;
+    }
     if (userReports.length > 0 && (extra?.reportId || extra?.autoOpen)) {
       if (extra?.reportId) {
         const matching = userReports.find((r) => r.id === extra.reportId);
         if (matching) {
+          hasAutoOpenedRef.current = true;
           setViewingReport(matching);
           return;
         }
       }
       if (extra?.autoOpen) {
+        hasAutoOpenedRef.current = true;
         setViewingReport(userReports[0]);
       }
     }
-  }, [extra, userReports]);
+  }, [extra, userReports, viewingReport]);
 
   const onRefreshReports = () => {
     setRefreshingReports(true);
@@ -331,7 +352,18 @@ export default function KundliReportsScreen() {
     <View style={{ flex: 1, backgroundColor: colors.background }} testID="kundliReports.screen">
       <AppBar
         title={cms.headerTitle}
-        onBack={pop}
+        onBack={() => {
+          if (router.canGoBack()) {
+            pop();
+          } else if (extra?.returnAstrologer) {
+            router.replace({
+              pathname: AppRoutes.astrologerDetailScreen as never,
+              params: { extra: JSON.stringify(extra.returnAstrologer) },
+            } as any);
+          } else {
+            pop();
+          }
+        }}
         testIDPrefix="kundliReports"
         backgroundColor={colors.background}
         backColor={colors.textPrimary}

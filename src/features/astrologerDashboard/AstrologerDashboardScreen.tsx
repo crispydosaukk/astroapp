@@ -48,9 +48,13 @@ import {
   fetchAstrologerProfileFromFirestore,
   fetchAstrologerReviews,
   fetchCustomerProfileAndReports,
+  getCallRoomStatus,
   getConsultationStatus,
   saveAstrologerProfileToFirestore,
+  signalCallRoomEnded,
 } from '@/services/consultationService';
+import { VedicKundliChart } from '@/components/VedicKundliChart';
+import { fetchCalculatedKundli, KundliChartData } from '@/services/astrologyService';
 import { setCallKeepAlive } from '@/services/callKeepAlive';
 import { shareEarningsStatementPdf } from '@/services/earningsPdfService';
 import { AppColors, withAlpha } from '@/theme/colors';
@@ -79,6 +83,22 @@ function getSessionEstimatedTotal(item?: Record<string, any> | null, fallbackRat
   const explicitAmt = Number(item?.amount);
   if (Number.isFinite(explicitAmt) && explicitAmt > 0) return Math.round(explicitAmt);
   return Math.round(getSessionRatePerMin(item, fallbackRate) * getSessionDurationMins(item));
+}
+
+function normalizeBirthDobInput(raw?: string | null): string {
+  const s = typeof raw === 'string' ? raw.trim() : '';
+  if (!s || /not\s+provided|not\s+specified|n\/a|sign\s+in/i.test(s)) return '';
+  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
+  const dmyMatch = s.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})$/);
+  if (dmyMatch) {
+    const [, dd, mm, yyyy] = dmyMatch;
+    return `${yyyy}-${mm.padStart(2, '0')}-${dd.padStart(2, '0')}`;
+  }
+  const parsed = new Date(s);
+  if (!Number.isNaN(parsed.getTime())) {
+    return parsed.toISOString().split('T')[0];
+  }
+  return s;
 }
 
 type MainTab = 'overview' | 'consultations' | 'earnings' | 'profile';
@@ -193,6 +213,17 @@ export default function AstrologerDashboardScreen() {
   const [customerDetails, setCustomerDetails] = useState<Record<string, any> | null>(null);
   const [customerReports, setCustomerReports] = useState<Array<Record<string, any>>>([]);
   const [selectedReportModal, setSelectedReportModal] = useState<Record<string, any> | null>(null);
+
+  // In-Call Customer Birth Kundli State (Available for both Audio & Video Calls)
+  const [astroCallTab, setAstroCallTab] = useState<'stream' | 'chart'>('stream');
+  const [customerChartData, setCustomerChartData] = useState<KundliChartData | null>(null);
+  const [loadingCustomerChart, setLoadingCustomerChart] = useState<boolean>(false);
+  const [customerChartStyle, setCustomerChartStyle] = useState<'south-indian' | 'north-indian'>('south-indian');
+  const [editingCustomerBirth, setEditingCustomerBirth] = useState<boolean>(false);
+  const [birthDraftName, setBirthDraftName] = useState<string>('');
+  const [birthDraftDob, setBirthDraftDob] = useState<string>('');
+  const [birthDraftTob, setBirthDraftTob] = useState<string>('12:00 PM');
+  const [birthDraftPob, setBirthDraftPob] = useState<string>('New Delhi, India');
 
   // Sign Out, Peer Ended & Withdraw Modals
   const [showLogoutModal, setShowLogoutModal] = useState<boolean>(false);
@@ -462,6 +493,8 @@ export default function AstrologerDashboardScreen() {
     }
   }, [cms.defaultProbationMonths, cms.defaultProbationTarget]);
 
+  const lastLocalOnlineToggleAtRef = useRef<number>(0);
+
   useEffect(() => {
     if (!currentId || accountBlocked) return;
     refreshConsultations(currentId);
@@ -469,9 +502,21 @@ export default function AstrologerDashboardScreen() {
     pollTimerRef.current = setInterval(async () => {
       refreshConsultations(currentId);
       tickCount += 1;
+      // Sync live Online/Offline status & admin updates (every ~3.5s)
+      const liveProfile = await fetchAstrologerProfileFromFirestore(currentId);
+      if (liveProfile) {
+        if (
+          typeof liveProfile.isOnline === 'boolean' &&
+          Date.now() - lastLocalOnlineToggleAtRef.current > 4000
+        ) {
+          setIsOnline(Boolean(liveProfile.isOnline));
+        }
+        if (liveProfile.amount !== undefined || liveProfile.pricePerMin !== undefined) {
+          setPricePerMin(Number(liveProfile.amount ?? liveProfile.pricePerMin ?? 25));
+        }
+      }
       // Check live suspension/deactivation/full-time status every ~7 seconds
       if (tickCount % 2 === 0) {
-        const liveProfile = await fetchAstrologerProfileFromFirestore(currentId);
         const isBlocked = await evaluateRemoteRestriction(liveProfile);
         if (!isBlocked && liveProfile) {
           const st = String(liveProfile.status || liveProfile.lifecycleStatus || 'probation').toLowerCase();
@@ -514,18 +559,27 @@ export default function AstrologerDashboardScreen() {
   }, [activeCallSession]);
 
   const activeCallEndAtMsRef = useRef<number | null>(null);
+  const activeCallStartMsRef = useRef<number | null>(null);
 
-  // 3. In-Call Countdown Timer & Immediate Remote Termination Sync
+  // 3. In-Call Countdown Timer & Immediate Remote Termination Sync (anchored to acceptedAt + AppState)
   useEffect(() => {
     if (!activeCallSession) {
       activeCallEndAtMsRef.current = null;
+      activeCallStartMsRef.current = null;
       return;
     }
+    const durMins = getSessionDurationMins(activeCallSession);
     if (!activeCallEndAtMsRef.current) {
-      const durMins = getSessionDurationMins(activeCallSession);
-      activeCallEndAtMsRef.current = Date.now() + durMins * 60 * 1000;
+      const parsedAccepted = activeCallSession.acceptedAt ? Date.parse(String(activeCallSession.acceptedAt)) : NaN;
+      const startMs =
+        Number.isFinite(parsedAccepted) && Math.abs(Date.now() - parsedAccepted) < 120000
+          ? parsedAccepted
+          : Date.now();
+      activeCallStartMsRef.current = startMs;
+      activeCallEndAtMsRef.current = startMs + durMins * 60 * 1000;
     }
-    const id = setInterval(() => {
+
+    const syncRemaining = () => {
       if (!activeCallEndAtMsRef.current) return;
       const nextLeft = Math.max(0, Math.ceil((activeCallEndAtMsRef.current - Date.now()) / 1000));
       setCallTimeLeft(nextLeft);
@@ -538,30 +592,61 @@ export default function AstrologerDashboardScreen() {
           }, 0);
         }
       }
-    }, 500);
-    return () => clearInterval(id);
+    };
+
+    const id = setInterval(syncRemaining, 500);
+    syncRemaining();
+    const appSub = AppState.addEventListener('change', (nextState) => {
+      if (nextState === 'active') syncRemaining();
+    });
+    return () => {
+      clearInterval(id);
+      appSub.remove();
+    };
   }, [activeCallSession]);
 
   useEffect(() => {
     if (!activeCallSession?.id || activeCallSession.isLocalSimulation) return;
     const sessionSnap = activeCallSession;
     const sessionId = String(sessionSnap.id);
+    const roomIdStr = sessionSnap.roomID ? String(sessionSnap.roomID) : '';
 
+    let pollInFlight = false;
     const checkRemoteEnd = async () => {
-      const live = await getConsultationStatus(sessionId);
-      if (!activeCallSessionRef.current || activeCallSessionRef.current.id !== sessionId) return;
-      if (live.status === 'completed' || live.status === 'cancelled' || live.status === 'declined') {
-        const custName = String(sessionSnap.customerName || 'Customer');
-        const msg =
-          live.status === 'cancelled'
-            ? `${custName} cancelled the call.`
-            : `${custName} ended the consultation call.`;
-        handleEndActiveCall(sessionSnap, { byPeer: true, peerMessage: msg });
+      if (pollInFlight || !activeCallSessionRef.current || activeCallSessionRef.current.id !== sessionId) return;
+      pollInFlight = true;
+      try {
+        const [live, roomState] = await Promise.all([
+          getConsultationStatus(sessionId),
+          roomIdStr ? getCallRoomStatus(roomIdStr) : Promise.resolve({ status: 'unknown' } as { status: string; endedBy?: string }),
+        ]);
+        if (!activeCallSessionRef.current || activeCallSessionRef.current.id !== sessionId) return;
+
+        const consultEnded =
+          live.status === 'completed' || live.status === 'cancelled' || live.status === 'declined';
+        const roomEndedByPeer = roomState.status === 'ended' && roomState.endedBy !== 'astrologer';
+
+        if (consultEnded || roomEndedByPeer) {
+          const custName = String(sessionSnap.customerName || 'Customer');
+          const msg =
+            live.status === 'cancelled'
+              ? `${custName} cancelled the call.`
+              : `${custName} ended the consultation call.`;
+          handleEndActiveCall(sessionSnap, { byPeer: true, peerMessage: msg });
+        }
+      } finally {
+        pollInFlight = false;
       }
     };
 
-    const statusPollId = setInterval(checkRemoteEnd, 1500);
-    return () => clearInterval(statusPollId);
+    const statusPollId = setInterval(checkRemoteEnd, 1200);
+    const appSub = AppState.addEventListener('change', (nextState) => {
+      if (nextState === 'active') checkRemoteEnd();
+    });
+    return () => {
+      clearInterval(statusPollId);
+      appSub.remove();
+    };
   }, [activeCallSession?.id]);
 
   useEffect(() => {
@@ -648,6 +733,17 @@ export default function AstrologerDashboardScreen() {
       appStateSub.remove();
       stopIncomingRing();
       stopAstroCallWebViewAudio();
+      const curActive = activeCallSessionRef.current;
+      if (curActive && !curActive.isLocalSimulation) {
+        if (curActive.id) {
+          completeConsultationBooking(curActive.id, {
+            endedBy: 'astrologer',
+            roomID: curActive.roomID ? String(curActive.roomID) : undefined,
+          }).catch(() => {});
+        } else if (curActive.roomID) {
+          signalCallRoomEnded(String(curActive.roomID), 'astrologer').catch(() => {});
+        }
+      }
     };
   }, [stopIncomingRing, stopAstroCallWebViewAudio]);
   const activeSessions = consultations.filter((c) => c.status === 'active');
@@ -697,9 +793,13 @@ export default function AstrologerDashboardScreen() {
       );
       return;
     }
+    lastLocalOnlineToggleAtRef.current = Date.now();
     setIsOnline(nextVal);
     showSnackBar(`You are now ${nextVal ? 'Online & Ready for Calls' : 'Offline'}`);
-    await saveAstrologerProfileToFirestore(currentId, { isOnline: nextVal });
+    await saveAstrologerProfileToFirestore(currentId, {
+      isOnline: nextVal,
+      updatedAt: new Date().toISOString(),
+    });
     fetch(`${LIVE_BASE_URL}/api/admin/audit-logs`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -716,57 +816,6 @@ export default function AstrologerDashboardScreen() {
         previousValue: !nextVal ? 'Online' : 'Offline',
         newValue: nextVal ? 'Online' : 'Offline',
         details: `Astrologer toggled availability to ${nextVal ? 'Online' : 'Offline'} from mobile app.`,
-        severity: 'info',
-      }),
-    }).catch(() => {});
-    await AsyncStorage.removeItem('astroparihar_real_astrologers_cache');
-  };
-
-  const handleToggleWebsiteVisibility = async (nextVal: boolean) => {
-    if (nextVal && (!aboutBio || aboutBio.trim().length < 15)) {
-      showSnackBar(
-        'Please write a brief description in About Me before publishing your profile.',
-        AppColors.error
-      );
-      return;
-    }
-    setShowOnWebsite(nextVal);
-    showSnackBar(
-      nextVal
-        ? 'Your profile is now LIVE on the AstroParihar customer directory!'
-        : 'Your profile has been hidden from the public customer directory.'
-    );
-    const skillsArray = specialties.split(',').map((s) => s.trim()).filter(Boolean);
-    const langsArray = languagesText.split(',').map((l) => l.trim()).filter(Boolean);
-    await saveAstrologerProfileToFirestore(currentId, {
-      name: astrologerName,
-      about: aboutBio,
-      bio: aboutBio,
-      skills: skillsArray,
-      specialisations: skillsArray,
-      languages: langsArray,
-      amount: Number(pricePerMin) || 25,
-      pricePerMin: Number(pricePerMin) || 25,
-      showOnWebsite: nextVal,
-      isPublished: nextVal,
-      updatedAt: new Date().toISOString(),
-    });
-    fetch(`${LIVE_BASE_URL}/api/admin/audit-logs`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        actorName: astrologerName || 'Astrologer',
-        actorEmail: email || undefined,
-        actorRole: 'Astrologer',
-        source: 'Mobile App',
-        module: 'Website & App Directory Visibility',
-        category: 'status',
-        action: nextVal ? 'PROFILE_PUBLISHED_TO_DIRECTORY' : 'PROFILE_HIDDEN_FROM_DIRECTORY',
-        entity: `Astrologer: ${astrologerName || currentId}`,
-        entityId: currentId,
-        previousValue: !nextVal ? 'Visible' : 'Hidden',
-        newValue: nextVal ? 'Visible' : 'Hidden',
-        details: `Astrologer ${nextVal ? 'published' : 'hid'} public directory visibility from mobile app.`,
         severity: 'info',
       }),
     }).catch(() => {});
@@ -1089,6 +1138,17 @@ export default function AstrologerDashboardScreen() {
     if (sid) endingCallIdsRef.current.add(sid);
 
     stopIncomingRing();
+    if (!opts?.byPeer) {
+      try {
+        astroCallWebViewRef.current?.injectJavaScript(`
+          try { if (window.__apNotifyAndStopCall) window.__apNotifyAndStopCall('astrologer'); } catch (e) {}
+          true;
+        `);
+      } catch {}
+      if (sessionItem?.roomID) {
+        signalCallRoomEnded(String(sessionItem.roomID), 'astrologer').catch(() => {});
+      }
+    }
     stopAstroCallWebViewAudio();
     setCallKeepAlive(false).catch(() => {});
 
@@ -1096,6 +1156,9 @@ export default function AstrologerDashboardScreen() {
     if (activeCallSessionRef.current?.id === sessionItem.id) {
       setActiveCallSession(null);
       setUseWebRtcFallback(false);
+      setAstroCallTab('stream');
+      setCustomerChartData(null);
+      setEditingCustomerBirth(false);
     }
 
     try {
@@ -1104,10 +1167,25 @@ export default function AstrologerDashboardScreen() {
           consultations.find((c) => c.id === sessionItem.id)?.status || ''
         ).toLowerCase() === 'completed';
 
+      const durMinsMax = getSessionDurationMins(sessionItem);
+      const elapsedSec = activeCallStartMsRef.current
+        ? Math.max(1, Math.min(durMinsMax * 60, Math.floor((Date.now() - activeCallStartMsRef.current) / 1000)))
+        : Math.max(1, durMinsMax * 60 - callTimeLeft);
+      const actualDurMins = Math.max(1, Math.min(durMinsMax, Math.round(elapsedSec / 60) || 1));
+      const elapsedSlots = Math.max(1, Math.min(durMinsMax, Math.floor(elapsedSec / 60) + 1));
+      const existingBilledMins = Number(sessionItem.billedMinutes) || 0;
+      const finalBilledMins = Math.max(1, existingBilledMins || elapsedSlots);
+      const sessionRate = getSessionRatePerMin(sessionItem, pricePerMin);
+      const existingBilledAmt = Number(sessionItem.totalBilledAmount) || 0;
+      const finalBilledAmt = existingBilledAmt > 0 ? existingBilledAmt : Math.round(finalBilledMins * sessionRate);
+
       if (!sessionItem.isLocalSimulation && !opts?.byPeer) {
         await completeConsultationBooking(sessionItem.id, {
           endedBy: 'astrologer',
           roomID: sessionItem.roomID ? String(sessionItem.roomID) : undefined,
+          durationMinutes: actualDurMins,
+          billedMinutes: finalBilledMins,
+          totalBilledAmount: finalBilledAmt,
         });
       }
 
@@ -1117,7 +1195,14 @@ export default function AstrologerDashboardScreen() {
       setConsultations((prev) =>
         prev.map((c) =>
           c.id === sessionItem.id
-            ? { ...c, status: 'completed', completedAt: c.completedAt || new Date().toISOString() }
+            ? {
+                ...c,
+                status: 'completed',
+                completedAt: c.completedAt || new Date().toISOString(),
+                durationMinutes: c.durationMinutes || actualDurMins,
+                billedMinutes: c.billedMinutes || finalBilledMins,
+                totalBilledAmount: c.totalBilledAmount || finalBilledAmt,
+              }
             : c
         )
       );
@@ -1148,6 +1233,85 @@ export default function AstrologerDashboardScreen() {
     }
   };
 
+  const resolveAndLoadCustomerKundli = async (
+    sessionItem: Record<string, any> | null,
+    cDet: Record<string, any> | null,
+    cReps: Array<Record<string, any>>,
+    override?: { name?: string; dob?: string; tob?: string; pob?: string; gender?: string }
+  ) => {
+    const repWithDob = cReps.find((r) => normalizeBirthDobInput(r?.details?.dob));
+    const resolvedDob =
+      normalizeBirthDobInput(override?.dob) ||
+      normalizeBirthDobInput(sessionItem?.customerDob) ||
+      normalizeBirthDobInput(cDet?.dob) ||
+      normalizeBirthDobInput(repWithDob?.details?.dob);
+    const resolvedTob =
+      (override?.tob ||
+        sessionItem?.customerTob ||
+        cDet?.tob ||
+        cDet?.birthTime ||
+        cDet?.time ||
+        repWithDob?.details?.time ||
+        repWithDob?.details?.tob ||
+        '12:00 PM')
+        .toString()
+        .trim() || '12:00 PM';
+    const resolvedPob =
+      (override?.pob ||
+        sessionItem?.customerPob ||
+        cDet?.pob ||
+        cDet?.birthPlace ||
+        cDet?.place ||
+        repWithDob?.details?.place ||
+        repWithDob?.details?.pob ||
+        'New Delhi, India')
+        .toString()
+        .trim() || 'New Delhi, India';
+    const resolvedName =
+      (override?.name ||
+        sessionItem?.customerName ||
+        cDet?.name ||
+        repWithDob?.details?.name ||
+        'Customer')
+        .toString()
+        .trim() || 'Customer';
+    const resolvedGender =
+      (override?.gender ||
+        sessionItem?.customerGender ||
+        cDet?.gender ||
+        repWithDob?.details?.gender ||
+        'Male')
+        .toString()
+        .trim() || 'Male';
+
+    setBirthDraftName(resolvedName);
+    setBirthDraftDob(resolvedDob);
+    setBirthDraftTob(resolvedTob);
+    setBirthDraftPob(resolvedPob);
+
+    if (!resolvedDob) {
+      setCustomerChartData(null);
+      setLoadingCustomerChart(false);
+      return;
+    }
+
+    setLoadingCustomerChart(true);
+    try {
+      const calculated = await fetchCalculatedKundli({
+        name: resolvedName,
+        dob: resolvedDob,
+        tob: resolvedTob,
+        pob: resolvedPob,
+        gender: resolvedGender,
+      });
+      setCustomerChartData(calculated);
+    } catch {
+      // keep previous chart data if any
+    } finally {
+      setLoadingCustomerChart(false);
+    }
+  };
+
   const openLiveCallRoom = async (sessionItem: Record<string, any>) => {
     stopIncomingRing();
     const durMins = getSessionDurationMins(sessionItem);
@@ -1156,29 +1320,47 @@ export default function AstrologerDashboardScreen() {
       shouldUseDirectWebRtc().catch(() => true),
       requestCallMediaPermissions(isVideoCall).catch(() => false),
     ]);
-    activeCallEndAtMsRef.current = Date.now() + durMins * 60 * 1000;
-    setCallTimeLeft(durMins * 60);
+    const parsedAccepted = sessionItem.acceptedAt ? Date.parse(String(sessionItem.acceptedAt)) : NaN;
+    const startMs =
+      Number.isFinite(parsedAccepted) && Math.abs(Date.now() - parsedAccepted) < 120000
+        ? parsedAccepted
+        : Date.now();
+    activeCallStartMsRef.current = startMs;
+    activeCallEndAtMsRef.current = startMs + durMins * 60 * 1000;
+    setCallTimeLeft(Math.max(1, Math.ceil((activeCallEndAtMsRef.current - Date.now()) / 1000)));
     setUseWebRtcFallback(useDirectRtc);
     setUseWebZegoView(Platform.OS !== 'web');
     setPeerEndedNotice(null);
+    setAstroCallTab('stream');
+    setCustomerChartData(null);
+    setEditingCustomerBirth(false);
     setActiveCallSession(sessionItem);
 
-    // Pre-fetch customer profile & reports for the astrologer's in-call drawer
+    // Pre-calculate customer's Birth Kundli immediately if booking already carries DOB
+    if (normalizeBirthDobInput(sessionItem.customerDob)) {
+      resolveAndLoadCustomerKundli(sessionItem, null, []);
+    }
+
+    // Pre-fetch customer profile & reports for the astrologer's in-call drawer + Birth Kundli
     if (sessionItem.customerId) {
       setLoadingCustomerData(true);
       const { customerDetails: cDet, customerReports: cReps } =
         await fetchCustomerProfileAndReports(sessionItem.customerId);
-      setCustomerDetails(
-        cDet || {
-          name: sessionItem.customerName || 'Customer',
-          dob: sessionItem.customerDob || 'Not provided',
-          phone: sessionItem.customerPhone || '',
-          email: '',
-          place: '',
-        }
-      );
+      const mergedDetails = cDet || {
+        name: sessionItem.customerName || 'Customer',
+        dob: sessionItem.customerDob || 'Not provided',
+        tob: sessionItem.customerTob || '',
+        pob: sessionItem.customerPob || '',
+        phone: sessionItem.customerPhone || '',
+        email: '',
+        place: sessionItem.customerPob || '',
+      };
+      setCustomerDetails(mergedDetails);
       setCustomerReports(cReps);
       setLoadingCustomerData(false);
+      await resolveAndLoadCustomerKundli(sessionItem, mergedDetails, cReps);
+    } else {
+      await resolveAndLoadCustomerKundli(sessionItem, null, []);
     }
   };
 
@@ -1912,286 +2094,7 @@ export default function AstrologerDashboardScreen() {
               ))}
             </View>
 
-            {/* 4. Website Profile & Public Directory Visibility + Live Preview */}
-            <View
-              style={[
-                styles.sectionCard,
-                { backgroundColor: colors.surface, borderColor: colors.cardBorder },
-              ]}
-            >
-              <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-                <View style={{ flex: 1, marginRight: 12 }}>
-                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                    <Text style={{ color: colors.textPrimary, fontSize: 16, fontWeight: '800' }}>
-                      {cms.directorySectionTitle || 'Website & App Directory Visibility'}
-                    </Text>
-                    <StatusBadge
-                      status={showOnWebsite ? 'active' : 'offline'}
-                      customLabel={
-                        showOnWebsite
-                          ? (cms.directoryLiveBadge || '✓ Live on Directory')
-                          : (cms.directoryHiddenBadge || 'Hidden')
-                      }
-                    />
-                  </View>
-                  <Text style={{ color: colors.textSecondary, marginTop: 4, ...lh(12, 1.4) }}>
-                    {cms.directorySectionSubtitle ||
-                      'Control whether your profile is published to customers on the AstroParihar website & app directory.'}
-                  </Text>
-                </View>
-                <Switch
-                  testID="astrologerDashboard.directorySwitch"
-                  value={showOnWebsite}
-                  onValueChange={handleToggleWebsiteVisibility}
-                  activeColor={AppColors.success}
-                />
-              </View>
-
-              {/* Quick Directory Bio & Attributes Editor */}
-              <Text style={[styles.fieldLabel, { color: colors.textSecondary }]}>
-                {cms.aboutFieldLabel || 'About Me & Consultation Approach (Shown to Customers)'}
-              </Text>
-              <TextInput
-                value={aboutBio}
-                onChangeText={setAboutBio}
-                multiline
-                numberOfLines={3}
-                placeholder={
-                  cms.aboutFieldPlaceholder ||
-                  'Share your astrological background, Vedic lineage, and how you guide clients...'
-                }
-                placeholderTextColor={colors.textMuted}
-                style={[
-                  styles.textArea,
-                  {
-                    backgroundColor: colors.surfaceVariant,
-                    borderColor: colors.cardBorder,
-                    color: colors.textPrimary,
-                  },
-                ]}
-              />
-
-              <View>
-                <Text style={[styles.fieldLabel, { color: colors.textSecondary }]}>
-                  {cms.specialisationsFieldLabel || 'Specialisations'}
-                </Text>
-                <TextInput
-                  value={specialties}
-                  onChangeText={setSpecialties}
-                  placeholder="Vedic Jyotish, Kundali"
-                  placeholderTextColor={colors.textMuted}
-                  style={[
-                    styles.input,
-                    {
-                      backgroundColor: colors.surfaceVariant,
-                      borderColor: colors.cardBorder,
-                      color: colors.textPrimary,
-                    },
-                  ]}
-                />
-              </View>
-              <View>
-                <Text style={[styles.fieldLabel, { color: colors.textSecondary }]}>
-                  {cms.languagesFieldLabel || 'Languages Spoken'}
-                </Text>
-                <TextInput
-                  value={languagesText}
-                  onChangeText={setLanguagesText}
-                  placeholder="Hindi, English"
-                  placeholderTextColor={colors.textMuted}
-                  style={[
-                    styles.input,
-                    {
-                      backgroundColor: colors.surfaceVariant,
-                      borderColor: colors.cardBorder,
-                      color: colors.textPrimary,
-                    },
-                  ]}
-                />
-              </View>
-
-              <View style={{ flexDirection: 'row', gap: 10 }}>
-                <View style={{ flex: 1 }}>
-                  <Text style={[styles.fieldLabel, { color: colors.textSecondary }]}>
-                    {cms.experienceFieldLabel || 'Experience Display'}
-                  </Text>
-                  <TextInput
-                    value={experienceText}
-                    onChangeText={setExperienceText}
-                    placeholder="e.g. 5 Years"
-                    placeholderTextColor={colors.textMuted}
-                    style={[
-                      styles.input,
-                      {
-                        backgroundColor: colors.surfaceVariant,
-                        borderColor: colors.cardBorder,
-                        color: colors.textPrimary,
-                      },
-                    ]}
-                  />
-                </View>
-                <View style={{ flex: 1 }}>
-                  <Text style={[styles.fieldLabel, { color: colors.textSecondary }]}>
-                    {cms.rateFieldLabel || 'Rate (₹ / min)'}
-                  </Text>
-                  <TextInput
-                    value={String(pricePerMin)}
-                    onChangeText={(v) => setPricePerMin(Number(v.replace(/\D/g, '')) || 0)}
-                    keyboardType="number-pad"
-                    style={[
-                      styles.input,
-                      {
-                        backgroundColor: colors.surfaceVariant,
-                        borderColor: colors.cardBorder,
-                        color: colors.textPrimary,
-                      },
-                    ]}
-                  />
-                </View>
-              </View>
-
-              <ElevatedButton
-                label={isSavingProfile ? (cms.savingProfileLabel || 'Saving Details...') : (cms.saveProfileButtonLabel || 'Save Profile & Directory Changes')}
-                loading={isSavingProfile}
-                icon="save"
-                onPress={handleSaveProfileDetails}
-                style={{ marginTop: 14 }}
-                paddingV={13}
-                fontSize={13.5}
-              />
-
-              {/* Customer Card Live Preview (Clean stacked status avoids clipping on narrow viewports) */}
-              <View
-                style={[
-                  styles.previewCard,
-                  {
-                    backgroundColor: colors.surfaceVariant,
-                    borderColor: showOnWebsite ? colors.goldAccent : colors.cardBorder,
-                  },
-                ]}
-              >
-                <View style={{ gap: 6 }}>
-                  <Text
-                    style={{
-                      color: colors.goldAccent,
-                      fontSize: 10.5,
-                      fontWeight: '800',
-                      textTransform: 'uppercase',
-                      letterSpacing: 0.7,
-                    }}
-                  >
-                    {`👁️ ${cms.previewHeaderTitle || 'Customer Card Live Preview'}`}
-                  </Text>
-                  <View
-                    style={{
-                      alignSelf: 'flex-start',
-                      paddingHorizontal: 8,
-                      paddingVertical: 3,
-                      borderRadius: 100,
-                      backgroundColor: showOnWebsite
-                        ? 'rgba(45, 158, 107, 0.14)'
-                        : colors.surface,
-                    }}
-                  >
-                    <Text
-                      style={{
-                        color: showOnWebsite ? AppColors.success : colors.textMuted,
-                        fontSize: 10.5,
-                        fontWeight: '700',
-                      }}
-                    >
-                      {showOnWebsite
-                        ? `● ${cms.directoryVisibleLabel || 'Visible on Customer Directory'}`
-                        : `○ ${cms.directoryHiddenLabel || 'Hidden from Directory'}`}
-                    </Text>
-                  </View>
-                </View>
-
-                <View
-                  style={{
-                    marginTop: 10,
-                    padding: 12,
-                    borderRadius: 14,
-                    backgroundColor: colors.surface,
-                    borderWidth: 1,
-                    borderColor: colors.cardBorder,
-                  }}
-                >
-                  <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-                    <View style={{ flexDirection: 'row', alignItems: 'center', flex: 1 }}>
-                      {avatarUrl ? (
-                        <Image
-                          source={{ uri: avatarUrl }}
-                          style={{ width: 42, height: 42, borderRadius: 21 }}
-                          contentFit="cover"
-                        />
-                      ) : (
-                        <View
-                          style={{
-                            width: 42,
-                            height: 42,
-                            borderRadius: 21,
-                            backgroundColor: AppColors.primary,
-                            alignItems: 'center',
-                            justifyContent: 'center',
-                          }}
-                        >
-                          <Text style={{ color: '#FDE68A', fontSize: 16, fontWeight: '800' }}>
-                            {astrologerName.charAt(0).toUpperCase()}
-                          </Text>
-                        </View>
-                      )}
-                      <View style={{ marginLeft: 10, flex: 1 }}>
-                        <Text style={{ color: colors.textPrimary, fontSize: 14.5, fontWeight: '800' }}>
-                          {astrologerName}
-                        </Text>
-                        <Text style={{ color: colors.textMuted, fontSize: 11 }}>
-                          {experienceText} Exp • {languagesText}
-                        </Text>
-                      </View>
-                    </View>
-                    <StatusBadge
-                      status={astrologerStatus === 'probation' ? 'pending' : 'verified'}
-                      customLabel={astrologerStatus === 'probation' ? 'PROBATION' : 'VERIFIED'}
-                    />
-                  </View>
-
-                  <Text
-                    numberOfLines={2}
-                    style={{ color: colors.textSecondary, fontSize: 12, marginTop: 8 }}
-                  >
-                    {aboutBio}
-                  </Text>
-
-                  <View
-                    style={{
-                      marginTop: 10,
-                      paddingTop: 8,
-                      borderTopWidth: 1,
-                      borderTopColor: colors.divider,
-                      flexDirection: 'row',
-                      justifyContent: 'space-between',
-                      alignItems: 'center',
-                    }}
-                  >
-                    <Text style={{ color: colors.goldAccent, fontSize: 13.5, fontWeight: '800' }}>
-                      ₹{pricePerMin}/min
-                    </Text>
-                    <Text
-                      style={{
-                        color: isOnline ? AppColors.online : colors.textMuted,
-                        fontSize: 11.5,
-                        fontWeight: '700',
-                      }}
-                    >
-                      {isOnline ? '● Online' : '○ Offline'}
-                    </Text>
-                  </View>
-                </View>
-              </View>
-            </View>
-
-            {/* 5. Recent Customer Reviews (100% Real Firestore Reviews) */}
+            {/* 4. Recent Customer Reviews (100% Real Firestore Reviews) */}
             <View
               style={[
                 styles.sectionCard,
@@ -2970,6 +2873,83 @@ export default function AstrologerDashboardScreen() {
               />
 
               <Text style={[styles.fieldLabel, { color: colors.textSecondary }]}>
+                {cms.aboutFieldLabel || 'About Me & Consultation Approach (Shown to Customers)'}
+              </Text>
+              <TextInput
+                value={aboutBio}
+                onChangeText={setAboutBio}
+                multiline
+                numberOfLines={3}
+                placeholder={
+                  cms.aboutFieldPlaceholder ||
+                  'Share your astrological background, Vedic lineage, and how you guide clients...'
+                }
+                placeholderTextColor={colors.textMuted}
+                style={[
+                  styles.textArea,
+                  {
+                    backgroundColor: colors.surfaceVariant,
+                    borderColor: colors.cardBorder,
+                    color: colors.textPrimary,
+                  },
+                ]}
+              />
+
+              <Text style={[styles.fieldLabel, { color: colors.textSecondary }]}>
+                {cms.specialisationsFieldLabel || 'Specialisations'}
+              </Text>
+              <TextInput
+                value={specialties}
+                onChangeText={setSpecialties}
+                placeholder="Vedic Jyotish, Kundali"
+                placeholderTextColor={colors.textMuted}
+                style={[
+                  styles.input,
+                  {
+                    backgroundColor: colors.surfaceVariant,
+                    borderColor: colors.cardBorder,
+                    color: colors.textPrimary,
+                  },
+                ]}
+              />
+
+              <Text style={[styles.fieldLabel, { color: colors.textSecondary }]}>
+                {cms.languagesFieldLabel || 'Languages Spoken'}
+              </Text>
+              <TextInput
+                value={languagesText}
+                onChangeText={setLanguagesText}
+                placeholder="Hindi, English"
+                placeholderTextColor={colors.textMuted}
+                style={[
+                  styles.input,
+                  {
+                    backgroundColor: colors.surfaceVariant,
+                    borderColor: colors.cardBorder,
+                    color: colors.textPrimary,
+                  },
+                ]}
+              />
+
+              <Text style={[styles.fieldLabel, { color: colors.textSecondary }]}>
+                {cms.experienceFieldLabel || 'Experience Display'}
+              </Text>
+              <TextInput
+                value={experienceText}
+                onChangeText={setExperienceText}
+                placeholder="e.g. 5+ Years"
+                placeholderTextColor={colors.textMuted}
+                style={[
+                  styles.input,
+                  {
+                    backgroundColor: colors.surfaceVariant,
+                    borderColor: colors.cardBorder,
+                    color: colors.textPrimary,
+                  },
+                ]}
+              />
+
+              <Text style={[styles.fieldLabel, { color: colors.textSecondary }]}>
                 Primary Skill / Specialty
               </Text>
               <Pressable
@@ -3086,7 +3066,38 @@ export default function AstrologerDashboardScreen() {
               </Text>
             </View>
 
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+              {/* Quick Birth Kundli Switcher Button */}
+              <Pressable
+                testID="astrologerDashboard.inCallKundliBtn"
+                onPress={() => setAstroCallTab((prev) => (prev === 'chart' ? 'stream' : 'chart'))}
+                style={[
+                  styles.customerReportsBtn,
+                  {
+                    backgroundColor:
+                      astroCallTab === 'chart' ? '#FDE68A' : 'rgba(201,168,76,0.22)',
+                    borderWidth: 1,
+                    borderColor: '#C9952B',
+                  },
+                ]}
+              >
+                <AppIcon
+                  name={astroCallTab === 'chart' ? 'videocam' : 'auto_awesome'}
+                  size={14}
+                  color={astroCallTab === 'chart' ? '#0A0E1A' : '#FDE68A'}
+                />
+                <Text
+                  style={{
+                    color: astroCallTab === 'chart' ? '#0A0E1A' : '#FDE68A',
+                    fontSize: 11,
+                    fontWeight: '800',
+                    marginLeft: 4,
+                  }}
+                >
+                  {astroCallTab === 'chart' ? 'Live Call' : 'Kundli'}
+                </Text>
+              </Pressable>
+
               {/* Customer Profile & Reports Drawer Trigger Button */}
               <Pressable
                 testID="astrologerDashboard.inCallCustomerReportsBtn"
@@ -3094,8 +3105,8 @@ export default function AstrologerDashboardScreen() {
                 style={styles.customerReportsBtn}
               >
                 <AppIcon name="description" size={14} color="#FFFFFF" />
-                <Text style={{ color: '#FFFFFF', fontSize: 11.5, fontWeight: '800', marginLeft: 5 }}>
-                  Customer Reports ({customerReports.length})
+                <Text style={{ color: '#FFFFFF', fontSize: 11, fontWeight: '800', marginLeft: 4 }}>
+                  Reports ({customerReports.length})
                 </Text>
               </Pressable>
 
@@ -3105,14 +3116,104 @@ export default function AstrologerDashboardScreen() {
                 onPress={() => activeCallSession && handleEndActiveCall(activeCallSession)}
                 style={styles.endCallHeaderBtn}
               >
-                <Text style={{ color: '#FFFFFF', fontSize: 11.5, fontWeight: '800' }}>
-                  End Call
+                <Text style={{ color: '#FFFFFF', fontSize: 11, fontWeight: '800' }}>
+                  End
                 </Text>
               </Pressable>
             </View>
           </View>
 
-          {/* Main Call Stage: Toggleable between ZegoCloud WebRTC Room & Native Astrologer Desk */}
+          {/* 2-Tab Bar: Live Audio/Video Stream vs Customer Birth Kundli (Keeps WebView mounted in background) */}
+          <View
+            style={{
+              flexDirection: 'row',
+              marginHorizontal: 14,
+              marginTop: 8,
+              marginBottom: 6,
+              padding: 4,
+              borderRadius: 14,
+              backgroundColor: 'rgba(255,255,255,0.08)',
+              borderWidth: 1,
+              borderColor: 'rgba(201,168,76,0.25)',
+            }}
+          >
+            <Pressable
+              onPress={() => setAstroCallTab('stream')}
+              style={{
+                flex: 1,
+                flexDirection: 'row',
+                alignItems: 'center',
+                justifyContent: 'center',
+                paddingVertical: 7,
+                borderRadius: 10,
+                backgroundColor: astroCallTab === 'stream' ? '#C9A84C' : 'transparent',
+              }}
+            >
+              <AppIcon
+                name={activeCallSession?.type === 'video' ? 'videocam' : 'headset_mic_rounded'}
+                size={14}
+                color={astroCallTab === 'stream' ? '#0A0E1A' : '#94A3B8'}
+                style={{ marginRight: 6 }}
+              />
+              <Text
+                style={{
+                  fontSize: 12,
+                  fontWeight: '800',
+                  color: astroCallTab === 'stream' ? '#0A0E1A' : '#CBD5E1',
+                }}
+              >
+                {activeCallSession?.type === 'video' ? 'Video Call' : 'Voice Call'}
+              </Text>
+            </Pressable>
+
+            <Pressable
+              onPress={() => setAstroCallTab('chart')}
+              style={{
+                flex: 1,
+                flexDirection: 'row',
+                alignItems: 'center',
+                justifyContent: 'center',
+                paddingVertical: 7,
+                borderRadius: 10,
+                backgroundColor: astroCallTab === 'chart' ? '#C9A84C' : 'transparent',
+              }}
+            >
+              <AppIcon
+                name="auto_awesome"
+                size={14}
+                color={astroCallTab === 'chart' ? '#0A0E1A' : '#94A3B8'}
+                style={{ marginRight: 6 }}
+              />
+              <Text
+                style={{
+                  fontSize: 12,
+                  fontWeight: '800',
+                  color: astroCallTab === 'chart' ? '#0A0E1A' : '#CBD5E1',
+                }}
+              >
+                Customer Birth Kundli
+              </Text>
+            </Pressable>
+          </View>
+
+          {/* Main Call Stage: Keeps WebView Live Underneath When Viewing Customer's Birth Kundli */}
+          <View style={{ flex: 1, position: 'relative' }}>
+            <View
+              style={
+                astroCallTab === 'chart'
+                  ? {
+                      position: 'absolute',
+                      top: 0,
+                      left: 0,
+                      right: 0,
+                      bottom: 0,
+                      opacity: 0.01,
+                      zIndex: 0,
+                    }
+                  : { flex: 1, zIndex: 1 }
+              }
+              pointerEvents={astroCallTab === 'chart' ? 'none' : 'auto'}
+            >
           {useWebZegoView && activeCallSession?.roomID && astroCallWebViewSource && Platform.OS !== 'web' ? (
             <WebView
               ref={astroCallWebViewRef}
@@ -3202,11 +3303,32 @@ export default function AstrologerDashboardScreen() {
                     </Pressable>
                   </View>
                   <Text style={{ color: '#FFFFFF', fontSize: 13, fontWeight: '600', marginTop: 8 }}>
-                    DOB: {customerDetails?.dob || activeCallSession?.customerDob || 'Not provided'}
+                    DOB: {customerChartData?.dob || customerDetails?.dob || activeCallSession?.customerDob || 'Not provided'}
+                    {customerChartData?.tob || activeCallSession?.customerTob || customerDetails?.tob
+                      ? ` • ${customerChartData?.tob || activeCallSession?.customerTob || customerDetails?.tob}`
+                      : ''}
+                  </Text>
+                  <Text style={{ color: 'rgba(255,255,255,0.75)', fontSize: 12, marginTop: 2 }}>
+                    Place: {customerChartData?.pob || activeCallSession?.customerPob || customerDetails?.pob || customerDetails?.place || 'Not provided'}
                   </Text>
                   <Text style={{ color: 'rgba(255,255,255,0.7)', fontSize: 12, marginTop: 2 }}>
                     Generated Reports Available: {customerReports.length} Report(s)
                   </Text>
+
+                  <Pressable
+                    onPress={() => setAstroCallTab('chart')}
+                    style={{
+                      marginTop: 10,
+                      paddingVertical: 10,
+                      borderRadius: 10,
+                      backgroundColor: '#C9952B',
+                      alignItems: 'center',
+                    }}
+                  >
+                    <Text style={{ color: '#0A0E1A', fontSize: 12.5, fontWeight: '800' }}>
+                      🪐 Open Customer Birth Kundli Chart
+                    </Text>
+                  </Pressable>
 
                   {Platform.OS !== 'web' ? (
                     <Pressable
@@ -3270,6 +3392,312 @@ export default function AstrologerDashboardScreen() {
               </View>
             </View>
           )}
+            </View>
+
+            {/* Customer Birth Kundli Overlay Stage (Audio & Video continue uninterrupted underneath) */}
+            {astroCallTab === 'chart' ? (
+              <ScrollView
+                showsVerticalScrollIndicator={false}
+                style={{ flex: 1, zIndex: 2, backgroundColor: '#080D1A' }}
+                contentContainerStyle={{ paddingVertical: 8, paddingBottom: 28 }}
+              >
+                {/* Customer Birth Details Header Card */}
+                <View
+                  style={{
+                    marginHorizontal: 14,
+                    paddingHorizontal: 15,
+                    paddingVertical: 12,
+                    borderRadius: 18,
+                    backgroundColor: 'rgba(17, 26, 48, 0.96)',
+                    borderWidth: 1.5,
+                    borderColor: '#C9A84C',
+                    marginBottom: 12,
+                  }}
+                >
+                  <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                    <View style={{ flex: 1 }}>
+                      <Text style={{ color: '#FFFFFF', fontSize: 15, fontWeight: '800' }} numberOfLines={1}>
+                        👤 {customerChartData?.name || customerDetails?.name || activeCallSession?.customerName || 'Customer'}
+                      </Text>
+                      <Text style={{ color: '#94A3B8', fontSize: 11, marginTop: 2 }}>
+                        Customer Birth Kundli (Live Consultation View)
+                      </Text>
+                    </View>
+                    {customerChartData?.ascendant?.sign ? (
+                      <View
+                        style={{
+                          paddingHorizontal: 9,
+                          paddingVertical: 4,
+                          borderRadius: 8,
+                          backgroundColor: 'rgba(201, 168, 76, 0.25)',
+                          borderWidth: 1,
+                          borderColor: '#C9A84C',
+                        }}
+                      >
+                        <Text style={{ color: '#FFD700', fontSize: 11, fontWeight: '800' }}>
+                          Lagna: {customerChartData.ascendant.sign}
+                        </Text>
+                      </View>
+                    ) : null}
+                    <Pressable
+                      onPress={() => setEditingCustomerBirth((prev) => !prev)}
+                      style={{
+                        paddingHorizontal: 9,
+                        paddingVertical: 5,
+                        borderRadius: 8,
+                        backgroundColor: 'rgba(255,255,255,0.1)',
+                        borderWidth: 1,
+                        borderColor: 'rgba(255,255,255,0.2)',
+                      }}
+                    >
+                      <Text style={{ color: '#FDE68A', fontSize: 11, fontWeight: '700' }}>
+                        {editingCustomerBirth ? 'Cancel' : 'Edit'}
+                      </Text>
+                    </Pressable>
+                  </View>
+
+                  {editingCustomerBirth ? (
+                    <View style={{ marginTop: 12, gap: 8 }}>
+                      <TextInput
+                        value={birthDraftName}
+                        onChangeText={setBirthDraftName}
+                        placeholder="Customer Name"
+                        placeholderTextColor="#94A3B8"
+                        style={{
+                          backgroundColor: 'rgba(255,255,255,0.08)',
+                          color: '#FFFFFF',
+                          borderRadius: 10,
+                          paddingHorizontal: 10,
+                          paddingVertical: 8,
+                          borderWidth: 1,
+                          borderColor: 'rgba(201,168,76,0.35)',
+                          fontSize: 13,
+                        }}
+                      />
+                      <View style={{ flexDirection: 'row', gap: 8 }}>
+                        <TextInput
+                          value={birthDraftDob}
+                          onChangeText={setBirthDraftDob}
+                          placeholder="DOB (YYYY-MM-DD)"
+                          placeholderTextColor="#94A3B8"
+                          style={{
+                            flex: 1,
+                            backgroundColor: 'rgba(255,255,255,0.08)',
+                            color: '#FFFFFF',
+                            borderRadius: 10,
+                            paddingHorizontal: 10,
+                            paddingVertical: 8,
+                            borderWidth: 1,
+                            borderColor: 'rgba(201,168,76,0.35)',
+                            fontSize: 13,
+                          }}
+                        />
+                        <TextInput
+                          value={birthDraftTob}
+                          onChangeText={setBirthDraftTob}
+                          placeholder="TOB (e.g. 08:30 AM)"
+                          placeholderTextColor="#94A3B8"
+                          style={{
+                            flex: 1,
+                            backgroundColor: 'rgba(255,255,255,0.08)',
+                            color: '#FFFFFF',
+                            borderRadius: 10,
+                            paddingHorizontal: 10,
+                            paddingVertical: 8,
+                            borderWidth: 1,
+                            borderColor: 'rgba(201,168,76,0.35)',
+                            fontSize: 13,
+                          }}
+                        />
+                      </View>
+                      <TextInput
+                        value={birthDraftPob}
+                        onChangeText={setBirthDraftPob}
+                        placeholder="Place of Birth (City, State)"
+                        placeholderTextColor="#94A3B8"
+                        style={{
+                          backgroundColor: 'rgba(255,255,255,0.08)',
+                          color: '#FFFFFF',
+                          borderRadius: 10,
+                          paddingHorizontal: 10,
+                          paddingVertical: 8,
+                          borderWidth: 1,
+                          borderColor: 'rgba(201,168,76,0.35)',
+                          fontSize: 13,
+                        }}
+                      />
+                      <Pressable
+                        onPress={() => {
+                          setEditingCustomerBirth(false);
+                          resolveAndLoadCustomerKundli(activeCallSession, customerDetails, customerReports, {
+                            name: birthDraftName,
+                            dob: birthDraftDob,
+                            tob: birthDraftTob,
+                            pob: birthDraftPob,
+                          });
+                        }}
+                        style={{
+                          backgroundColor: '#C9952B',
+                          paddingVertical: 10,
+                          borderRadius: 10,
+                          alignItems: 'center',
+                        }}
+                      >
+                        <Text style={{ color: '#0A0E1A', fontSize: 12.5, fontWeight: '800' }}>
+                          Recalculate Birth Kundli
+                        </Text>
+                      </Pressable>
+                    </View>
+                  ) : (
+                    <>
+                      <View style={{ flexDirection: 'row', alignItems: 'center', marginTop: 8, flexWrap: 'wrap', gap: 10 }}>
+                        <Text style={{ color: '#F8FAFC', fontSize: 11.5, fontWeight: '600' }}>
+                          📅 {customerChartData?.dob || birthDraftDob || 'DOB Not Provided'} • ⏰ {customerChartData?.tob || birthDraftTob || '12:00 PM'}
+                        </Text>
+                        <Text numberOfLines={1} style={{ color: '#CBD5E1', fontSize: 11.5, fontWeight: '500', flexShrink: 1 }}>
+                          📍 {customerChartData?.pob || birthDraftPob || 'Location Not Provided'}
+                        </Text>
+                      </View>
+
+                      {customerChartData ? (
+                        <View style={{ flexDirection: 'row', alignItems: 'center', marginTop: 8, flexWrap: 'wrap', gap: 8 }}>
+                          <View
+                            style={{
+                              paddingHorizontal: 8,
+                              paddingVertical: 3,
+                              borderRadius: 7,
+                              backgroundColor: 'rgba(255,255,255,0.08)',
+                              borderWidth: 0.8,
+                              borderColor: 'rgba(201,168,76,0.35)',
+                            }}
+                          >
+                            <Text style={{ color: '#FFD700', fontSize: 11, fontWeight: '700' }}>
+                              ♈ Rashi: {customerChartData.moonSign}
+                            </Text>
+                          </View>
+                          <View
+                            style={{
+                              paddingHorizontal: 8,
+                              paddingVertical: 3,
+                              borderRadius: 7,
+                              backgroundColor: 'rgba(255,255,255,0.08)',
+                              borderWidth: 0.8,
+                              borderColor: 'rgba(201,168,76,0.35)',
+                            }}
+                          >
+                            <Text style={{ color: '#FFD700', fontSize: 11, fontWeight: '700' }}>
+                              🌟 Nakshatra: {customerChartData.nakshatra}
+                            </Text>
+                          </View>
+                          <View
+                            style={{
+                              paddingHorizontal: 8,
+                              paddingVertical: 3,
+                              borderRadius: 7,
+                              backgroundColor: 'rgba(201,168,76,0.16)',
+                              borderWidth: 0.8,
+                              borderColor: 'rgba(201,168,76,0.45)',
+                            }}
+                          >
+                            <Text style={{ color: '#FDE68A', fontSize: 11, fontWeight: '700' }}>
+                              ⏳ Dasha: {customerChartData.dasha?.currentMahadasha} / {customerChartData.dasha?.currentAntardasha}
+                            </Text>
+                          </View>
+                        </View>
+                      ) : null}
+                    </>
+                  )}
+                </View>
+
+                {loadingCustomerChart ? (
+                  <View style={{ paddingVertical: 48, alignItems: 'center', justifyContent: 'center' }}>
+                    <ActivityIndicator size="large" color="#C9A84C" />
+                    <Text style={{ color: '#CBD5E1', fontSize: 13, fontWeight: '600', marginTop: 12 }}>
+                      Calculating customer&apos;s Vedic Birth Kundli...
+                    </Text>
+                  </View>
+                ) : customerChartData ? (
+                  <>
+                    <VedicKundliChart
+                      chartData={customerChartData}
+                      devoteeName={customerChartData.name}
+                      dob={customerChartData.dob}
+                      tob={customerChartData.tob}
+                      pob={customerChartData.pob}
+                      ascendantSign={customerChartData.ascendant?.sign}
+                      moonSign={customerChartData.moonSign}
+                      nakshatra={customerChartData.nakshatra}
+                      planets={customerChartData.planets}
+                      chartStyle={customerChartStyle}
+                      onChartStyleChange={(s) => setCustomerChartStyle(s)}
+                      showFormatSwitcher={true}
+                      showPlanetaryList={true}
+                      compact={false}
+                    />
+                    <View
+                      style={{
+                        marginHorizontal: 14,
+                        marginTop: 12,
+                        padding: 14,
+                        borderRadius: 16,
+                        backgroundColor: 'rgba(17, 26, 48, 0.9)',
+                        borderWidth: 1,
+                        borderColor: 'rgba(201, 168, 76, 0.3)',
+                        gap: 6,
+                      }}
+                    >
+                      <Text style={{ color: '#FDE68A', fontSize: 12, fontWeight: '800' }}>
+                        Dosha &amp; Transit Check
+                      </Text>
+                      <Text style={{ color: '#E2E8F0', fontSize: 12 }}>
+                        • Manglik: {customerChartData.doshas?.isManglik ? `Yes (${customerChartData.doshas?.manglikSeverity || 'Active'})` : customerChartData.doshas?.manglikSeverity || 'No'}
+                      </Text>
+                      <Text style={{ color: '#E2E8F0', fontSize: 12 }}>
+                        • Kaal Sarp: {customerChartData.doshas?.kaalSarpPresent ? 'Present' : 'Absent'}
+                      </Text>
+                      <Text style={{ color: '#E2E8F0', fontSize: 12 }}>
+                        • Sade Sati: {customerChartData.doshas?.sadeSatiStatus || 'Evaluated'}
+                      </Text>
+                    </View>
+                  </>
+                ) : (
+                  <View
+                    style={{
+                      marginHorizontal: 16,
+                      padding: 24,
+                      borderRadius: 18,
+                      backgroundColor: 'rgba(255,255,255,0.05)',
+                      borderWidth: 1,
+                      borderColor: 'rgba(201,168,76,0.3)',
+                      alignItems: 'center',
+                    }}
+                  >
+                    <AppIcon name="auto_awesome" size={32} color="#C9A84C" />
+                    <Text style={{ color: '#FFFFFF', fontSize: 15, fontWeight: '800', marginTop: 10, textAlign: 'center' }}>
+                      Birth Date Not Found in Customer Profile
+                    </Text>
+                    <Text style={{ color: '#94A3B8', fontSize: 12.5, textAlign: 'center', marginTop: 6 }}>
+                      Ask the customer for their Date, Time, and Place of Birth, then tap Edit above to generate their chart live during this call.
+                    </Text>
+                    <Pressable
+                      onPress={() => setEditingCustomerBirth(true)}
+                      style={{
+                        marginTop: 14,
+                        paddingHorizontal: 16,
+                        paddingVertical: 10,
+                        borderRadius: 10,
+                        backgroundColor: '#C9952B',
+                      }}
+                    >
+                      <Text style={{ color: '#0A0E1A', fontSize: 12.5, fontWeight: '800' }}>
+                        Enter Customer Birth Details
+                      </Text>
+                    </Pressable>
+                  </View>
+                )}
+              </ScrollView>
+            ) : null}
+          </View>
         </SafeAreaView>
       </PortalOverlay>
 
@@ -3337,13 +3765,20 @@ export default function AstrologerDashboardScreen() {
                 <Text style={{ color: colors.textPrimary, fontSize: 12.5 }}>
                   <Text style={{ color: colors.textMuted }}>Name: </Text>
                   <Text style={{ fontWeight: '700' }}>
-                    {customerDetails?.name || activeCallSession?.customerName || 'Customer'}
+                    {customerChartData?.name || customerDetails?.name || activeCallSession?.customerName || 'Customer'}
                   </Text>
                 </Text>
                 <Text style={{ color: colors.textPrimary, fontSize: 12.5 }}>
                   <Text style={{ color: colors.textMuted }}>Date of Birth: </Text>
                   <Text style={{ fontWeight: '700' }}>
-                    {customerDetails?.dob || activeCallSession?.customerDob || 'Not provided'}
+                    {customerChartData?.dob || customerDetails?.dob || activeCallSession?.customerDob || 'Not provided'}
+                  </Text>
+                </Text>
+                <Text style={{ color: colors.textPrimary, fontSize: 12.5 }}>
+                  <Text style={{ color: colors.textMuted }}>Time &amp; Place: </Text>
+                  <Text style={{ fontWeight: '700' }}>
+                    {(customerChartData?.tob || activeCallSession?.customerTob || customerDetails?.tob || '12:00 PM')}{' • '}
+                    {(customerChartData?.pob || activeCallSession?.customerPob || customerDetails?.pob || customerDetails?.place || 'Not provided')}
                   </Text>
                 </Text>
                 {customerDetails?.phone ? (
@@ -3352,7 +3787,30 @@ export default function AstrologerDashboardScreen() {
                     <Text style={{ fontWeight: '700' }}>{customerDetails.phone}</Text>
                   </Text>
                 ) : null}
+                {customerChartData ? (
+                  <Text style={{ color: colors.goldAccent, fontSize: 12, fontWeight: '700', marginTop: 4 }}>
+                    Lagna: {customerChartData.ascendant?.sign} • Rashi: {customerChartData.moonSign} • {customerChartData.nakshatra}
+                  </Text>
+                ) : null}
               </View>
+              <Pressable
+                onPress={() => {
+                  setShowCustomerDrawer(false);
+                  setAstroCallTab('chart');
+                }}
+                style={{
+                  marginTop: 12,
+                  paddingVertical: 9,
+                  paddingHorizontal: 12,
+                  borderRadius: 10,
+                  backgroundColor: '#C9952B',
+                  alignItems: 'center',
+                }}
+              >
+                <Text style={{ color: '#0A0E1A', fontSize: 12, fontWeight: '800' }}>
+                  🪐 Open Customer Birth Kundli
+                </Text>
+              </Pressable>
             </View>
 
             {/* Customer Generated Reports List */}
@@ -3719,7 +4177,7 @@ export default function AstrologerDashboardScreen() {
           </Text>
           <Text style={{ color: colors.textSecondary, fontSize: 12.5, textAlign: 'center', marginTop: 8, lineHeight: 19 }}>
             Are you sure you want to update your name to{' '}
-            <Text style={{ color: colors.textPrimary, fontWeight: '800' }}>"{nameDraft.trim()}"</Text>?
+            <Text style={{ color: colors.textPrimary, fontWeight: '800' }}>&ldquo;{nameDraft.trim()}&rdquo;</Text>?
           </Text>
           <View
             style={{

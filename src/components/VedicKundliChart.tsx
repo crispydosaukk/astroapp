@@ -6,6 +6,7 @@ import { Text } from '@/components/Text';
 import { KundliChartData } from '@/services/astrologyService';
 import { withAlpha } from '@/theme/colors';
 import { useThemeColors } from '@/theme/themeStore';
+import { useTranslation } from '@/theme/languageStore';
 
 export interface VedicKundliChartProps {
   chartData?: KundliChartData | null;
@@ -165,6 +166,7 @@ export function VedicKundliChart({
   compact = false,
 }: VedicKundliChartProps) {
   const colors = useThemeColors();
+  const { selectedLanguage, translateText } = useTranslation();
   const [internalStyle, setInternalStyle] = useState<'south-indian' | 'north-indian'>('south-indian');
   const currentStyle = propStyle || internalStyle;
 
@@ -724,8 +726,15 @@ export function VedicKundliChart({
                         borderColor: p.style.border,
                       }}
                     >
-                      <Text style={{ fontSize: 8, fontWeight: '800', color: p.style.text }}>
-                        {p.cleanName.substring(0, 2)}
+                      <Text
+                        numberOfLines={1}
+                        adjustsFontSizeToFit
+                        minimumFontScale={0.62}
+                        style={{ fontSize: 7.5, fontWeight: '800', color: p.style.text, maxWidth: 62 }}
+                      >
+                        {selectedLanguage === 'English'
+                          ? p.cleanName.substring(0, 2)
+                          : translateText(p.cleanName)}
                       </Text>
                     </Pressable>
                   ))}

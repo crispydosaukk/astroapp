@@ -1,6 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { LIVE_BASE_URL } from '@/config/api';
 import { deductMinuteBilling, deductServiceWallet } from './consultationService';
+import { useCurrencyStore } from './currencyStore';
 
 export interface WalletTransaction {
   id: string;
@@ -134,6 +135,7 @@ export async function getWalletTransactions(): Promise<WalletTransaction[]> {
           if (Array.isArray(data.documents) && data.documents.length > 0) {
             const isUSD = (await AsyncStorage.getItem('astroparihar_currency')) === 'USD';
             const sym = isUSD ? '$' : '₹';
+            const exRate = useCurrencyStore.getState().pricingSettings.exchangeRateINRtoUSD || 0.012;
             const formatted: WalletTransaction[] = data.documents.map((doc: any) => {
               const f = doc.fields || {};
               const isCredit = f.type?.stringValue === 'credit';
@@ -142,10 +144,10 @@ export async function getWalletTransactions(): Promise<WalletTransaction[]> {
               const cleanNum = Number(Number(amtNum).toFixed(2));
               let formattedAmt: string;
               if (isUSD) {
-                const usdVal = txCurrency === 'USD' ? cleanNum : Number((cleanNum * 0.012).toFixed(2));
+                const usdVal = txCurrency === 'USD' ? cleanNum : Number((cleanNum * exRate).toFixed(2));
                 formattedAmt = usdVal % 1 === 0 ? usdVal.toFixed(0) : usdVal.toFixed(2);
               } else {
-                const inrVal = txCurrency === 'USD' ? Math.round(cleanNum / 0.012) : Math.round(cleanNum);
+                const inrVal = txCurrency === 'USD' ? Math.round(cleanNum / exRate) : Math.round(cleanNum);
                 formattedAmt = inrVal.toLocaleString('en-IN');
               }
               return {
@@ -302,6 +304,7 @@ export function deductWalletBalance(
     serviceType?: 'report' | 'guide' | 'consultation';
     details?: any;
     displayAmount?: string;
+    minutes?: number;
   }
 ): Promise<{
   success: boolean;
@@ -323,6 +326,7 @@ async function executeDeductWalletBalance(
     serviceType?: 'report' | 'guide' | 'consultation';
     details?: any;
     displayAmount?: string;
+    minutes?: number;
   }
 ): Promise<{
   success: boolean;
@@ -346,7 +350,7 @@ async function executeDeductWalletBalance(
 
     // 1. If ongoing consultation call, deduct via official backend minute-billing
     if (consultationId) {
-      const minRes = await deductMinuteBilling(consultationId);
+      const minRes = await deductMinuteBilling(consultationId, extraOptions?.minutes || 1);
       if (minRes.success && minRes.remainingBalance !== undefined) {
         serverNewBalance = minRes.remainingBalance;
       } else if (minRes.isDepleted) {
@@ -418,7 +422,8 @@ async function executeDeductWalletBalance(
     const isReport = extraOptions?.serviceType === 'report' || extraOptions?.serviceType === 'guide';
     const isUSD = (await AsyncStorage.getItem('astroparihar_currency')) === 'USD';
     const sym = isUSD ? '$' : '₹';
-    const convertedNum = isUSD ? Number((amount * 0.012).toFixed(2)) : Number(amount.toFixed(2));
+    const exRate = useCurrencyStore.getState().pricingSettings.exchangeRateINRtoUSD || 0.012;
+    const convertedNum = isUSD ? Number((amount * exRate).toFixed(2)) : Number(amount.toFixed(2));
     const formattedAmt = convertedNum % 1 === 0 ? convertedNum.toFixed(0) : convertedNum.toFixed(2);
     const displayAmt = extraOptions?.displayAmount || `-${sym}${formattedAmt}`;
 
@@ -496,4 +501,41 @@ export function refundWalletBalance(
       return { success: false, newBalance: 0 };
     }
   });
+}
+
+/**
+ * Reads user's `trialMinutesUsed` from Firestore `users/{uid}` for free AI Voice Trial parity.
+ */
+export async function getUserTrialMinutesUsed(uid?: string | null): Promise<number> {
+  if (!uid) return 0;
+  try {
+    const res = await fetch(
+      `${FIRESTORE_BASE_URL}/users/${encodeURIComponent(uid)}?key=${FIREBASE_API_KEY}`
+    );
+    if (!res.ok) return 0;
+    const data = await res.json();
+    const raw = data.fields?.trialMinutesUsed;
+    const n = raw?.integerValue !== undefined ? Number(raw.integerValue) : Number(raw?.doubleValue || 0);
+    return Number.isFinite(n) && n > 0 ? Math.floor(n) : 0;
+  } catch {
+    return 0;
+  }
+}
+
+export async function updateUserTrialMinutesUsed(uid?: string | null, nextCount: number = 0): Promise<void> {
+  if (!uid) return;
+  try {
+    await fetch(
+      `${FIRESTORE_BASE_URL}/users/${encodeURIComponent(uid)}?updateMask.fieldPaths=trialMinutesUsed&key=${FIREBASE_API_KEY}`,
+      {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          fields: {
+            trialMinutesUsed: { integerValue: String(Math.max(0, Math.floor(nextCount))) },
+          },
+        }),
+      }
+    );
+  } catch {}
 }

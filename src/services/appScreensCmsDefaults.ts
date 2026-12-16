@@ -2697,7 +2697,7 @@ export const DEFAULT_APP_SCREENS_CMS: AppScreensCmsConfig = {
       whatHappensNextSteps: [
         'Your credentials, identity documents, and submitted details have been forwarded directly to the Admin Panel.',
         'The administrator will review your application and approve or decline your onboarding request via email.',
-        'Once accepted, your account is onboarded (offline by default). Sign in with your registered mobile number to toggle online in your Astrologer Dashboard.',
+        'Once accepted, your account is active and Online by default on the App & Website. Sign in with your registered mobile number anytime to manage availability in your Astrologer Dashboard.',
       ],
       returnHomeLabel: 'Return to Home',
       returnToSignInLabel: 'Return to Astrologer Sign In',

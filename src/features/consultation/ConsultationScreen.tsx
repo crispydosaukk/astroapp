@@ -46,16 +46,25 @@ import { useBirthProfileStore } from '@/services/birthProfileStore';
 import { AppRoutes, go, push, useExtra } from '@/navigation/routes';
 import { submitConsultationReview } from '@/services/reviewService';
 import { fetchAiAstrologers } from '@/services/homeDataService';
-import { deductWalletBalance, getWalletBalance, notifyBalance, subscribeWallet } from '@/services/walletService';
+import {
+  deductWalletBalance,
+  getUserTrialMinutesUsed,
+  getWalletBalance,
+  notifyBalance,
+  subscribeWallet,
+  updateUserTrialMinutesUsed,
+} from '@/services/walletService';
 import { generateZegoRoomId, shouldUseDirectWebRtc } from '@/services/zegoService';
 import { buildWebRtcCallHtml, ZEGO_ERROR_DETECTOR_JS } from '@/services/webrtcCallHtml';
 import { setCallKeepAlive } from '@/services/callKeepAlive';
 import { useCurrencyStore } from '@/services/currencyStore';
 import {
   createConsultationBooking,
+  getCallRoomStatus,
   getConsultationStatus,
   cancelConsultationBooking,
   completeConsultationBooking,
+  signalCallRoomEnded,
   startCallBilling,
 } from '@/services/consultationService';
 import { fetchCalculatedKundli, KundliChartData, sendLiveAIChatMessage } from '@/services/astrologyService';
@@ -633,8 +642,31 @@ const ConsultationComposer = React.memo(function ConsultationComposer({
 export default function ConsultationScreen() {
   const colors = useThemeColors();
   const cms = useAppScreensCmsStore((s) => s.config.consultation);
-  const extra = useExtra<{ type?: string; astrologer?: Astro; roomID?: string; duration?: number }>();
-  const astro = extra?.astrologer ?? DEFAULT_ASTRO;
+  const extra = useExtra<{
+    type?: string;
+    astrologer?: Astro;
+    roomID?: string;
+    duration?: number;
+    fromProfile?: boolean;
+    id?: string;
+    name?: string;
+    astrologerId?: string;
+    avatar?: string;
+    rate?: number;
+  }>();
+  const astro: Astro = useMemo(() => {
+    if (extra?.astrologer) return extra.astrologer;
+    if (extra?.name || extra?.id || extra?.astrologerId) {
+      return {
+        ...DEFAULT_ASTRO,
+        id: String(extra.id || extra.astrologerId || DEFAULT_ASTRO.id),
+        name: String(extra.name || DEFAULT_ASTRO.name),
+        price: Number(extra.rate) > 0 ? Number(extra.rate) : DEFAULT_ASTRO.price,
+        imageUrl: extra.avatar || DEFAULT_ASTRO.imageUrl,
+      } as Astro;
+    }
+    return DEFAULT_ASTRO;
+  }, [extra]);
   const requestedDurationMins = useMemo(() => {
     const raw = Number(extra?.duration);
     return Number.isFinite(raw) && raw > 0 ? Math.round(raw) : 5;
@@ -644,7 +676,11 @@ export default function ConsultationScreen() {
   bookedDurationRef.current = bookedDurationMins;
   const [useWebRtcFallback, setUseWebRtcFallback] = useState<boolean>(false);
   const isVideo = extra?.type !== 'voice';
-  const isAi = Boolean((astro as any)?.isAi || astro.name?.includes('(AI)') || (astro.title && astro.title.toLowerCase().includes('ai')));
+  const isAi = Boolean(
+    (astro as any)?.isAi === true ||
+    /\(ai\)/i.test(String(astro.name || '')) ||
+    /\bai\b/i.test(String(astro.title || ''))
+  );
   // Unified dynamic pricing for all AI astrologers (admin controlled)
   const dynamicAiVoiceRate = useCurrencyStore((s) => s.pricingSettings.aiVoicePricePerMinute) || 10;
   const dynamicAiVoiceRateUSD = useCurrencyStore((s) => s.pricingSettings.aiVoicePricePerMinuteUSD) || 0.75;
@@ -776,6 +812,8 @@ export default function ConsultationScreen() {
 
   // Real consultation states
   const [isWaitingAstrologer, setIsWaitingAstrologer] = useState(!isAi);
+  const isWaitingAstrologerRef = useRef(!isAi);
+  isWaitingAstrologerRef.current = isWaitingAstrologer;
   const [acceptanceCountdown, setAcceptanceCountdown] = useState(60);
   const [connectionStatusText, setConnectionStatusText] = useState(
     isAi
@@ -789,6 +827,8 @@ export default function ConsultationScreen() {
   const [isSpeakerOn, setSpeakerOn] = useState(true);
   const [isChatOpen, setChatOpen] = useState(false);
   const [connected, setConnected] = useState(false);
+  const connectedRef = useRef<boolean>(false);
+  connectedRef.current = connected;
   const [connecting, setConnecting] = useState(true);
   const [seconds, setSeconds] = useState(0);
   const [balance, setBalance] = useState(0);
@@ -813,6 +853,10 @@ export default function ConsultationScreen() {
     remainingBalance: number;
   } | null>(null);
   const callStartedAtMsRef = useRef<number | null>(null);
+  const callTickFnRef = useRef<(() => void) | null>(null);
+  const remoteEndCheckFnRef = useRef<(() => void) | null>(null);
+  const aiTrialRemainingAtStartRef = useRef<number>(0);
+  const aiTrialInitialUsedRef = useRef<number>(0);
   const billedMinutesCountRef = useRef(0);
   const billingInFlightRef = useRef(false);
   const acceptedHandledRef = useRef(false);
@@ -855,6 +899,9 @@ export default function ConsultationScreen() {
 
   const [ended, setEnded] = useState(false);
   const [lastGeneratedReportId, setLastGeneratedReportId] = useState<string>('');
+  const [lastGeneratedReportObj, setLastGeneratedReportObj] = useState<any>(null);
+  const [isGeneratingReport, setIsGeneratingReport] = useState(false);
+  const reviewRedirectTimerRef = useRef<any>(null);
   const [voiceModalVisible, setVoiceModalVisible] = useState(false);
   const [voiceQueryInput, setVoiceQueryInput] = useState('');
   const [spokenTranscript, setSpokenTranscript] = useState('');
@@ -896,6 +943,10 @@ export default function ConsultationScreen() {
     if (fallbackReplyTimerRef.current) {
       clearTimeout(fallbackReplyTimerRef.current);
       fallbackReplyTimerRef.current = null;
+    }
+    if (reviewRedirectTimerRef.current) {
+      clearTimeout(reviewRedirectTimerRef.current);
+      reviewRedirectTimerRef.current = null;
     }
     stopAstrologerSpeech();
     try {
@@ -940,6 +991,10 @@ export default function ConsultationScreen() {
     const s1 = Keyboard.addListener(showEvent, onShow);
     const s2 = Keyboard.addListener(hideEvent, onHide);
     const sApp = AppState.addEventListener('change', (state) => {
+      if (state === 'active') {
+        callTickFnRef.current?.();
+        remoteEndCheckFnRef.current?.();
+      }
       if (state !== 'active' || !Keyboard.isVisible()) {
         setIsKbShown(false);
         setKeyboardHeight(0);
@@ -978,11 +1033,16 @@ export default function ConsultationScreen() {
         setConfirmEndCallVisible(true);
         return;
       }
+      // If user swipes back on iOS while waiting for Astrologer acceptance, cancel booking so peer doesn't ring
+      if (!isAi && isWaitingAstrologerRef.current && consultationIdRef.current && !acceptedHandledRef.current && !callEndedRef.current) {
+        callEndedRef.current = true;
+        cancelConsultationBooking(consultationIdRef.current, 'Customer exited before acceptance', roomID).catch(() => {});
+      }
       isFocusedRef.current = false;
       stopCallAudioImmediate();
     });
     return unsubBeforeRemove;
-  }, [navigation, stopCallAudioImmediate, connected, ended]);
+  }, [navigation, stopCallAudioImmediate, connected, ended, isAi, roomID]);
 
   // Review states
   const [reviewRating, setReviewRating] = useState(5);
@@ -1014,6 +1074,8 @@ export default function ConsultationScreen() {
   };
 
   const stopTimers = () => {
+    callTickFnRef.current = null;
+    remoteEndCheckFnRef.current = null;
     if (timers.current.countdown) {
       clearInterval(timers.current.countdown);
       timers.current.countdown = undefined;
@@ -1037,6 +1099,7 @@ export default function ConsultationScreen() {
     isAiCall: boolean;
     maxCallSecs?: number;
     activeConsultId?: string;
+    initialStartMs?: number;
   }) => {
     // Always clear previous call/balance intervals so duplicate polling ticks can never spawn 2x timers
     if (timers.current.call) {
@@ -1048,9 +1111,12 @@ export default function ConsultationScreen() {
       timers.current.balance = undefined;
     }
 
-    const startMs = Date.now();
+    const startMs =
+      opts.initialStartMs && Math.abs(Date.now() - opts.initialStartMs) < 120000
+        ? opts.initialStartMs
+        : Date.now();
     callStartedAtMsRef.current = startMs;
-    billedMinutesCountRef.current = 1; // Minute 1 already billed on connect
+    billedMinutesCountRef.current = 1; // Minute 1 already handled on connect
     billingInFlightRef.current = false;
 
     const tick = () => {
@@ -1076,7 +1142,8 @@ export default function ConsultationScreen() {
       const targetSlot = opts.isAiCall
         ? currentMinuteSlot
         : Math.min(currentMinuteSlot, Math.max(1, bookedDurationRef.current));
-      const slotsToBill = Math.max(0, targetSlot - billedMinutesCountRef.current);
+      const prevSlot = billedMinutesCountRef.current;
+      const slotsToBill = Math.max(0, targetSlot - prevSlot);
 
       if (
         slotsToBill > 0 &&
@@ -1085,45 +1152,63 @@ export default function ConsultationScreen() {
       ) {
         billingInFlightRef.current = true;
         billedMinutesCountRef.current = targetSlot;
-        const chargeINR = Number((slotsToBill * activeRateINR).toFixed(2));
-        const chargeDisplay = formatPrice(
-          chargeINR,
-          activeRateUSD !== undefined ? Number((slotsToBill * activeRateUSD).toFixed(2)) : undefined
-        );
 
-        deductWalletBalance(
-          chargeINR,
-          opts.isAiCall
-            ? `AI Consultation with ${astro.name}${slotsToBill > 1 ? ` (${slotsToBill} mins)` : ''}`
-            : `${isVideo ? 'Video' : 'Voice'} Call with ${astro.name}${slotsToBill > 1 ? ` (${slotsToBill} mins)` : ''}`,
-          astro.name,
-          opts.activeConsultId,
-          { displayAmount: `-${chargeDisplay}` }
-        )
-          .then((res) => {
-            if (!mounted.current || callEndedRef.current) return;
-            if (res.success) {
-              balanceRef.current = res.newBalance;
-              setBalance(res.newBalance);
-              setTotalCharged((prev) => {
-                const next = Number((prev + chargeINR).toFixed(2));
-                totalChargedRef.current = next;
-                return next;
-              });
-              if (!opts.isAiCall && res.newBalance < activeRateINR) {
-                addSystem(`⚠️ Low balance: ${formatPrice(res.newBalance)} left. Less than 1 minute remaining.`);
+        // Calculate free trial slots vs paid slots for AI Voice calls
+        const freeSlotsLimit = opts.isAiCall ? aiTrialRemainingAtStartRef.current : 0;
+        const paidSlots = Math.max(0, targetSlot - Math.max(prevSlot, freeSlotsLimit));
+        const trialSlotsConsumed = Math.max(0, slotsToBill - paidSlots);
+
+        if (trialSlotsConsumed > 0) {
+          const nextTrialUsed = aiTrialInitialUsedRef.current + Math.min(targetSlot, freeSlotsLimit);
+          updateUserTrialMinutesUsed(authUser?.uid || authUser?.phone, nextTrialUsed).catch(() => {});
+        }
+
+        if (paidSlots <= 0) {
+          if (opts.isAiCall && targetSlot === freeSlotsLimit && balanceRef.current < activeRateINR) {
+            addSystem(`Complimentary trial ending soon. Standard rate (${formatPrice(activeRateINR, activeRateUSD)}/min) applies from next minute.`);
+          }
+          billingInFlightRef.current = false;
+        } else {
+          const chargeINR = Number((paidSlots * activeRateINR).toFixed(2));
+          const chargeDisplay = formatPrice(
+            chargeINR,
+            activeRateUSD !== undefined ? Number((paidSlots * activeRateUSD).toFixed(2)) : undefined
+          );
+
+          deductWalletBalance(
+            chargeINR,
+            opts.isAiCall
+              ? `AI Consultation with ${astro.name}${paidSlots > 1 ? ` (${paidSlots} mins)` : ''}`
+              : `${isVideo ? 'Video' : 'Voice'} Call with ${astro.name}${paidSlots > 1 ? ` (${paidSlots} mins)` : ''}`,
+            astro.name,
+            opts.activeConsultId,
+            { displayAmount: `-${chargeDisplay}`, minutes: paidSlots }
+          )
+            .then((res) => {
+              if (!mounted.current || callEndedRef.current) return;
+              if (res.success) {
+                balanceRef.current = res.newBalance;
+                setBalance(res.newBalance);
+                setTotalCharged((prev) => {
+                  const next = Number((prev + chargeINR).toFixed(2));
+                  totalChargedRef.current = next;
+                  return next;
+                });
+                if (!opts.isAiCall && res.newBalance < activeRateINR) {
+                  addSystem(`⚠️ Low balance: ${formatPrice(res.newBalance)} left. Less than 1 minute remaining.`);
+                }
+              } else if (res.isDepleted) {
+                addSystem('Wallet balance exhausted. Ending session...');
+                setTimeout(() => {
+                  if (!callEndedRef.current) endCall();
+                }, 800);
               }
-            } else if (res.isDepleted) {
-              addSystem('Wallet balance exhausted. Ending session...');
-              setTimeout(() => {
-                if (!callEndedRef.current) endCall();
-              }, 800);
-            }
-          })
-          .catch(() => {})
-          .finally(() => {
-            billingInFlightRef.current = false;
-          });
+            })
+            .catch(() => {})
+            .finally(() => {
+              billingInFlightRef.current = false;
+            });
+        }
       }
 
       // Check booked duration limit for Human consultations AFTER flushing unbilled elapsed minutes
@@ -1136,6 +1221,8 @@ export default function ConsultationScreen() {
       }
     };
 
+    callTickFnRef.current = tick;
+    tick();
     timers.current.call = setInterval(tick, 500);
   };
 
@@ -1147,6 +1234,18 @@ export default function ConsultationScreen() {
   }) => {
     if (callEndedRef.current) return;
     callEndedRef.current = true;
+    const endedWasLocal = !opts?.byPeer;
+    if (endedWasLocal && !isAi) {
+      try {
+        callWebViewRef.current?.injectJavaScript(`
+          try { if (window.__apNotifyAndStopCall) window.__apNotifyAndStopCall('customer'); } catch (e) {}
+          true;
+        `);
+      } catch {}
+      if (roomID) {
+        signalCallRoomEnded(roomID, 'customer').catch(() => {});
+      }
+    }
     setConnecting(false);
     setConfirmEndCallVisible(false);
     setCallKeepAlive(false).catch(() => {});
@@ -1167,12 +1266,16 @@ export default function ConsultationScreen() {
     secondsRef.current = durationSec;
     setSeconds(durationSec);
 
+    const paidMinutesUsed = isAi
+      ? Math.max(0, billedMinutesCountRef.current - aiTrialRemainingAtStartRef.current)
+      : Math.max(1, billedMinutesCountRef.current || 1);
+    const activeRateNow = Math.max(1, Number(ratePerMinRef.current) || ratePerMin || 1);
     const charged =
       totalChargedRef.current > 0
         ? totalChargedRef.current
-        : billedMinutesCountRef.current > 0
-        ? Number((billedMinutesCountRef.current * ratePerMin).toFixed(2))
-        : Number(ratePerMin.toFixed(2));
+        : isAi && aiTrialRemainingAtStartRef.current > 0 && paidMinutesUsed === 0
+        ? 0
+        : Number((paidMinutesUsed * activeRateNow).toFixed(2));
     const finalBalance = balanceRef.current;
     setEndedSummary({
       durationSec,
@@ -1204,20 +1307,26 @@ export default function ConsultationScreen() {
     });
     const dateISO = new Date().toISOString();
 
-    // 1. Generate & Save Consultation Summary Report ONLY if user asked questions
-    // Read from messagesRef to ensure we have the live, un-staled messages
+    // 1. Generate & Save Consultation Summary Report for every completed human Voice/Video call,
+    // or AI consultation with questions / meaningful voice duration
     const allMsgs = messagesRef.current.length > 0 ? messagesRef.current : messages;
     const userExchanges = allMsgs.filter((m) => m.isUser && m.text && m.text.trim().length > 0);
     const hasUserAskedQuestions = userExchanges.length > 0;
-    // Generate report strictly if user asked questions
-    const shouldGenerateReport = hasUserAskedQuestions;
+    const hasConnectedCallActivity =
+      durationSec > 0 ||
+      billedMinutesCountRef.current > 0 ||
+      Boolean(callStartedAtMsRef.current);
+    const shouldGenerateReport = !isAi
+      ? hasConnectedCallActivity
+      : hasUserAskedQuestions || durationSec >= 5;
 
     let genReportId = '';
     if (shouldGenerateReport) {
+      setIsGeneratingReport(true);
       try {
         const chatSummary = allMsgs.filter((m) => !m.isSystem).length > 0
           ? allMsgs.filter((m) => !m.isSystem).map((m) => `${m.isUser ? 'Devotee' : astro.name}:\n${m.text}`).join('\n\n')
-          : `Devotee ${devoteeName} consulted with Vedic Astrologer ${astro.name} regarding Kundli analysis, planetary transits, and Vedic remedies.`;
+          : `Devotee ${devoteeName} consulted with Vedic Astrologer ${astro.name} via ${isVideo ? 'Video Call' : 'Voice Call'} (${durationText}) regarding Kundli analysis, planetary transits, and Vedic remedies.`;
 
         const rep = await generateConsultationSummaryReport(
           {
@@ -1237,13 +1346,20 @@ export default function ConsultationScreen() {
             devoteeNakshatra,
             language: selectedLanguage,
             chatSummary,
-            primaryConcern: userExchanges[0]?.text || undefined,
+            primaryConcern: userExchanges[0]?.text || 'Vedic Kundli & Parihar Consultation',
           },
           authUser?.uid || authUser?.phone
         );
         genReportId = rep.id;
+        if (mounted.current) {
+          setLastGeneratedReportObj(rep);
+        }
       } catch (err) {
         console.warn('generateConsultationSummaryReport error:', err);
+      } finally {
+        if (mounted.current) {
+          setIsGeneratingReport(false);
+        }
       }
     }
     setLastGeneratedReportId(genReportId);
@@ -1253,8 +1369,19 @@ export default function ConsultationScreen() {
       completeConsultationBooking(
         consultationIdRef.current,
         opts?.byPeer
-          ? { roomID }
-          : { endedBy: 'customer', roomID }
+          ? {
+              roomID,
+              durationMinutes: durationMins,
+              billedMinutes: Math.max(1, billedMinutesCountRef.current || durationMins),
+              totalBilledAmount: charged,
+            }
+          : {
+              endedBy: 'customer',
+              roomID,
+              durationMinutes: durationMins,
+              billedMinutes: Math.max(1, billedMinutesCountRef.current || durationMins),
+              totalBilledAmount: charged,
+            }
       ).catch(() => { });
     }
 
@@ -1316,13 +1443,15 @@ export default function ConsultationScreen() {
           }),
         }).catch(() => { });
       } else {
-        fetch(`https://firestore.googleapis.com/v1/projects/astroparihar-85e2d/databases/(default)/documents/consultations/${encodeURIComponent(consultationIdRef.current)}?updateMask.fieldPaths=status&updateMask.fieldPaths=durationMinutes&updateMask.fieldPaths=amount&updateMask.fieldPaths=totalAmount&updateMask.fieldPaths=reportId&updateMask.fieldPaths=completedAt&key=AIzaSyCXZ9S7Th0lpAVLMnZnRlgusCH1dPgF98g`, {
+        fetch(`https://firestore.googleapis.com/v1/projects/astroparihar-85e2d/databases/(default)/documents/consultations/${encodeURIComponent(consultationIdRef.current)}?updateMask.fieldPaths=status&updateMask.fieldPaths=durationMinutes&updateMask.fieldPaths=billedMinutes&updateMask.fieldPaths=totalBilledAmount&updateMask.fieldPaths=amount&updateMask.fieldPaths=totalAmount&updateMask.fieldPaths=reportId&updateMask.fieldPaths=completedAt&key=AIzaSyCXZ9S7Th0lpAVLMnZnRlgusCH1dPgF98g`, {
           method: 'PATCH',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             fields: {
               status: { stringValue: 'completed' },
               durationMinutes: { integerValue: String(durationMins) },
+              billedMinutes: { integerValue: String(Math.max(1, billedMinutesCountRef.current || durationMins)) },
+              totalBilledAmount: { doubleValue: charged },
               amount: { doubleValue: charged },
               totalAmount: { doubleValue: charged },
               reportId: { stringValue: genReportId },
@@ -1333,6 +1462,33 @@ export default function ConsultationScreen() {
       }
     } catch { }
   };
+
+  const redirectAfterCallToAstrologerProfile = useCallback(() => {
+    if (reviewRedirectTimerRef.current) {
+      clearTimeout(reviewRedirectTimerRef.current);
+      reviewRedirectTimerRef.current = null;
+    }
+    isFocusedRef.current = false;
+    setEnded(false);
+    setLowBalanceVisible(false);
+    setAuthModalVisible(false);
+    stopTimers();
+    stopCallAudioImmediate();
+    if (!isAi) {
+      if (extra?.fromProfile && router.canGoBack()) {
+        router.back();
+      } else {
+        router.replace({
+          pathname: AppRoutes.astrologerDetailScreen as never,
+          params: { extra: JSON.stringify(astro) },
+        } as any);
+      }
+    } else if (router.canGoBack()) {
+      router.back();
+    } else {
+      router.replace(AppRoutes.liveAstrologersScreen as any);
+    }
+  }, [isAi, extra?.fromProfile, astro, stopCallAudioImmediate]);
 
   const cancelCallBeforeAcceptance = async () => {
     callEndedRef.current = true;
@@ -1346,18 +1502,11 @@ export default function ConsultationScreen() {
       );
     }
     showSnackBar('Consultation request cancelled. No amount was deducted.', '#D97706');
-    if (router.canGoBack()) router.back();
+    redirectAfterCallToAstrologerProfile();
   };
 
   const handleCloseEndedPopup = () => {
-    setEnded(false);
-    stopTimers();
-    stopCallAudioImmediate();
-    if (router.canGoBack()) {
-      router.back();
-    } else {
-      go(AppRoutes.homeDashboardScreen);
-    }
+    redirectAfterCallToAstrologerProfile();
   };
 
   // 1. Initial wallet subscription & real-time balance sync
@@ -1411,26 +1560,35 @@ export default function ConsultationScreen() {
                 ? `നമസ്കാരം! ഞാൻ നിങ്ങളുടെ വൈദിക ജ്യോതിഷി ${astroDisplayName}. നിങ്ങളുടെ ജാതകം പരിശോധിക്കാൻ തയ്യാറാണ്. കരിയർ, വിവാഹം, ധനം, പരിഹാരങ്ങൾ എന്നിവയെക്കുറിച്ച് ചോദിക്കാം.`
                 : `Namaste! I am your Vedic astrologer ${astro.name}. I am analyzing your birth chart. Please ask any question regarding career, marriage, finances, or planetary remedies.`;
 
-      // 1. Ensure fresh dynamic pricing & verify 5-minute minimum balance BEFORE connecting
+      // 1. Ensure fresh dynamic pricing, free trial eligibility & verify balance BEFORE connecting
       (async () => {
-        await useCurrencyStore.getState().refreshPricingSettings().catch(() => {});
+        const userUid = authUser?.uid || authUser?.phone;
+        const [, trialUsed] = await Promise.all([
+          useCurrencyStore.getState().refreshPricingSettings().catch(() => {}),
+          getUserTrialMinutesUsed(userUid),
+        ]);
         const cState = useCurrencyStore.getState();
         const freshVoiceInr = Number(cState.pricingSettings.aiVoicePricePerMinute || 10);
         const freshVoiceUsd = Number(cState.pricingSettings.aiVoicePricePerMinuteUSD || 0.75);
         const exRate = Number(cState.pricingSettings.exchangeRateINRtoUSD || 0.012);
+        const trialAllowed = Math.max(0, Number(cState.pricingSettings.newUserTrialMinutes ?? 5));
+        const trialRemaining = Math.max(0, trialAllowed - trialUsed);
+        aiTrialRemainingAtStartRef.current = trialRemaining;
+        aiTrialInitialUsedRef.current = trialUsed;
+
         const resolvedInr =
           cState.currencyCode === 'USD'
             ? Math.max(1, Math.round(freshVoiceUsd / exRate))
             : freshVoiceInr;
         ratePerMinRef.current = resolvedInr;
         ratePerMinUsdRef.current = freshVoiceUsd;
-        const aiMinRequired = resolvedInr * 5;
+        const aiMinRequired = trialRemaining > 0 ? 0 : resolvedInr * 5;
 
         const curBal = await getWalletBalance();
         if (!mounted.current || callEndedRef.current) return;
         setBalance(curBal);
 
-        if (curBal < aiMinRequired) {
+        if (trialRemaining <= 0 && curBal < aiMinRequired) {
           // DO NOT connect: Stop all connection, speech, and timers; show professional low balance dialog
           setConnecting(false);
           setConnected(false);
@@ -1440,7 +1598,7 @@ export default function ConsultationScreen() {
           return;
         }
 
-        // If customer has at least 5 mins balance: Connect cleanly
+        // Connect cleanly (using complimentary trial or sufficient wallet balance)
         setConnecting(false);
         setConnected(true);
         setIsWaitingAstrologer(false);
@@ -1478,29 +1636,38 @@ export default function ConsultationScreen() {
           });
         }
 
-        // 4. Deduct 1st minute first, then start synchronized wall-clock timer & billing
-        const firstMin = await deductWalletBalance(
-          resolvedInr,
-          `1st Min: AI Consultation with ${astro.name}`,
-          astro.name,
-          undefined,
-          { displayAmount: `-${formatPrice(resolvedInr, freshVoiceUsd)}` }
-        );
-        if (!mounted.current || callEndedRef.current) return;
-        if (firstMin.success) {
-          balanceRef.current = firstMin.newBalance;
-          setBalance(firstMin.newBalance);
-          const initCharged = Number(resolvedInr.toFixed(2));
-          totalChargedRef.current = initCharged;
-          setTotalCharged(initCharged);
+        // 4. Honor Free Trial Minute 1 if eligible, else deduct Minute 1 from wallet
+        if (trialRemaining > 0) {
+          updateUserTrialMinutesUsed(userUid, trialUsed + 1).catch(() => {});
+          totalChargedRef.current = 0;
+          setTotalCharged(0);
           startSynchronizedCallTimer({ isAiCall: true });
-          addSystem(`AI Consultation connected. First minute (${formatPrice(resolvedInr, freshVoiceUsd)}) billed.`);
+          addSystem(`AI Consultation connected (Complimentary Free Trial: ${trialRemaining} free min available).`);
           addSystem(`Session: ${roomID}`);
-        } else if (firstMin.isDepleted) {
-          stopAstrologerSpeech();
-          setIsAiSpeaking(false);
-          setLowBalanceVisible(true);
-          return;
+        } else {
+          const firstMin = await deductWalletBalance(
+            resolvedInr,
+            `1st Min: AI Consultation with ${astro.name}`,
+            astro.name,
+            undefined,
+            { displayAmount: `-${formatPrice(resolvedInr, freshVoiceUsd)}` }
+          );
+          if (!mounted.current || callEndedRef.current) return;
+          if (firstMin.success) {
+            balanceRef.current = firstMin.newBalance;
+            setBalance(firstMin.newBalance);
+            const initCharged = Number(resolvedInr.toFixed(2));
+            totalChargedRef.current = initCharged;
+            setTotalCharged(initCharged);
+            startSynchronizedCallTimer({ isAiCall: true });
+            addSystem(`AI Consultation connected. First minute (${formatPrice(resolvedInr, freshVoiceUsd)}) billed.`);
+            addSystem(`Session: ${roomID}`);
+          } else if (firstMin.isDepleted) {
+            stopAstrologerSpeech();
+            setIsAiSpeaking(false);
+            setLowBalanceVisible(true);
+            return;
+          }
         }
       })();
 
@@ -1552,7 +1719,7 @@ export default function ConsultationScreen() {
 
         if (!bookingRes.success || !bookingRes.consultationId) {
           showSnackBar(bookingRes.error || 'Failed to request consultation.', '#CF4444');
-          setTimeout(() => { if (router.canGoBack()) router.back(); }, 1200);
+          setTimeout(() => { redirectAfterCallToAstrologerProfile(); }, 1200);
           return;
         }
 
@@ -1571,7 +1738,7 @@ export default function ConsultationScreen() {
             clearInterval(timers.current.poll);
             cancelConsultationBooking(activeConsultId, 'Astrologer timeout (60s)', roomID).catch(() => { });
             showSnackBar(`${astro.name} is currently occupied with devotees. Please try again or select another astrologer.`, '#D97706');
-            setTimeout(() => { if (router.canGoBack()) router.back(); }, 1500);
+            setTimeout(() => { redirectAfterCallToAstrologerProfile(); }, 1500);
           }
         }, 1000);
 
@@ -1607,6 +1774,11 @@ export default function ConsultationScreen() {
               setUseWebRtcFallback(useDirectRtc);
               setConnected(true);
 
+              if (statusRes.price && statusRes.price > 0) {
+                ratePerMinRef.current = statusRes.price;
+              }
+              const activeRateNow = Math.max(1, Number(ratePerMinRef.current) || ratePerMin || 1);
+
               // Deduct 1st minute ONCE (via server start-call-billing; fall back to client wallet deduct only if server billing failed)
               let serverBilledFirstMin = false;
               try {
@@ -1620,55 +1792,68 @@ export default function ConsultationScreen() {
                 if (!mounted.current || callEndedRef.current) return;
                 balanceRef.current = syncedBal;
                 setBalance(syncedBal);
-                const initCharged = Number(ratePerMin.toFixed(2));
+                const initCharged = Number(activeRateNow.toFixed(2));
                 totalChargedRef.current = initCharged;
                 setTotalCharged(initCharged);
-                addSystem(`Astrologer accepted! ${bookedMins}-min call connected. First minute (${formatPrice(ratePerMin)}) billed.`);
+                addSystem(`Astrologer accepted! ${bookedMins}-min call connected. First minute (${formatPrice(activeRateNow)}) billed.`);
                 addSystem(`Room: ${roomID}`);
               } else {
                 const firstMin = await deductWalletBalance(
-                  ratePerMin,
+                  activeRateNow,
                   `1st Min: ${isVideo ? 'Video' : 'Voice'} Call with ${astro.name}`,
                   astro.name,
                   activeConsultId,
-                  { displayAmount: `-${formatPrice(ratePerMin)}` }
+                  { displayAmount: `-${formatPrice(activeRateNow)}` }
                 );
                 if (!mounted.current || callEndedRef.current) return;
                 if (firstMin.success) {
                   balanceRef.current = firstMin.newBalance;
                   setBalance(firstMin.newBalance);
-                  const initCharged = Number(ratePerMin.toFixed(2));
+                  const initCharged = Number(activeRateNow.toFixed(2));
                   totalChargedRef.current = initCharged;
                   setTotalCharged(initCharged);
-                  addSystem(`Astrologer accepted! ${bookedMins}-min call connected. First minute (${formatPrice(ratePerMin)}) billed.`);
+                  addSystem(`Astrologer accepted! ${bookedMins}-min call connected. First minute (${formatPrice(activeRateNow)}) billed.`);
                   addSystem(`Room: ${roomID}`);
                 }
               }
 
-              // Start single wall-clock synchronized call timer & per-minute billing
+              // Start single wall-clock synchronized call timer & per-minute billing (anchored to shared acceptedAt when available)
+              const parsedAcceptedMs = statusRes.acceptedAt ? Date.parse(statusRes.acceptedAt) : NaN;
               const maxCallSecs = bookedMins * 60;
               startSynchronizedCallTimer({
                 isAiCall: false,
                 maxCallSecs,
                 activeConsultId,
+                initialStartMs: Number.isFinite(parsedAcceptedMs) ? parsedAcceptedMs : undefined,
               });
 
-              // Monitor if astrologer ends call externally (guarded 1.5s sync)
+              // Monitor if astrologer ends call externally via consultations OR webrtc_rooms (guarded 1.2s sync + AppState)
               let endPollInFlight = false;
-              timers.current.poll = setInterval(async () => {
+              const checkPeerTerminated = async () => {
                 if (endPollInFlight || callEndedRef.current || !mounted.current) return;
                 endPollInFlight = true;
                 try {
-                  const liveStatus = await getConsultationStatus(activeConsultId);
-                  if (liveStatus.status === 'completed' || liveStatus.status === 'cancelled' || liveStatus.status === 'declined') {
+                  const [liveStatus, roomStatus] = await Promise.all([
+                    getConsultationStatus(activeConsultId),
+                    getCallRoomStatus(roomID),
+                  ]);
+                  const consultEnded =
+                    liveStatus.status === 'completed' ||
+                    liveStatus.status === 'cancelled' ||
+                    liveStatus.status === 'declined';
+                  const roomEndedByPeer =
+                    roomStatus.status === 'ended' && roomStatus.endedBy !== 'customer';
+
+                  if (consultEnded || roomEndedByPeer) {
                     if (timers.current.poll) {
                       clearInterval(timers.current.poll);
                       timers.current.poll = undefined;
                     }
+                    remoteEndCheckFnRef.current = null;
                     if (!callEndedRef.current) {
                       endCall({
                         byPeer: true,
-                        peerRole: (liveStatus.endedBy as any) || 'astrologer',
+                        peerRole: ((liveStatus.endedBy || roomStatus.endedBy) as any) || 'astrologer',
                         reasonText:
                           liveStatus.status === 'declined'
                             ? `${astro.name} is unavailable and declined the call.`
@@ -1679,7 +1864,9 @@ export default function ConsultationScreen() {
                 } finally {
                   endPollInFlight = false;
                 }
-              }, 1500);
+              };
+              remoteEndCheckFnRef.current = checkPeerTerminated;
+              timers.current.poll = setInterval(checkPeerTerminated, 1200);
             } else if (statusRes.status === 'declined' || statusRes.status === 'cancelled') {
               acceptedHandledRef.current = true;
               if (timers.current.countdown) {
@@ -1691,7 +1878,7 @@ export default function ConsultationScreen() {
                 timers.current.poll = undefined;
               }
               showSnackBar(`${astro.name} is unavailable right now. No amount has been deducted.`, '#D97706');
-              setTimeout(() => { if (router.canGoBack()) router.back(); }, 1500);
+              setTimeout(() => { redirectAfterCallToAstrologerProfile(); }, 1500);
             }
           } finally {
             pollInFlightRef.current = false;
@@ -1703,9 +1890,22 @@ export default function ConsultationScreen() {
     });
 
     return () => {
+      const wasTerminated = callEndedRef.current;
       mounted.current = false;
       isFocusedRef.current = false;
       callEndedRef.current = true;
+      if (!wasTerminated && !isAi) {
+        if (connectedRef.current && consultationIdRef.current) {
+          completeConsultationBooking(consultationIdRef.current, {
+            endedBy: 'customer',
+            roomID,
+          }).catch(() => {});
+        } else if (consultationIdRef.current && !acceptedHandledRef.current) {
+          cancelConsultationBooking(consultationIdRef.current, 'Customer exited before acceptance', roomID).catch(() => {});
+        } else if (roomID) {
+          signalCallRoomEnded(roomID, 'customer').catch(() => {});
+        }
+      }
       setCallKeepAlive(false).catch(() => {});
       stopTimers();
       stopCallAudioImmediate();
@@ -2095,17 +2295,16 @@ export default function ConsultationScreen() {
         serviceType: isVideo ? 'Video Call' : 'Voice Call',
       });
       setReviewSubmitted(true);
-      showSnackBar('Review submitted! Redirecting to your Consultation Report...', '#075E54');
-      setTimeout(() => {
-        setEnded(false);
-        push(AppRoutes.kundliReportsScreen, { reportId: lastGeneratedReportId, autoOpen: true });
-      }, 900);
+      showSnackBar('Review submitted! Returning to Astrologer profile...', '#075E54');
+      reviewRedirectTimerRef.current = setTimeout(() => {
+        redirectAfterCallToAstrologerProfile();
+      }, 750);
     } catch {
       setReviewSubmitted(true);
-      setTimeout(() => {
-        setEnded(false);
-        push(AppRoutes.kundliReportsScreen, { reportId: lastGeneratedReportId, autoOpen: true });
-      }, 900);
+      showSnackBar('Review saved! Returning to Astrologer profile...', '#075E54');
+      reviewRedirectTimerRef.current = setTimeout(() => {
+        redirectAfterCallToAstrologerProfile();
+      }, 750);
     } finally {
       setIsSubmittingReview(false);
     }
@@ -2268,11 +2467,7 @@ export default function ConsultationScreen() {
                 if (connected && !ended && !callEndedRef.current) {
                   setConfirmEndCallVisible(true);
                 } else {
-                  isFocusedRef.current = false;
-                  stopTimers();
-                  stopCallAudioImmediate();
-                  if (router.canGoBack()) router.back();
-                  else router.replace(AppRoutes.homeDashboardScreen);
+                  redirectAfterCallToAstrologerProfile();
                 }
               }}
               hitSlop={10}
@@ -2618,8 +2813,38 @@ export default function ConsultationScreen() {
                     compact={false}
                   />
                 </ScrollView>
-              ) : !isAi && connected && !ended && !callEndedRef.current && Platform.OS !== 'web' && Boolean(roomID) ? null : (
-                /* Native In-App Astrologer Voice Consultation View */
+              ) : !isAi ? (
+                !connected || ended || callEndedRef.current || Platform.OS === 'web' || !roomID ? (
+                  <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 24 }}>
+                    <Avatar uri={astro.imageUrl} size={92} border={2.5} />
+                    <Text style={{ color: '#FFFFFF', fontSize: 18, fontWeight: '800', marginTop: 14, textAlign: 'center' }}>
+                      {astro.name}
+                    </Text>
+                    <Text style={{ color: ended || callEndedRef.current ? '#FCA5A5' : '#FFD700', fontSize: 13, fontWeight: '700', marginTop: 6, textAlign: 'center' }}>
+                      {ended || callEndedRef.current
+                        ? (callEndedReason || 'Consultation Session Ended')
+                        : `${isVideo ? 'Video' : 'Voice'} Consultation • Room ${roomID}`}
+                    </Text>
+                    {(ended || callEndedRef.current) ? (
+                      <Pressable
+                        onPress={redirectAfterCallToAstrologerProfile}
+                        style={{
+                          marginTop: 18,
+                          paddingHorizontal: 22,
+                          paddingVertical: 11,
+                          borderRadius: 12,
+                          backgroundColor: '#C9A84C',
+                        }}
+                      >
+                        <Text style={{ color: '#0A0E1A', fontSize: 13.5, fontWeight: '800' }}>
+                          {isAi ? 'Back to Astrologers' : 'Back to Astrologer Profile'}
+                        </Text>
+                      </Pressable>
+                    ) : null}
+                  </View>
+                ) : null
+              ) : (
+                /* Native In-App AI Astrologer Voice & Text Consultation View */
                 <View style={{ flex: 1, paddingHorizontal: 14 }}>
                   {/* Astrologer Avatar & Speaking Wave Animation (Collapsed to compact bar during chat keypad) */}
                   {!isChatKeypadOpen ? (
@@ -2912,8 +3137,8 @@ export default function ConsultationScreen() {
             )}
           </View>
 
-          {/* Bottom Native Voice & Call Controls (hidden during typing or active Zego human stream) */}
-          {!isChatKeypadOpen && (!(!isAi && connected && !ended && !callEndedRef.current && Platform.OS !== 'web') ? (
+          {/* Bottom Native Voice & Call Controls (AI Hold-to-Speak only for AI; Return-to-Call bar when viewing Kundli) */}
+          {!isChatKeypadOpen && (isAi ? (
             <View
               style={{
                 marginHorizontal: 14,
@@ -3549,13 +3774,31 @@ export default function ConsultationScreen() {
             )}
           </View>
 
-          {/* 1. Primary CTA: View Consultation Summary Report (Only shown if user actually asked questions & report was created) */}
-          {lastGeneratedReportId ? (
+          {/* 1. Primary CTA: View Consultation Summary Report */}
+          {lastGeneratedReportId || isGeneratingReport ? (
             <Pressable
               testID="consultation.viewReport"
+              disabled={isGeneratingReport && !lastGeneratedReportId}
               onPress={() => {
+                if (!lastGeneratedReportId) return;
+                if (reviewRedirectTimerRef.current) {
+                  clearTimeout(reviewRedirectTimerRef.current);
+                  reviewRedirectTimerRef.current = null;
+                }
                 setEnded(false);
-                push(AppRoutes.kundliReportsScreen, { reportId: lastGeneratedReportId, autoOpen: true });
+                stopTimers();
+                stopCallAudioImmediate();
+                router.replace({
+                  pathname: AppRoutes.kundliReportsScreen as never,
+                  params: {
+                    extra: JSON.stringify({
+                      reportId: lastGeneratedReportId,
+                      reportObj: lastGeneratedReportObj || undefined,
+                      autoOpen: true,
+                      returnAstrologer: !isAi ? astro : undefined,
+                    }),
+                  },
+                } as any);
               }}
               style={{
                 marginTop: 16,
@@ -3563,6 +3806,7 @@ export default function ConsultationScreen() {
                 paddingHorizontal: 16,
                 borderRadius: 14,
                 backgroundColor: '#C9A84C',
+                opacity: isGeneratingReport && !lastGeneratedReportId ? 0.7 : 1,
                 alignItems: 'center',
                 flexDirection: 'row',
                 justifyContent: 'center',
@@ -3578,17 +3822,15 @@ export default function ConsultationScreen() {
                 ellipsizeMode="tail"
                 style={{ color: '#0A0E1A', fontSize: 14, fontWeight: '800', textAlign: 'center' }}
               >
-                {selectedLanguage === 'Telugu' ? 'సారాంశ నివేదిక చూడండి' : selectedLanguage === 'Hindi' ? 'सारांश रिपोर्ट देखें' : 'View Summary Report'}
+                {isGeneratingReport && !lastGeneratedReportId
+                  ? 'Preparing Summary Report...'
+                  : 'View Summary Report'}
               </Text>
             </Pressable>
           ) : (
             <Pressable
               testID="consultation.backToAstro"
-              onPress={() => {
-                setEnded(false);
-                if (router.canGoBack()) router.back();
-                else router.replace(AppRoutes.homeDashboardScreen);
-              }}
+              onPress={redirectAfterCallToAstrologerProfile}
               style={{
                 marginTop: 16,
                 height: 48,
@@ -3610,23 +3852,15 @@ export default function ConsultationScreen() {
                 ellipsizeMode="tail"
                 style={{ color: '#0A0E1A', fontSize: 14, fontWeight: '800', textAlign: 'center' }}
               >
-                {selectedLanguage === 'Telugu' ? 'జ్యోతిషుల జాబితాకు తిరిగి వెళ్ళు' : selectedLanguage === 'Hindi' ? 'ज्योतिषी सूची पर वापस जाएं' : 'Back to Astrologers'}
+                {isAi ? 'Back to Astrologers' : 'Back to Astrologer Profile'}
               </Text>
             </Pressable>
           )}
 
-          {/* 2. Secondary CTA */}
+          {/* 2. Secondary CTA: Cleanly return to the Astrologer Profile */}
           <Pressable
             testID="consultation.done"
-            onPress={() => {
-              setEnded(false);
-              if (lastGeneratedReportId) {
-                push(AppRoutes.kundliReportsScreen, { reportId: lastGeneratedReportId, autoOpen: true });
-              } else {
-                if (router.canGoBack()) router.back();
-                else router.replace(AppRoutes.homeDashboardScreen);
-              }
-            }}
+            onPress={redirectAfterCallToAstrologerProfile}
             style={{
               marginTop: 10,
               paddingVertical: 12,
@@ -3638,7 +3872,7 @@ export default function ConsultationScreen() {
             }}
           >
             <Text style={{ color: colors.textPrimary, fontSize: 13, fontWeight: '700' }}>
-              {lastGeneratedReportId ? 'Go to Profile Reports & History →' : (cms.uiLabels?.reviewSkipBtn || 'Done / Close →')}
+              {isAi ? (cms.uiLabels?.reviewSkipBtn || 'Done / Close →') : 'Back to Astrologer Profile →'}
             </Text>
           </Pressable>
         </ScrollView>
@@ -3825,9 +4059,7 @@ export default function ConsultationScreen() {
         transparent
         animationType="fade"
         onRequestClose={() => {
-          setLowBalanceVisible(false);
-          if (router.canGoBack()) router.back();
-          else router.replace(AppRoutes.homeDashboardScreen);
+          redirectAfterCallToAstrologerProfile();
         }}
       >
         <View
@@ -3984,11 +4216,7 @@ export default function ConsultationScreen() {
             </Pressable>
 
             <Pressable
-              onPress={() => {
-                setLowBalanceVisible(false);
-                if (router.canGoBack()) router.back();
-                else router.replace(AppRoutes.homeDashboardScreen);
-              }}
+              onPress={redirectAfterCallToAstrologerProfile}
               style={{
                 paddingVertical: 10,
                 alignItems: 'center',
@@ -4008,11 +4236,7 @@ export default function ConsultationScreen() {
         visible={authModalVisible}
         transparent
         animationType="fade"
-        onRequestClose={() => {
-          setAuthModalVisible(false);
-          if (router.canGoBack()) router.back();
-          else router.replace(AppRoutes.homeDashboardScreen);
-        }}
+        onRequestClose={redirectAfterCallToAstrologerProfile}
       >
         <View
           style={{
@@ -4095,11 +4319,7 @@ export default function ConsultationScreen() {
             </Pressable>
 
             <Pressable
-              onPress={() => {
-                setAuthModalVisible(false);
-                if (router.canGoBack()) router.back();
-                else router.replace(AppRoutes.homeDashboardScreen);
-              }}
+              onPress={redirectAfterCallToAstrologerProfile}
               style={{ paddingVertical: 10 }}
             >
               <Text style={{ color: '#94A3B8', fontSize: 13, fontWeight: '600' }}>

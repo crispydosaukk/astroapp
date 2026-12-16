@@ -319,6 +319,17 @@ export function buildWebRtcCallHtml(params: {
       }
 
       window.__apStopCallAudio = stopAll;
+      window.__apNotifyAndStopCall = function(who) {
+        if (ending || stopped) { stopAll(); return; }
+        ending = true;
+        try {
+          if (dataChannel && dataChannel.readyState === 'open') {
+            dataChannel.send(JSON.stringify({ t: 'CALL_ENDED', endedBy: who || ROLE }));
+          }
+        } catch (e) {}
+        sendEndedSignalToRoom();
+        stopAll();
+      };
       window.addEventListener('pagehide', stopAll);
       window.addEventListener('beforeunload', stopAll);
       document.addEventListener('visibilitychange', function() {
@@ -504,6 +515,20 @@ export function buildWebRtcCallHtml(params: {
             }
           } catch (e) {}
         };
+        ch.onclose = function() {
+          if (stopped || ending) return;
+          fetch(roomUrl())
+            .then(function(r) { return r.ok ? r.json() : null; })
+            .then(function(doc) {
+              if (!doc || !doc.fields || stopped || ending) return;
+              if (parseStr(doc.fields.status) === 'ended') {
+                var whoEnded = parseStr(doc.fields.endedBy);
+                if (!whoEnded || whoEnded !== ROLE) handlePeerEnded(whoEnded);
+              }
+            })
+            .catch(function(){});
+        };
+        };
       }
 
       async function getMediaWithFallback() {
@@ -655,6 +680,18 @@ export function buildWebRtcCallHtml(params: {
           };
 
           if (ROLE === 'customer') {
+            try {
+              var existingRes = await fetch(roomUrl());
+              if (existingRes && existingRes.ok) {
+                var existingDoc = await existingRes.json();
+                var existingSt = existingDoc && existingDoc.fields && parseStr(existingDoc.fields.status);
+                var existingEndedBy = existingDoc && existingDoc.fields && parseStr(existingDoc.fields.endedBy);
+                if (existingSt === 'ended' && existingEndedBy !== ROLE) {
+                  handlePeerEnded(existingEndedBy);
+                  return;
+                }
+              }
+            } catch (e) {}
             offerEpoch = Date.now();
             statusTitle.textContent = 'Waiting for astrologer to join...';
             var offer = await pc.createOffer({ offerToReceiveAudio: true, offerToReceiveVideo: IS_VIDEO });

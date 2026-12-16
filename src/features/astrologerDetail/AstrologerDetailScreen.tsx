@@ -10,7 +10,8 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { BlurView } from 'expo-blur';
 import { LinearGradient } from 'expo-linear-gradient';
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { useFocusEffect } from 'expo-router';
 import { ActivityIndicator, Platform, Pressable, ScrollView, useWindowDimensions, View } from 'react-native';
 import Animated, { interpolate, useAnimatedScrollHandler, useAnimatedStyle, useSharedValue } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -385,6 +386,45 @@ export default function AstrologerDetailScreen() {
     };
   }, [data.id, data.name]);
 
+  // Refresh reviews, profile stats & wallet immediately when returning from a consultation call
+  useFocusEffect(
+    useCallback(() => {
+      let active = true;
+      getWalletBalance()
+        .then((b) => {
+          if (active) setWalletBalance(b);
+        })
+        .catch(() => {});
+      if (data.id) {
+        getAstrologerReviews(String(data.id))
+          .then((live) => {
+            if (!active || !live || live.length === 0) return;
+            const matching = live.filter(
+              (r) =>
+                r.astrologerId === String(data.id) ||
+                (data.name && r.astrologerName?.toLowerCase() === data.name.toLowerCase())
+            );
+            if (matching.length > 0) {
+              setReviewsList(
+                matching.map((r) => ({
+                  name: r.customerName,
+                  rating: r.rating,
+                  date: r.date,
+                  avatar: r.rating === 5 ? '🙏' : '⭐',
+                  text: r.reviewText,
+                  tags: r.tags,
+                }))
+              );
+            }
+          })
+          .catch(() => {});
+      }
+      return () => {
+        active = false;
+      };
+    }, [data.id, data.name])
+  );
+
   // Strictly dynamic derived lists from Firestore fields
   const skillsList = useMemo(() => {
     if (!data.specialty) return [];
@@ -522,6 +562,7 @@ export default function AstrologerDetailScreen() {
       duration: selectedDuration,
       astrologer: data,
       roomID,
+      fromProfile: true,
     });
   };
 

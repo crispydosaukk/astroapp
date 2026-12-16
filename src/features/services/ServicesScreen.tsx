@@ -768,7 +768,7 @@ export function getCategoryRoute(cat: ServiceCategory): string {
 export default function ServicesScreen() {
   const colors = useThemeColors();
   const insets = useSafeAreaInsets();
-  const { t } = useTranslation();
+  const { t, translateText } = useTranslation();
 
   const { width: windowWidth, height: windowHeight } = useWindowDimensions();
   const screenPadH = 16;
@@ -1143,7 +1143,7 @@ export default function ServicesScreen() {
                             {/* Bottom: Item Count CTA */}
                             <View style={{ marginTop: 8, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
                               <Text style={{ color: colors.goldAccent, fontSize: 10.5, fontWeight: '700' }}>
-                                {`${cat.items.length} ${cat.tabLabel || servicesCms.fallbackTabLabel}`}
+                                {`${cat.items.length} ${translateText(cat.tabLabel || cat.title || servicesCms.fallbackTabLabel)}`}
                               </Text>
                               <AppIcon name="arrow_forward_ios_rounded" color={colors.goldAccent} size={10} />
                             </View>

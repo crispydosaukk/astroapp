@@ -37,6 +37,8 @@ export interface ConsultationStatusResult {
   roomID?: string;
   astrologerName?: string;
   price?: number;
+  duration?: number;
+  acceptedAt?: string;
   endedBy?: string;
   error?: string;
 }
@@ -157,7 +159,17 @@ export async function getConsultationStatus(
       const status = fields.status?.stringValue || 'pending';
       const roomID = fields.roomID?.stringValue;
       const astrologerName = fields.astrologerName?.stringValue;
-      const price = fields.price?.integerValue ? Number(fields.price.integerValue) : undefined;
+      const price = fields.price?.integerValue
+        ? Number(fields.price.integerValue)
+        : fields.price?.doubleValue !== undefined
+        ? Number(fields.price.doubleValue)
+        : undefined;
+      const duration = fields.duration?.integerValue
+        ? Number(fields.duration.integerValue)
+        : fields.duration?.doubleValue !== undefined
+        ? Number(fields.duration.doubleValue)
+        : undefined;
+      const acceptedAt = fields.acceptedAt?.stringValue;
       const endedBy = fields.endedBy?.stringValue;
 
       return {
@@ -167,6 +179,8 @@ export async function getConsultationStatus(
         roomID,
         astrologerName,
         price,
+        duration,
+        acceptedAt,
         endedBy,
       };
     } else {
@@ -174,6 +188,30 @@ export async function getConsultationStatus(
     }
   } catch (err: any) {
     return { success: false, status: 'unknown', error: err.message || 'Error checking status' };
+  }
+}
+
+/**
+ * Check Firestore WebRTC signaling room status (`webrtc_rooms/{roomID}`) directly
+ * so peer hangups propagate rapidly on both iOS and Android even if WKWebView pauses JS.
+ */
+export async function getCallRoomStatus(
+  roomID?: string | null
+): Promise<{ status: string; endedBy?: string }> {
+  if (!roomID) return { status: 'unknown' };
+  try {
+    const res = await fetch(
+      `${FIRESTORE_BASE_URL}/webrtc_rooms/${encodeURIComponent(roomID)}?key=${FIREBASE_API_KEY}`
+    );
+    if (!res.ok) return { status: 'unknown' };
+    const data = await res.json();
+    const f = data.fields || {};
+    return {
+      status: String(f.status?.stringValue || 'unknown').toLowerCase(),
+      endedBy: f.endedBy?.stringValue ? String(f.endedBy.stringValue).toLowerCase() : undefined,
+    };
+  } catch {
+    return { status: 'unknown' };
   }
 }
 
@@ -245,7 +283,13 @@ export async function cancelConsultationBooking(
  */
 export async function completeConsultationBooking(
   consultationId: string,
-  opts?: { endedBy?: 'customer' | 'astrologer' | 'system'; roomID?: string }
+  opts?: {
+    endedBy?: 'customer' | 'astrologer' | 'system';
+    roomID?: string;
+    durationMinutes?: number;
+    billedMinutes?: number;
+    totalBilledAmount?: number;
+  }
 ): Promise<boolean> {
   if (!consultationId) return false;
   const completedAt = new Date().toISOString();
@@ -255,7 +299,18 @@ export async function completeConsultationBooking(
     signalCallRoomEnded(opts.roomID, endedBy).catch(() => {});
   }
 
-  const maskParts = ['status', 'completedAt', ...(endedBy ? ['endedBy'] : [])]
+  const hasDuration = typeof opts?.durationMinutes === 'number' && opts.durationMinutes > 0;
+  const hasBilledMins = typeof opts?.billedMinutes === 'number' && opts.billedMinutes > 0;
+  const hasTotalBilled = typeof opts?.totalBilledAmount === 'number' && opts.totalBilledAmount >= 0;
+
+  const maskParts = [
+    'status',
+    'completedAt',
+    ...(endedBy ? ['endedBy'] : []),
+    ...(hasDuration ? ['durationMinutes'] : []),
+    ...(hasBilledMins ? ['billedMinutes'] : []),
+    ...(hasTotalBilled ? ['totalBilledAmount', 'totalAmount', 'amount'] : []),
+  ]
     .map((p) => `updateMask.fieldPaths=${p}`)
     .join('&');
 
@@ -270,6 +325,15 @@ export async function completeConsultationBooking(
             status: { stringValue: 'completed' },
             completedAt: { stringValue: completedAt },
             ...(endedBy ? { endedBy: { stringValue: endedBy } } : {}),
+            ...(hasDuration ? { durationMinutes: { integerValue: String(Math.round(opts!.durationMinutes!)) } } : {}),
+            ...(hasBilledMins ? { billedMinutes: { integerValue: String(Math.round(opts!.billedMinutes!)) } } : {}),
+            ...(hasTotalBilled
+              ? {
+                  totalBilledAmount: { doubleValue: opts!.totalBilledAmount! },
+                  totalAmount: { doubleValue: opts!.totalBilledAmount! },
+                  amount: { doubleValue: opts!.totalBilledAmount! },
+                }
+              : {}),
           },
         }),
       }
@@ -318,15 +382,17 @@ export async function startCallBilling(
  * Returns HTTP 402 if balance is depleted
  */
 export async function deductMinuteBilling(
-  consultationId: string
+  consultationId: string,
+  minutes: number = 1
 ): Promise<{ success: boolean; remainingBalance?: number; error?: string; isDepleted?: boolean }> {
   if (!consultationId) return { success: false, error: 'Missing consultationId' };
+  const safeMinutes = Math.max(1, Math.min(60, Math.round(Number(minutes) || 1)));
 
   try {
     const res = await fetch(`${LIVE_BASE_URL}/api/deduct-minute`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ consultationId }),
+      body: JSON.stringify({ consultationId, minutes: safeMinutes }),
     });
 
     if (res.ok) {
@@ -698,6 +764,35 @@ export async function fetchCustomerProfileAndReports(customerId: string): Promis
       customerDetails = parseFirestoreDoc(userDoc);
     }
   } catch {}
+
+  // Fallback to active saved birth profile if root user doc lacks birth details
+  const hasRootBirth = Boolean(
+    customerDetails?.dob &&
+      (customerDetails?.tob || customerDetails?.birthTime || customerDetails?.time) &&
+      (customerDetails?.pob || customerDetails?.birthPlace || customerDetails?.place)
+  );
+  if (!hasRootBirth) {
+    try {
+      const bpRes = await fetch(
+        `${LIVE_BASE_URL}/api/birth-profiles?userId=${encodeURIComponent(customerId)}`
+      );
+      if (bpRes.ok) {
+        const bpData = await bpRes.json().catch(() => null);
+        const list = Array.isArray(bpData?.profiles) ? bpData.profiles : [];
+        const activeBp = list.find((p: any) => p?.active && p?.dob) || list.find((p: any) => p?.dob);
+        if (activeBp) {
+          customerDetails = {
+            ...(customerDetails || { id: customerId }),
+            name: customerDetails?.name || activeBp.name || 'Customer',
+            dob: customerDetails?.dob || activeBp.dob || '',
+            tob: customerDetails?.tob || customerDetails?.birthTime || activeBp.time || activeBp.tob || '',
+            pob: customerDetails?.pob || customerDetails?.birthPlace || activeBp.place || activeBp.pob || '',
+            gender: customerDetails?.gender || activeBp.gender || '',
+          };
+        }
+      }
+    } catch {}
+  }
 
   try {
     const queryBody = {

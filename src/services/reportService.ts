@@ -1639,10 +1639,85 @@ export async function generateConsultationSummaryReport(
     ];
   } else if (lang === 'Tamil') {
     title = `${params.astrologerName} — வேத ஜோதிட ஆலோசனை சுருக்கம்`;
-    subtitle = `${params.devoteeName} (${params.devoteeDob}) • ${params.serviceType}`;
+    subtitle = `${params.devoteeName} (${params.devoteeDob}) • ${params.serviceType === 'Voice Call' ? 'குரல் அழைப்பு' : params.serviceType === 'Video Call' ? 'வீடியோ அழைப்பு' : 'AI அரட்டை'}`;
+    if (!params.chatSummary) {
+      summary = `${params.astrologerName} தயாரித்த அதிகாரப்பூர்வ ஜோதிட ஆலோசனை சுருக்கம் மற்றும் பரிகார நெறிமுறை. லக்னம் (${params.devoteeLagna || 'விருச்சிகம்'}), ராசி (${params.devoteeRashi || 'கடகம்'}), நட்சத்திரம் (${params.devoteeNakshatra || 'புனர்பூசம்'}) முழுமையான பகுப்பாய்வு.`;
+    }
+    astrologicalAnalysis =
+      `வேத ஜோதிட ஆலோசனை அமர்வு விவரம்:\n\n` +
+      `• ஜோதிடர்: ${params.astrologerName}\n` +
+      `• ஆலோசனை வகை: ${params.serviceType}\n` +
+      `• கால அளவு: ${params.durationText} (${params.durationMinutes} நிமிடம்)\n` +
+      `• பக்தர் பெயர்: ${params.devoteeName}\n` +
+      `• பிறப்பு விவரங்கள்: ${params.devoteeDob} ${params.devoteeTob ? `நேரம்: ${params.devoteeTob}` : ''} (${params.devoteePob || 'இந்தியா'})\n` +
+      `• லக்னம்: ${params.devoteeLagna || 'விருச்சிகம்'}\n` +
+      `• சந்திர ராசி: ${params.devoteeRashi || 'கடகம்'}\n` +
+      `• ஜென்ம நட்சத்திரம்: ${params.devoteeNakshatra || 'புனர்பூசம்'}\n\n` +
+      `கிரக கோச்சாரம் மற்றும் திசை பலன்கள்:\n` +
+      `1. கோச்சாரப் பலன்: குரு மற்றும் சனி சஞ்சாரம் தொழில் மற்றும் தனிப்பட்ட வாழ்வில் தடைகளை நீக்கி சுப பலன்களைத் தரும்.\n` +
+      `2. விம்சோத்தரி திசை: மன அமைதிக்கும் வளர்ச்சிக்கும் இஷ்ட தெய்வ வழிபாடு மிகவும் நன்மை தரும்.\n` +
+      `3. அஷ்ட பரிகார திசை: வடகிழக்கு (ஈசான்யம்) மற்றும் கிழக்கு திசையில் தினசரி தீபம் ஏற்றுவது நேர்மறை ஆற்றலைத் தரும்.`;
+    remediesPrescribed = [
+      `தினசரி ஜபம்: அதிகாலை பிரம்ம முகூர்த்தத்தில் கிழக்கு நோக்கி 108 முறை காயத்ரி மந்திரம் ஜபிக்கவும்.`,
+      `இஷ்ட தெய்வ சேவை: சிவபெருமான் மற்றும் மகாலட்சுமிக்கு புனித நீர் மற்றும் மலர்கள் சமர்ப்பிக்கவும்.`,
+      `வாஸ்து பரிகாரம்: வீட்டின் வடகிழக்கு மூலையில் தினமும் பசு நெய் தீபம் ஏற்றவும்.`,
+      `தானம் & சேவை: வியாழக்கிழமைகளில் கடலைப் பருப்பு அல்லது ஏழைகளுக்கு அன்னதானம் செய்யவும்.`,
+      `கிரக சாந்தி: சனிக்கிழமைகளில் சாத்வீக உணவு கடைப்பிடித்து நவக்கிரக வலம் வரவும்.`,
+    ];
   } else if (lang === 'Kannada') {
     title = `${params.astrologerName} — ವೈದಿಕ ಜ್ಯೋತಿಷ್ಯ ಸಮಾಲೋಚನೆ ಸಾರಾಂಶ`;
-    subtitle = `${params.devoteeName} (${params.devoteeDob}) • ${params.serviceType}`;
+    subtitle = `${params.devoteeName} (${params.devoteeDob}) • ${params.serviceType === 'Voice Call' ? 'ಧ್ವನಿ ಕರೆ' : params.serviceType === 'Video Call' ? 'ವೀಡಿಯೋ ಕರೆ' : 'AI ಚಾಟ್'}`;
+    if (!params.chatSummary) {
+      summary = `${params.astrologerName} ಸಿದ್ಧಪಡಿಸಿದ ಅಧಿಕೃತ ಜ್ಯೋತಿಷ್ಯ ಸಮಾಲೋಚನೆ ಸಾರಾಂಶ ಮತ್ತು ಪರಿಹಾರ ಕ್ರಮ. ಲಗ್ನ (${params.devoteeLagna || 'ವೃಶ್ಚಿಕ'}), ರಾಶಿ (${params.devoteeRashi || 'ಕರ್ಕ'}), ಮತ್ತು ನಕ್ಷತ್ರ (${params.devoteeNakshatra || 'ಪುನರ್ವಸು'}) ಸಂಪೂರ್ಣ ವಿಶ್ಲೇಷಣೆ.`;
+    }
+    astrologicalAnalysis =
+      `ವೈದಿಕ ಜ್ಯೋತಿಷ್ಯ ಸಮಾಲೋಚನೆ ವಿವರಗಳು:\n\n` +
+      `• ಜ್ಯೋತಿಷಿ: ${params.astrologerName}\n` +
+      `• ಸಮಾಲೋಚನೆ ವಿಧಾನ: ${params.serviceType}\n` +
+      `• ಸಮಯಾವಧಿ: ${params.durationText} (${params.durationMinutes} ನಿಮಿಷ)\n` +
+      `• ಭಕ್ತರ ಹೆಸರು: ${params.devoteeName}\n` +
+      `• ಜನ್ಮ ವಿವರ: ${params.devoteeDob} ${params.devoteeTob ? `ಸಮಯ: ${params.devoteeTob}` : ''} (${params.devoteePob || 'ಭಾರತ'})\n` +
+      `• ಲಗ್ನ: ${params.devoteeLagna || 'ವೃಶ್ಚಿಕ'}\n` +
+      `• ಚಂದ್ರ ರಾಶಿ: ${params.devoteeRashi || 'ಕರ್ಕ'}\n` +
+      `• ಜನ್ಮ ನಕ್ಷತ್ರ: ${params.devoteeNakshatra || 'ಪುನರ್ವಸು'}\n\n` +
+      `ಗ್ರಹ ಗೋಚಾರ ಮತ್ತು ದಶಾ ಫಲಗಳು:\n` +
+      `1. ಗೋಚಾರ ಫಲ: ಗುರು ಮತ್ತು ಶನಿ ಸಂಚಾರವು ವೃತ್ತಿ ಮತ್ತು ವೈಯಕ್ತಿಕ ಜೀವನದ ಅಡೆತಡೆಗಳನ್ನು ನಿವಾರಿಸಿ ಶುಭ ಫಲ ನೀಡುತ್ತದೆ.\n` +
+      `2. ವಿಂಶೋತ್ತರಿ ದಶಾ: ಮನಃಶಾಂತಿಗಾಗಿ ಇಷ್ಟದೇವತಾ ಆರಾಧನೆ ಅತ್ಯಂತ ಶ್ರೇಯಸ್ಕರ.\n` +
+      `3. ಅಷ್ಟ ಪರಿಹಾರ ದಿಕ್ಕು: ಈಶಾನ್ಯ ಮತ್ತು ಪೂರ್ವ ದಿಕ್ಕಿನಲ್ಲಿ ನಿತ್ಯ ದೀಪ ಬೆಳಗುವುದು ಸಕಾರಾತ್ಮಕ ಶಕ್ತಿ ತರುತ್ತದೆ.`;
+    remediesPrescribed = [
+      `ನಿತ್ಯ ಜಪ: ಪ್ರತಿದಿನ ಬೆಳಿಗ್ಗೆ ಬ್ರಹ್ಮಮುಹೂರ್ತದಲ್ಲಿ ಪೂರ್ವಾಭಿಮುಖವಾಗಿ ಗಾಯತ್ರಿ ಮಂತ್ರವನ್ನು 108 ಬಾರಿ ಪಠಿಸಿ.`,
+      `ಇಷ್ಟದೇವ ಸೇವೆ: ಶಿವ ಮತ್ತು ಶ್ರೀ ಮಹಾಲಕ್ಷ್ಮಿಗೆ ಪವಿತ್ರ ಜಲ ಹಾಗೂ ಹೂವುಗಳನ್ನು ಅರ್ಪಿಸಿ.`,
+      `ವಾಸ್ತು ಪರಿಹಾರ: ಮನೆಯ ಈಶಾನ್ಯ ಮೂಲೆಯಲ್ಲಿ ಪ್ರತಿದಿನ ಶುದ್ಧ ಹಸುವಿನ ತುಪ್ಪದ ದೀಪ ಬೆಳಗಿಸಿ.`,
+      `ದಾನ ಮತ್ತು ಸೇವೆ: ಗುರುವಾರದಂದು ಕಡಲೆ ಬೇಳೆ ಅಥವಾ ಅನ್ನದಾನ ಮಾಡಿ.`,
+      `ಗ್ರಹ ಶಾಂತಿ: ಶನಿವಾರದಂದು ಸಾತ್ವಿಕ ಆಹಾರ ಸೇವಿಸಿ ನವಗ್ರಹ ಪ್ರದಕ್ಷಿಣೆ ಹಾಕಿ.`,
+    ];
+  } else if (lang === 'Malayalam') {
+    title = `${params.astrologerName} — വൈദിക ജ്യോತಿഷ കൺസൾട്ടേഷൻ സംഗ്രഹം`;
+    subtitle = `${params.devoteeName} (${params.devoteeDob}) • ${params.serviceType === 'Voice Call' ? 'വോയ്‌സ് കോൾ' : params.serviceType === 'Video Call' ? 'വീഡിയോ കോൾ' : 'AI ചാറ്റ്'}`;
+    if (!params.chatSummary) {
+      summary = `${params.astrologerName} തയ്യാറാക്കിയ ഔദ്യോഗിക ജ്യോതിഷ കൺസൾട്ടേഷൻ സംഗ്രഹവും പരിഹാര നിർദ്ദേശങ്ങളും. ലഗ്നം (${params.devoteeLagna || 'വൃശ്ചികം'}), രാശി (${params.devoteeRashi || 'കർക്കടകം'}), നക്ഷത്രം (${params.devoteeNakshatra || 'പുണർതം'}) എന്നിവയുടെ സമ്പൂർണ്ണ വിശകലനം.`;
+    }
+    astrologicalAnalysis =
+      `വൈദിക ജ്യോതിഷ കൺസൾട്ടേഷൻ വിവരങ്ങൾ:\n\n` +
+      `• ജ്യോതിഷി: ${params.astrologerName}\n` +
+      `• കൺസൾട്ടേഷൻ രീതി: ${params.serviceType}\n` +
+      `• ദൈർഘ്യം: ${params.durationText} (${params.durationMinutes} മിനിറ്റ്)\n` +
+      `• പേര്: ${params.devoteeName}\n` +
+      `• ജനന വിവരങ്ങൾ: ${params.devoteeDob} ${params.devoteeTob ? `സമയം: ${params.devoteeTob}` : ''} (${params.devoteePob || 'ഇന്ത്യ'})\n` +
+      `• ലഗ്നം: ${params.devoteeLagna || 'വൃശ്ചികം'}\n` +
+      `• ചന്ദ്രരാശി: ${params.devoteeRashi || 'കർക്കടകം'}\n` +
+      `• നക്ഷത്രം: ${params.devoteeNakshatra || 'പുണർതം'}\n\n` +
+      `ഗ്രഹഗോചരവും ദശാഫലവും:\n` +
+      `1. ഗോചര ഫലം: വ്യാഴത്തിന്റെയും ശനിയുടെയും സഞ്ചാരം തൊഴിൽപരവും വ്യക്തിപരവുമായ തടസ്സങ്ങൾ നീക്കി ശുഭഫലം നൽകുന്നു.\n` +
+      `2. വിംശോത്തരി ദശ: മനഃസമാധാനത്തിനായി ഇഷ്ടദേവതാ ആരാധന ഉത്തമമാണ്.\n` +
+      `3. അഷ്ട പരിഹാര ദിക്ക്: വടക്കുകിഴക്ക് (ഈശാനം), കിഴക്ക് ദിക്കുകളിൽ നിത്യേന നെയ്യ് വിളക്ക് തെളിയിക്കുന്നത് ഗുണകരമാണ്.`;
+    remediesPrescribed = [
+      `നിത്യ ജപം: ദിവസവും രാവിലെ ബ്രാഹ്മമുഹൂർത്തത്തിൽ കിഴക്കോട്ട് തിരിഞ്ഞ് ഗായത്രി മന്ത്രം 108 തവണ ജപിക്കുക.`,
+      `ഇഷ്ടദേവതാ സേവ: ശിവനും മഹാലക്ഷ്മിക്കും പുണ്യജലവും പൂക്കളും സമർപ്പിക്കുക.`,
+      `വാസ്തു പരിഹാരം: വീടിന്റെ വടക്കുകിഴക്ക് മൂലയിൽ ദിവസവും ശുദ്ധമായ പശുവിൻ നെയ്യ് വിളക്ക് തെളിയിക്കുക.`,
+      `ദാനവും സേവനവും: വ്യാഴാഴ്ചകളിൽ കടലപ്പരിപ്പോ അന്നദാനമോ നൽകുക.`,
+      `ഗ്രഹശാന്തി: ശനിയാഴ്ചകളിൽ സാത്വിക ആഹാരം പാലിച്ച് നവഗ്രഹ പ്രദക്ഷിണം നടത്തുക.`,
+    ];
   }
 
   const report: KundliReportItem = {

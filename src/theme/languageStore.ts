@@ -4415,7 +4415,19 @@ export function translateStringWithDict(text: string, lang: AppLanguage): string
   if (colonMatch) {
     const prefix = colonMatch[1].trim();
     const rest = colonMatch[2];
-    const trPrefix = map[prefix] || map[prefix.toLowerCase()];
+    let trPrefix = map[prefix] || map[prefix.toLowerCase()];
+    if (!trPrefix) {
+      const lowerPrefix = prefix.toLowerCase();
+      for (const k in map) {
+        if (k.toLowerCase() === lowerPrefix) {
+          trPrefix = map[k];
+          break;
+        }
+      }
+    }
+    if (!trPrefix && trimmed.endsWith(':') === false) {
+      trPrefix = map[`${prefix}:`]?.replace(/:$/, '');
+    }
     if (trPrefix) {
       const trRest = rest ? translateStringWithDict(rest, lang) : '';
       return `${leadWs}${trPrefix}: ${trRest}${trailWs}`.trimEnd();
@@ -4423,14 +4435,14 @@ export function translateStringWithDict(text: string, lang: AppLanguage): string
   }
 
   // 5. Symbols & Emojis extraction (leading and trailing emojis/arrows/symbols)
-  const symRegex = /^([\s\uD800-\uDBFF\uDC00-\uDFFF\u2600-\u27BF✦✨⭐💫❤️💼💰🏥🌿💍🪐📜📅🕯️🙏🌟★❋🎁🕉️🌐💳👨‍🔮⚡+🔐🧭🪔🔮📞🎙️🎧⏰📍☀️⚖️📖🪙🔱🪷⚔️🐘🌸🤲🏠💎📿>➔↗›→]+)?(.*?)([\s\uD800-\uDBFF\uDC00-\uDFFF\u2600-\u27BF✦✨⭐💫❤️💼💰🏥🌿💍🪐📜📅🕯️🙏🌟★❋🎁🕉️🌐💳👨‍🔮⚡+🔐🧭🪔🔮📞🎙️🎧⏰📍☀️⚖️📖🪙🔱🪷⚔️🐘🌸🤲🏠💎📿>➔↗›→!?.:]+)?$/u;
+  const symRegex = /^([\s\uD800-\uDBFF\uDC00-\uDFFF\u2600-\u27BF✦✨⭐💫❤️💼💰🏥🌿💍🪐📜📅🕯️🙏🌟★❋🎁🕉️🌐💳👨‍🔮⚡+🔐🧭🪔🔮📞🎙️🎧⏰📍☀️⚖️📖🪙🔱🪷⚔️🐘🌸🤲🏠💎📿🔴🟢🎯👍⚠️🤖🎥📄⏱️🤝🔒🔓●▸▼▲👁️>➔↗›→←•·—✕✓]+)?(.*?)([\s\uD800-\uDBFF\uDC00-\uDFFF\u2600-\u27BF✦✨⭐💫❤️💼💰🏥🌿💍🪐📜📅🕯️🙏🌟★❋🎁🕉️🌐💳👨‍🔮⚡+🔐🧭🪔🔮📞🎙️🎧⏰📍☀️⚖️📖🪙🔱🪷⚔️🐘🌸🤲🏠💎📿🔴🟢🎯👍⚠️🤖🎥📄⏱️🤝🔒🔓●▸▼▲👁️>➔↗›→!?.:—✓✕]+)?$/u;
   const symMatch = trimmed.match(symRegex);
   if (symMatch && symMatch[2]) {
     const leadSym = symMatch[1] || '';
     const coreText = symMatch[2].trim();
     const trailSym = symMatch[3] || '';
 
-    if (coreText && (leadSym || trailSym)) {
+    if (coreText && (leadSym || trailSym) && coreText.length < trimmed.length) {
       if (map[coreText]) {
         return `${leadWs}${leadSym}${map[coreText]}${trailSym}${trailWs}`;
       }
@@ -4439,6 +4451,10 @@ export function translateStringWithDict(text: string, lang: AppLanguage): string
         if (k.toLowerCase() === lowerCore) {
           return `${leadWs}${leadSym}${map[k]}${trailSym}${trailWs}`;
         }
+      }
+      const trCore = translateStringWithDict(coreText, lang);
+      if (trCore !== coreText) {
+        return `${leadWs}${leadSym}${trCore}${trailSym}${trailWs}`;
       }
     }
   }
@@ -4559,15 +4575,215 @@ export function translateStringWithDict(text: string, lang: AppLanguage): string
     if (lang === 'Malayalam') return `${leadWs}${s} സെക്കൻഡിൽ വീണ്ടും അയയ്ക്കുക${trailWs}`;
   }
 
-  // S6. Generic "<N> <TranslatedLabel>" (e.g., "8 Remedies", "6 Free Tools", "4 Mahadasha", "50 AI Astrologers")
-  const countNounMatch = trimmed.match(/^(\d+)\+?\s+([A-Za-z][A-Za-z &-]{1,40})$/);
+  // S6. Generic "<N> <TranslatedLabel>" (e.g., "8 Vedic Remedies", "4 Mahadasha Guides (Paid PDFs)", "32+ Yrs")
+  const countNounMatch = trimmed.match(/^(\d+\+?)\s+(.+)$/);
   if (countNounMatch) {
     const cnt = countNounMatch[1];
     const noun = countNounMatch[2].trim();
-    const trNoun = map[noun] || map[noun.toLowerCase()];
-    if (trNoun) {
+    if (/^(?:yrs?|years?)$/i.test(noun)) {
+      const yrLbl: Record<string, string> = { Telugu: 'సం.', Hindi: 'वर्ष', Tamil: 'ஆண்டுகள்', Kannada: 'ವರ್ಷ', Malayalam: 'വർഷം' };
+      return `${leadWs}${cnt} ${yrLbl[lang] || noun}${trailWs}`;
+    }
+    const trNoun = translateStringWithDict(noun, lang);
+    if (trNoun !== noun) {
       return `${leadWs}${cnt} ${trNoun}${trailWs}`;
     }
+  }
+
+  // S6b. Dynamic UI templates across Services, Kundli, Horoscope, Panchang, Astrologer & Wallet screens
+  const stepOfMatch = trimmed.match(/^Step\s+(\d+)\s+of\s+(\d+)(.*)$/i);
+  if (stepOfMatch) {
+    const [, s1, s2, rest] = stepOfMatch;
+    const trRest = rest ? translateStringWithDict(rest.trim(), lang) : '';
+    const suffix = trRest ? ` • ${trRest.replace(/^[•·\s]+/, '')}` : '';
+    if (lang === 'Telugu') return `${leadWs}దశ ${s1} / ${s2}${suffix}${trailWs}`;
+    if (lang === 'Hindi') return `${leadWs}चरण ${s1} / ${s2}${suffix}${trailWs}`;
+    if (lang === 'Tamil') return `${leadWs}படி ${s1} / ${s2}${suffix}${trailWs}`;
+    if (lang === 'Kannada') return `${leadWs}ಹಂತ ${s1} / ${s2}${suffix}${trailWs}`;
+    if (lang === 'Malayalam') return `${leadWs}ഘട്ടം ${s1} / ${s2}${suffix}${trailWs}`;
+  }
+
+  const persForMatch = trimmed.match(/^Personalised for\s+(.+)$/i);
+  if (persForMatch) {
+    const nm = persForMatch[1].trim();
+    if (lang === 'Telugu') return `${leadWs}${nm} కోసం వ్యక్తిగతీకరించబడింది${trailWs}`;
+    if (lang === 'Hindi') return `${leadWs}${nm} के लिए व्यक्तिगत${trailWs}`;
+    if (lang === 'Tamil') return `${leadWs}${nm} க்கான தனிப்பயன் பலன்கள்${trailWs}`;
+    if (lang === 'Kannada') return `${leadWs}${nm} ಗಾಗಿ ವೈಯಕ್ತಿಕಗೊಳಿಸಲಾಗಿದೆ${trailWs}`;
+    if (lang === 'Malayalam') return `${leadWs}${nm} എന്നവർക്കായി തയ്യാറാക്കിയത്${trailWs}`;
+  }
+
+  const askAiCatMatch = trimmed.match(/^Ask AI Astrologer about your\s+(.+)$/i);
+  if (askAiCatMatch) {
+    const cat = translateStringWithDict(askAiCatMatch[1].trim(), lang);
+    if (lang === 'Telugu') return `${leadWs}మీ ${cat} గురించి AI జ్యోతిష్యుడిని అడగండి${trailWs}`;
+    if (lang === 'Hindi') return `${leadWs}अपने ${cat} के बारे में AI ज्योतिषी से पूछें${trailWs}`;
+    if (lang === 'Tamil') return `${leadWs}உங்கள் ${cat} பற்றி AI ஜோதிடரிடம் கேளுங்கள்${trailWs}`;
+    if (lang === 'Kannada') return `${leadWs}ನಿಮ್ಮ ${cat} ಬಗ್ಗೆ AI ಜ್ಯೋತಿಷಿಯನ್ನು ಕೇಳಿ${trailWs}`;
+    if (lang === 'Malayalam') return `${leadWs}നിങ്ങളുടെ ${cat} സംബന്ധിച്ച് AI ജ്യോതിഷിയോട് ചോദിക്കുക${trailWs}`;
+  }
+
+  const suffBalMatch = trimmed.match(/^✓?\s*Sufficient balance for\s*~?(\d+)\s+minutes of live consultation\.?$/i);
+  if (suffBalMatch) {
+    const m = suffBalMatch[1];
+    if (lang === 'Telugu') return `${leadWs}✓ ~${m} నిమిషాల లైవ్ సంప్రదింపునకు సరిపడా బ్యాలెన్స్ ఉంది.${trailWs}`;
+    if (lang === 'Hindi') return `${leadWs}✓ लगभग ${m} मिनट के लाइव परामर्श के लिए पर्याप्त बैलेंस है।${trailWs}`;
+    if (lang === 'Tamil') return `${leadWs}✓ சுமார் ${m} நிமிட நேரலை ஆலோசனைக்குப் போதுமான இருப்பு உள்ளது.${trailWs}`;
+    if (lang === 'Kannada') return `${leadWs}✓ ~${m} ನಿಮಿಷಗಳ ಲೈವ್ ಸಮಾಲೋಚನೆಗೆ ಸಾಕಷ್ಟು ಬ್ಯಾಲೆನ್ಸ್ ಇದೆ.${trailWs}`;
+    if (lang === 'Malayalam') return `${leadWs}✓ ഏകദേശം ${m} മിനിറ്റ് തത്സമയ കൺസൾട്ടേഷന് ആവശ്യമായ ബാലൻസ് ഉണ്ട്.${trailWs}`;
+  }
+
+  const min5BalMatch = trimmed.match(/^Minimum 5-minute balance\s*\(([^)]+)\)\s*required to connect\.?\s*Please add\s+([^\s]+)\s+or more\.?$/i);
+  if (min5BalMatch) {
+    const [, minReq, needed] = min5BalMatch;
+    if (lang === 'Telugu') return `${leadWs}కాల్ కోసం కనీసం 5 నిమిషాల బ్యాలెన్స్ (${minReq}) అవసరం. దయచేసి ${needed} లేదా అంతకంటే ఎక్కువ యాడ్ చేయండి.${trailWs}`;
+    if (lang === 'Hindi') return `${leadWs}जुड़ने के लिए न्यूनतम 5 मिनट का बैलेंस (${minReq}) आवश्यक है। कृपया ${needed} या अधिक जोड़ें।${trailWs}`;
+    if (lang === 'Tamil') return `${leadWs}இணைய குறைந்தது 5 நிமிட இருப்பு (${minReq}) தேவை. தயவுசெய்து ${needed} அல்லது அதற்கு மேல் சேர்க்கவும்.${trailWs}`;
+    if (lang === 'Kannada') return `${leadWs}ಸಂಪರ್ಕಿಸಲು ಕನಿಷ್ಠ 5 ನಿಮಿಷಗಳ ಬ್ಯಾಲೆನ್ಸ್ (${minReq}) ಅಗತ್ಯವಿದೆ. ದಯವಿಟ್ಟು ${needed} ಅಥವಾ ಹೆಚ್ಚು ಸೇರಿಸಿ.${trailWs}`;
+    if (lang === 'Malayalam') return `${leadWs}കണക്റ്റ് ചെയ്യാൻ കുറഞ്ഞത് 5 മിനിറ്റ് ബാലൻസ് (${minReq}) ആവശ്യമാണ്. ദയവായി ${needed} അല്ലെങ്കിൽ അതിൽ കൂടുതൽ ചേർക്കുക.${trailWs}`;
+  }
+
+  const noRevMatch = trimmed.match(/^No customer reviews submitted yet for\s+(.+?)\.?$/i);
+  if (noRevMatch) {
+    const nm = noRevMatch[1].trim();
+    if (lang === 'Telugu') return `${leadWs}${nm} కోసం ఇంకా కస్టమర్ సమీక్షలు లేవు.${trailWs}`;
+    if (lang === 'Hindi') return `${leadWs}${nm} के लिए अभी तक कोई ग्राहक समीक्षा नहीं है।${trailWs}`;
+    if (lang === 'Tamil') return `${leadWs}${nm} க்கு இன்னும் வாடிக்கையாளர் மதிப்புரைகள் இல்லை.${trailWs}`;
+    if (lang === 'Kannada') return `${leadWs}${nm} ಅವರಿಗೆ ಇನ್ನೂ ಯಾವುದೇ ಗ್ರಾಹಕ ವಿಮರ್ಶೆಗಳಿಲ್ಲ.${trailWs}`;
+    if (lang === 'Malayalam') return `${leadWs}${nm} എന്നവർക്കായി ഇതുവരെ ഉപഭോക്തൃ അഭിപ്രായങ്ങളൊന്നുമില്ല.${trailWs}`;
+  }
+
+  const startLiveWithMatch = trimmed.match(/^Start Live Consultation with\s+(.+)$/i);
+  if (startLiveWithMatch) {
+    const nm = translateStringWithDict(startLiveWithMatch[1].trim(), lang);
+    if (lang === 'Telugu') return `${leadWs}${nm} తో లైవ్ సంప్రదింపు ప్రారంభించండి${trailWs}`;
+    if (lang === 'Hindi') return `${leadWs}${nm} के साथ लाइव परामर्श शुरू करें${trailWs}`;
+    if (lang === 'Tamil') return `${leadWs}${nm} உடன் நேரலை ஆலோசனையைத் தொடங்குக${trailWs}`;
+    if (lang === 'Kannada') return `${leadWs}${nm} ಅವರೊಂದಿಗೆ ಲೈವ್ ಸಮಾಲೋಚನೆ ಪ್ರಾರಂಭಿಸಿ${trailWs}`;
+    if (lang === 'Malayalam') return `${leadWs}${nm} എന്നവരുമായി തത്സമയ കൺസൾട്ടേഷൻ ആരംഭിക്കുക${trailWs}`;
+  }
+
+  const isOfflineMatch = trimmed.match(/^(.+?)\s+is Currently Offline$/i);
+  if (isOfflineMatch) {
+    const nm = translateStringWithDict(isOfflineMatch[1].trim(), lang);
+    if (lang === 'Telugu') return `${leadWs}${nm} ప్రస్తుతం ఆఫ్‌లైన్‌లో ఉన్నారు${trailWs}`;
+    if (lang === 'Hindi') return `${leadWs}${nm} वर्तमान में ऑफ़लाइन हैं${trailWs}`;
+    if (lang === 'Tamil') return `${leadWs}${nm} தற்போது ஆஃப்லைனில் உள்ளார்${trailWs}`;
+    if (lang === 'Kannada') return `${leadWs}${nm} ಪ್ರಸ್ತುತ ಆಫ್‌ಲೈನ್‌ನಲ್ಲಿದ್ದಾರೆ${trailWs}`;
+    if (lang === 'Malayalam') return `${leadWs}${nm} ഇപ്പോൾ ഓഫ്‌ലൈനിലാണ്${trailWs}`;
+  }
+
+  const mahaQuestionMatch = trimmed.match(/^How does my\s+(.+?)\s+Mahadasha affect my career and growth this year\??$/i);
+  if (mahaQuestionMatch) {
+    const maha = translateStringWithDict(mahaQuestionMatch[1].trim(), lang);
+    if (lang === 'Telugu') return `${leadWs}నా ${maha} మహాదశ ఈ ఏడాది నా కెరీర్ & అభివృద్ధిని ఎలా ప్రభావితం చేస్తుంది?${trailWs}`;
+    if (lang === 'Hindi') return `${leadWs}मेरी ${maha} महादशा इस वर्ष मेरे करियर और विकास को कैसे प्रभावित करेगी?${trailWs}`;
+    if (lang === 'Tamil') return `${leadWs}எனது ${maha} மகாதிசை இந்த ஆண்டு என் தொழில் & வளர்ச்சியை எவ்வாறு பாதிக்கும்?${trailWs}`;
+    if (lang === 'Kannada') return `${leadWs}ನನ್ನ ${maha} ಮಹಾದಶೆ ಈ ವರ್ಷ ನನ್ನ ವೃತ್ತಿ ಮತ್ತು ಪ್ರಗತಿಯ ಮೇಲೆ ಹೇಗೆ ಪರಿಣಾಮ ಬೀರುತ್ತದೆ?${trailWs}`;
+    if (lang === 'Malayalam') return `${leadWs}എന്റെ ${maha} മഹാദശ ഈ വർഷം എന്റെ തൊഴിലിനെയും വളർച്ചയെയും എങ്ങനെ ബാധിക്കും?${trailWs}`;
+  }
+
+  const ascEndowsMatch = trimmed.match(/^([A-Za-z]+)\s+ascendant endows you with deep determination, strategic acumen, and keen intuition\. Governed by\s+([A-Za-z]+), you possess transformative resilience\.$/i);
+  if (ascEndowsMatch) {
+    const sign = translateStringWithDict(ascEndowsMatch[1].trim(), lang);
+    const lord = translateStringWithDict(ascEndowsMatch[2].trim(), lang);
+    if (lang === 'Telugu') return `${leadWs}${sign} లగ్నం మీకు దృఢ సంకల్పం, వ్యూహాత్మక దృష్టి మరియు లోతైన అంతర్దృష్టిని ఇస్తుంది. ${lord} అధిపతిగా ఉండటం వల్ల మీరు గొప్ప స్థైర్యాన్ని కలిగి ఉంటారు.${trailWs}`;
+    if (lang === 'Hindi') return `${leadWs}${sign} लग्न आपको दृढ़ निश्चय, रणनीतिक कौशल और तीव्र अंतर्ज्ञान प्रदान करता है। ${lord} के स्वामित्व से आपमें अद्भुत सहनशक्ति है।${trailWs}`;
+    if (lang === 'Tamil') return `${leadWs}${sign} லக்னம் உங்களுக்கு மன உறுதியையும் நுண்ணறிவையும் அளிக்கிறது. ${lord} ஆதிக்கத்தால் நீங்கள் சவால்களை வெல்லும் வல்லமை கொண்டவர்.${trailWs}`;
+    if (lang === 'Kannada') return `${leadWs}${sign} ಲಗ್ನವು ನಿಮಗೆ ದೃಢನಿಶ್ಚಯ, ತಂತ್ರಜ್ಞಾನ ಮತ್ತು ಚುರುಕಾದ ಅಂತಃಪ್ರಜ್ಞೆ ನೀಡುತ್ತದೆ. ${lord} ಅಧಿಪತಿಯಾಗಿರುವುದರಿಂದ ನೀವು ಸ್ಥಿರ ಶಕ್ತಿ ಹೊಂದಿದ್ದೀರಿ.${trailWs}`;
+    if (lang === 'Malayalam') return `${leadWs}${sign} ലഗ്നം നിങ്ങൾക്ക് ഉറച്ച നിശ്ചയദാർഢ്യവും ഉൾക്കാഴ്ചയും നൽകുന്നു. ${lord} അധിപനായതിനാൽ പ്രതിസന്ധികളെ അതിജീവിക്കാനുള്ള കരുത്തുണ്ട്.${trailWs}`;
+  }
+
+  const moonInSignMatch = trimmed.match(/^Your Moon in\s+([A-Za-z]+)\s+grants profound emotional sensitivity and intuitive wisdom\. The\s+(.+?)\s+nakshatra inspires continuous renewal, spiritual protection, and enduring fortune\.$/i);
+  if (moonInSignMatch) {
+    const ms = translateStringWithDict(moonInSignMatch[1].trim(), lang);
+    const nak = translateStringWithDict(moonInSignMatch[2].trim(), lang);
+    if (lang === 'Telugu') return `${leadWs}${ms} రాశిలో చంద్రుడు మీకు సున్నితమైన మనస్సు మరియు అంతర్దృష్టిని ఇస్తాడు. ${nak} నక్షత్రం నిరంతర పురోగతి, దైవ రక్షణ మరియు భాగ్యాన్ని ప్రసాదిస్తుంది.${trailWs}`;
+    if (lang === 'Hindi') return `${leadWs}${ms} राशि में चन्द्रमा आपको गहन संवेदनशीलता और अंतर्ज्ञान देता है। ${nak} नक्षत्र निरंतर प्रगति, आध्यात्मिक सुरक्षा और स्थायी सौभाग्य प्रदान करता है।${trailWs}`;
+    if (lang === 'Tamil') return `${leadWs}${ms} ராசியில் சந்திரன் ஆழ்ந்த உணர்வுகளையும் ஞானத்தையும் தருகிறது. ${nak} நட்சத்திரம் தொடர் வளர்ச்சியையும் தெய்வீகப் பாதுகாப்பையும் அருள்கிறது.${trailWs}`;
+    if (lang === 'Kannada') return `${leadWs}${ms} ರಾಶಿಯಲ್ಲಿನ ಚಂದ್ರನು ನಿಮಗೆ ಭಾವನಾತ್ಮಕ ಸಂವೇದನೆ ಮತ್ತು ಅಂತಃಪ್ರಜ್ಞೆಯನ್ನು ನೀಡುತ್ತಾನೆ. ${nak} ನಕ್ಷತ್ರವು ನಿರಂತರ ಪ್ರಗತಿ ಮತ್ತು ದೈವ ರಕ್ಷಣೆಯನ್ನು ಕರುಣಿಸುತ್ತದೆ.${trailWs}`;
+    if (lang === 'Malayalam') return `${leadWs}${ms} രാശിയിലെ ചന്ദ്രൻ ആഴത്തിലുള്ള വികാരവും ജ്ഞാനവും നൽകുന്നു. ${nak} നക്ഷത്രം നിരന്തര പുരോഗതിയും ആത്മീയ സംരക്ഷണവും ഭാഗ്യവും നൽകുന്നു.${trailWs}`;
+  }
+
+  const navDashaMatch = trimmed.match(/^You are currently navigating the\s+([A-Za-z]+)\s+Mahadasha and\s+([A-Za-z]+)\s+Antardasha\. This period emphasizes karmic expansion, professional milestones, and spiritual discipline\.$/i);
+  if (navDashaMatch) {
+    const md = translateStringWithDict(navDashaMatch[1].trim(), lang);
+    const ad = translateStringWithDict(navDashaMatch[2].trim(), lang);
+    if (lang === 'Telugu') return `${leadWs}మీరు ప్రస్తుతం ${md} మహాదశ మరియు ${ad} అంతర్దశలో ఉన్నారు. ఈ కాలం వృత్తిపరమైన విజయాలు, కర్మ విస్తరణ మరియు ఆధ్యాత్మిక క్రమశిక్షణను సూచిస్తుంది.${trailWs}`;
+    if (lang === 'Hindi') return `${leadWs}आप वर्तमान में ${md} महादशा और ${ad} अंतर्दशा से गुजर रहे हैं। यह समय व्यावसायिक सफलता, कर्म विस्तार और आध्यात्मिक अनुशासन का है।${trailWs}`;
+    if (lang === 'Tamil') return `${leadWs}நீங்கள் தற்போது ${md} மகாதிசை மற்றும் ${ad} அந்தர்திசையில் உள்ளீர்கள். இக்காலம் தொழில் வளர்ச்சி மற்றும் ஆன்மீக ஒழுக்கத்தைக் குறிக்கிறது.${trailWs}`;
+    if (lang === 'Kannada') return `${leadWs}ನೀವು ಪ್ರಸ್ತುತ ${md} ಮಹಾದಶೆ ಮತ್ತು ${ad} ಅಂತರ್ದಶೆಯಲ್ಲಿದ್ದೀರಿ. ಈ ಅವಧಿಯು ವೃತ್ತಿಪರ ಪ್ರಗತಿ ಮತ್ತು ಆಧ್ಯಾत्मಿಕ ಶಿಸ್ತನ್ನು ಸೂಚಿಸುತ್ತದೆ.${trailWs}`;
+    if (lang === 'Malayalam') return `${leadWs}നിങ്ങൾ ഇപ്പോൾ ${md} മഹാദശയും ${ad} അന്തർദശയുമാണ് കടന്നുപോകുന്നത്. ഈ കാലയളവ് തൊഴിൽ നേട്ടങ്ങളും ആത്മീയ അച്ചടക്കവും സൂചിപ്പിക്കുന്നു.${trailWs}`;
+  }
+
+  const addAmtMatch = trimmed.match(/^Add\s+(.+?)\s+to Wallet$/i);
+  if (addAmtMatch) {
+    const amt = addAmtMatch[1].trim();
+    if (lang === 'Telugu') return `${leadWs}వాలెట్‌కు ${amt} యాడ్ చేయండి${trailWs}`;
+    if (lang === 'Hindi') return `${leadWs}वॉलेट में ${amt} जोड़ें${trailWs}`;
+    if (lang === 'Tamil') return `${leadWs}வாலட்டில் ${amt} சேர்க்கவும்${trailWs}`;
+    if (lang === 'Kannada') return `${leadWs}ವಾಲೆಟ್‌ಗೆ ${amt} ಸೇರಿಸಿ${trailWs}`;
+    if (lang === 'Malayalam') return `${leadWs}വാലറ്റിലേക്ക് ${amt} ചേർക്കുക${trailWs}`;
+  }
+
+  const couponAppMatch = trimmed.match(/^Coupon\s+([A-Za-z0-9_-]+)\s+applied!\s+(.+?)\s+extra bonus on next recharge$/i);
+  if (couponAppMatch) {
+    const [, cd, bn] = couponAppMatch;
+    if (lang === 'Telugu') return `${leadWs}కూపన్ ${cd} వర్తించబడింది! తదుపరి రీఛార్జ్ పై ${bn} అదనపు బోనస్${trailWs}`;
+    if (lang === 'Hindi') return `${leadWs}कूपन ${cd} लागू हुआ! अगले रिचार्ज पर ${bn} अतिरिक्त बोनस${trailWs}`;
+    if (lang === 'Tamil') return `${leadWs}கூப்பன் ${cd} பயன்படுத்தப்பட்டது! அடுத்த ரீசார்ஜில் ${bn} கூடுதல் போனஸ்${trailWs}`;
+    if (lang === 'Kannada') return `${leadWs}ಕೂಪನ್ ${cd} ಅನ್ವಯಿಸಲಾಗಿದೆ! ಮುಂದಿನ ರೀಚಾರ್ಜ್‌ನಲ್ಲಿ ${bn} ಹೆಚ್ಚುವರಿ ಬೋನಸ್${trailWs}`;
+    if (lang === 'Malayalam') return `${leadWs}കൂപ്പൺ ${cd} പ്രയോഗിച്ചു! അടുത്ത റീചാർജിൽ ${bn} അധിക ബോണസ്${trailWs}`;
+  }
+
+  const probConcMatch = trimmed.match(/^Your\s+(\d+)-month supervised probation period has concluded\. Request Full-Time Approval from the Verification Committee to unlock live consultations\.$/i);
+  if (probConcMatch) {
+    const m = probConcMatch[1];
+    if (lang === 'Telugu') return `${leadWs}మీ ${m}-నెలల ప్రొబేషన్ కాలం ముగిసింది. లైవ్ కాల్స్ కొనసాగించడానికి పూర్తి-కాల ఆమోదం కోసం అభ్యర్థించండి.${trailWs}`;
+    if (lang === 'Hindi') return `${leadWs}आपकी ${m}-माह की परिवीक्षा अवधि पूरी हो गई है। लाइव परामर्श हेतु पूर्णकालिक स्वीकृति के लिए अनुरोध करें।${trailWs}`;
+    if (lang === 'Tamil') return `${leadWs}உங்கள் ${m}-மாத தகுதிகாண் காலம் முடிந்தது. நேரலை அழைப்புகளைத் தொடர முழுநேர ஒப்புதலைக் கோருங்கள்.${trailWs}`;
+    if (lang === 'Kannada') return `${leadWs}ನಿಮ್ಮ ${m}-ತಿಂಗಳ ಪ್ರೊಬೇಷನ್ ಅವಧಿ ಮುಗಿದಿದೆ. ಲೈವ್ ಕರೆಗಳಿಗಾಗಿ ಪೂರ್ಣಾವಧಿ ಅನುಮೋದನೆಗೆ ವಿನಂತಿಸಿ.${trailWs}`;
+    if (lang === 'Malayalam') return `${leadWs}നിങ്ങളുടെ ${m}-മാസത്തെ പ്രൊബേഷൻ കാലയളവ് അവസാനിച്ചു. തത്സമയ കോളുകൾക്കായി പൂർണ്ണസമയ അംഗീകാരത്തിന് അഭ്യർത്ഥിക്കുക.${trailWs}`;
+  }
+
+  const houseCodeMatch = trimmed.match(/^H(\d{1,2})$/i);
+  if (houseCodeMatch) {
+    const hn = houseCodeMatch[1];
+    if (lang === 'Telugu') return `${leadWs}భా${hn}${trailWs}`;
+    if (lang === 'Hindi') return `${leadWs}भा${hn}${trailWs}`;
+    if (lang === 'Tamil') return `${leadWs}வீ${hn}${trailWs}`;
+    if (lang === 'Kannada') return `${leadWs}ಭಾ${hn}${trailWs}`;
+    if (lang === 'Malayalam') return `${leadWs}ഭാ${hn}${trailWs}`;
+  }
+
+  const askAstroPhMatch = trimmed.match(/^Ask\s+(.+?)\.\.\.$/);
+  if (askAstroPhMatch) {
+    const who = translateStringWithDict(askAstroPhMatch[1].trim(), lang);
+    if (lang === 'Telugu') return `${leadWs}${who} ని అడగండి...${trailWs}`;
+    if (lang === 'Hindi') return `${leadWs}${who} से पूछें...${trailWs}`;
+    if (lang === 'Tamil') return `${leadWs}${who}-இடம் கேளுங்கள்...${trailWs}`;
+    if (lang === 'Kannada') return `${leadWs}${who} ಅವರನ್ನು ಕೇಳಿ...${trailWs}`;
+    if (lang === 'Malayalam') return `${leadWs}${who}-യോട് ചോദിക്കുക...${trailWs}`;
+  }
+
+  const monRangeMatch = trimmed.match(/^(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\s+(\d{1,2})\s*[–-]\s*(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\s+(\d{1,2})$/);
+  if (monRangeMatch) {
+    const [, m1, d1, m2, d2] = monRangeMatch;
+    const trM: Record<string, Record<string, string>> = {
+      Jan: { Telugu: 'జన', Hindi: 'जन', Tamil: 'ஜன', Kannada: 'ಜನ', Malayalam: 'ജനു' },
+      Feb: { Telugu: 'ఫిబ్ర', Hindi: 'फर', Tamil: 'பிப்', Kannada: 'ಫೆಬ್ರ', Malayalam: 'ഫെബ്രു' },
+      Mar: { Telugu: 'మార్చి', Hindi: 'मार्च', Tamil: 'மார்ச்', Kannada: 'ಮಾರ್ಚ್', Malayalam: 'മാർച്ച്' },
+      Apr: { Telugu: 'ఏప్రి', Hindi: 'अप्रै', Tamil: 'ஏப்', Kannada: 'ಏಪ್ರಿ', Malayalam: 'ഏപ്രി' },
+      May: { Telugu: 'మే', Hindi: 'मई', Tamil: 'மே', Kannada: 'ಮೇ', Malayalam: 'മേയ്' },
+      Jun: { Telugu: 'జూన్', Hindi: 'जून', Tamil: 'ஜூன்', Kannada: 'ಜೂನ್', Malayalam: 'ജൂൺ' },
+      Jul: { Telugu: 'జులై', Hindi: 'जुला', Tamil: 'ஜூலை', Kannada: 'ಜುಲೈ', Malayalam: 'ജൂലൈ' },
+      Aug: { Telugu: 'ఆగ', Hindi: 'अग', Tamil: 'ஆக', Kannada: 'ಆಗ', Malayalam: 'ഓഗ' },
+      Sep: { Telugu: 'సెప్టెం', Hindi: 'सितं', Tamil: 'செப்', Kannada: 'ಸೆಪ್ಟೆಂ', Malayalam: 'സെപ്റ്റം' },
+      Oct: { Telugu: 'అక్టో', Hindi: 'अक्टू', Tamil: 'அக்', Kannada: 'ಅಕ್ಟೋ', Malayalam: 'ഒക്ടോ' },
+      Nov: { Telugu: 'నవం', Hindi: 'नवं', Tamil: 'நவ', Kannada: 'ನವೆಂ', Malayalam: 'നവം' },
+      Dec: { Telugu: 'డిసెం', Hindi: 'दिसं', Tamil: 'டிச', Kannada: 'ಡಿಸೆಂ', Malayalam: 'ഡിസം' },
+    };
+    return `${leadWs}${trM[m1]?.[lang] || m1} ${d1} – ${trM[m2]?.[lang] || m2} ${d2}${trailWs}`;
   }
 
   // S7. "Outlook for 2026" / "Ask About My Career" / "Ask Acharya Parihar About ..."
@@ -5017,11 +5233,22 @@ export function translateStringWithDict(text: string, lang: AppLanguage): string
     const trSign = translateStringWithDict(parenNumMatch[1].trim(), lang);
     return `${leadWs}${trSign} (${parenNumMatch[2]})${trailWs}`;
   }
-  const parenVedicMatch = trimmed.match(/^([A-Za-z]+)\s*\(([A-Za-z]+)\)$/);
+  const parenVedicMatch = trimmed.match(/^(.+?)\s*\(([^()]+)\)$/);
   if (parenVedicMatch) {
-    const trMain = translateStringWithDict(parenVedicMatch[1].trim(), lang);
-    if (trMain !== parenVedicMatch[1].trim()) {
-      return `${leadWs}${trMain}${trailWs}`;
+    const mainRaw = parenVedicMatch[1].trim();
+    const subRaw = parenVedicMatch[2].trim();
+    const trMain = translateStringWithDict(mainRaw, lang);
+    const trSub = translateStringWithDict(subRaw, lang);
+    const hasDevanagariSub = /[\u0900-\u097F]/.test(subRaw);
+    const hasDevanagariMain = /[\u0900-\u097F]/.test(mainRaw);
+    if (trMain !== mainRaw) {
+      if (lang !== 'Hindi' && hasDevanagariSub && trSub === subRaw) {
+        return `${leadWs}${trMain}${trailWs}`;
+      }
+      return `${leadWs}${trSub !== subRaw ? `${trMain} (${trSub})` : trMain}${trailWs}`;
+    }
+    if (trSub !== subRaw && (hasDevanagariMain || lang !== 'Hindi')) {
+      return `${leadWs}${trSub}${trailWs}`;
     }
   }
 
@@ -5077,7 +5304,19 @@ export function translateStringWithDict(text: string, lang: AppLanguage): string
     }
   }
 
-  // 8. Multi-sentence fallback (translates compound paragraphs sentence-by-sentence cleanly)
+  // 8. Multi-line & Multi-sentence fallback (translates line-by-line & sentence-by-sentence cleanly)
+  if (trimmed.includes('\n')) {
+    const lines = trimmed.split('\n');
+    let anyLineChanged = false;
+    const trLines = lines.map((line) => {
+      if (!line.trim()) return line;
+      const trLine = translateStringWithDict(line, lang);
+      if (trLine !== line) anyLineChanged = true;
+      return trLine;
+    });
+    if (anyLineChanged) return `${leadWs}${trLines.join('\n')}${trailWs}`;
+  }
+
   if (trimmed.includes('. ') || trimmed.includes('? ') || trimmed.includes('! ')) {
     const sentences = trimmed.split(/(?<=[.!?])\s+/);
     if (sentences.length > 1 && sentences.every((s) => s.length < trimmed.length)) {

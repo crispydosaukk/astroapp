@@ -3424,7 +3424,7 @@ export default function AstrologerApplyScreen() {
                   : [
                       'Your credentials, identity documents (Aadhaar & PAN), and certificates have been submitted directly to the Admin Panel.',
                       'The administrator will review your application and documents, then accept or decline your onboarding request.',
-                      `Once accepted, your account is onboarded (offline by default). You can then sign in directly with ${phoneCode} ${phone}, update your profile, and toggle online in your dashboard.`,
+                      `Once accepted, your account is active and Online by default on the App & Website. You can sign in directly with ${phoneCode} ${phone}, update your profile, and manage availability in your dashboard.`,
                     ]
                 ).map((txt, idx) => (
                   <View

@@ -273,10 +273,10 @@ export default function ConsultationHistoryScreen() {
       const allReports = await getUserReports(authUser?.uid || authUser?.phone);
       const match = allReports.find(
         (r) =>
-          r.id === c.reportId ||
+          (c.reportId && r.id === c.reportId) ||
           r.id === `rep_consult_${c.id}` ||
-          (r.details?.sessionId && r.details.sessionId === c.id) ||
-          r.title.toLowerCase().includes(c.astrologer.toLowerCase())
+          (r.details?.consultationId && r.details.consultationId === c.id) ||
+          (r.details?.sessionId && r.details.sessionId === c.id)
       );
       if (match) {
         setViewingReport(match);
