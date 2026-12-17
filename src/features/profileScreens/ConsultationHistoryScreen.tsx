@@ -9,12 +9,13 @@
  * - Adapts seamlessly to Light Vedic & Dark Cosmic themes
  */
 import React, { useEffect, useState } from 'react';
-import { ActivityIndicator, Modal, Pressable, RefreshControl, ScrollView, View } from 'react-native';
+import { ActivityIndicator, Pressable, RefreshControl, ScrollView, View } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AppBar } from '@/components/AppBar';
 import { AppIcon } from '@/components/AppIcon';
 import { LinearProgress } from '@/components/common';
+import { PortalOverlay } from '@/components/overlays';
 import { TabBar, TabPager } from '@/components/Tabs';
 import { Text } from '@/components/Text';
 import { useAuthStore } from '@/features/auth/authStore';
@@ -631,7 +632,7 @@ export default function ConsultationHistoryScreen() {
                       }}
                     >
                       <AppIcon name="description" color={colors.goldAccent} size={14} style={{ marginRight: 5 }} />
-                      <Text numberOfLines={1} style={{ color: colors.goldAccent, fontSize: 12, fontWeight: '800' }}>
+                      <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.85} style={{ flexShrink: 1, color: colors.goldAccent, fontSize: 12, fontWeight: '800', textAlign: 'center' }}>
                         {cms.viewReportBtn}
                       </Text>
                     </Pressable>
@@ -649,7 +650,7 @@ export default function ConsultationHistoryScreen() {
                         justifyContent: 'center',
                       }}
                     >
-                      <Text numberOfLines={1} style={{ color: '#0A0E1A', fontSize: 12, fontWeight: '800' }}>
+                      <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.85} style={{ flexShrink: 1, color: '#0A0E1A', fontSize: 12, fontWeight: '800', textAlign: 'center' }}>
                         {c.source === 'ai' ? cms.consultAiBtn : cms.bookAgainBtn}
                       </Text>
                     </Pressable>
@@ -686,7 +687,7 @@ export default function ConsultationHistoryScreen() {
       </TabPager>
 
       {/* Consultation Summary Report Detail Modal */}
-      <Modal visible={Boolean(viewingReport)} animationType="slide" onRequestClose={() => setViewingReport(null)}>
+      <PortalOverlay visible={Boolean(viewingReport)} onRequestClose={() => setViewingReport(null)}>
         <View style={{ flex: 1, backgroundColor: colors.background }}>
           <AppBar
             title={cms.reportModal.title}
@@ -838,7 +839,7 @@ export default function ConsultationHistoryScreen() {
             </ScrollView>
           )}
         </View>
-      </Modal>
+      </PortalOverlay>
     </View>
   );
 }

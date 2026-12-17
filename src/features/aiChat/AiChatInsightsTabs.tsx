@@ -215,7 +215,7 @@ export function AiChatProfileView({
               </View>
               <View style={{ paddingHorizontal: 10, paddingVertical: 4, borderRadius: 99, backgroundColor: 'rgba(255,255,255,0.2)' }}>
                 <Text style={{ fontSize: 10.5, fontWeight: '800', color: '#FFFFFF' }}>
-                  {`Lagna: ${profile.personality.ascendant}`}
+                  {'Lagna'}{': '}{profile.personality.ascendant}
                 </Text>
               </View>
             </View>
@@ -272,7 +272,7 @@ export function AiChatProfileView({
               </View>
               <View style={{ paddingHorizontal: 8, paddingVertical: 3, borderRadius: 6, backgroundColor: '#F8F3EA' }}>
                 <Text style={{ fontSize: 10.5, fontWeight: '700', color: '#713B32' }}>
-                  {`Lord: ${profile.career.tenthHouseLord}`}
+                  {'Lord'}{': '}{profile.career.tenthHouseLord}
                 </Text>
               </View>
             </View>
@@ -401,7 +401,7 @@ export function AiChatProfileView({
               </View>
             </View>
             <Text style={{ fontSize: 10.5, color: '#6B5E55' }}>
-              {`Active Window: ${profile.activeDasha.currentPeriod}`}
+              {'Active Window'}{': '}{profile.activeDasha.currentPeriod}
             </Text>
           </View>
         </View>
@@ -561,10 +561,10 @@ export function AiChatCompareView({
                 <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingBottom: 10, borderBottomWidth: 1, borderBottomColor: '#E5D9C8', gap: 8 }}>
                   <View style={{ flex: 1 }}>
                     <Text style={{ fontWeight: '800', fontSize: 15, color: '#713B32' }}>
-                      {`Outlook for ${curr.year}`}
+                      {'Outlook for'}{' '}{String(curr.year)}
                     </Text>
                     <Text style={{ fontSize: 11, color: '#6B5E55', marginTop: 2 }}>
-                      {`Dasha: ${curr.dashaCycle}`}
+                      {'Dasha'}{': '}{curr.dashaCycle}
                     </Text>
                   </View>
                   <View style={{ paddingHorizontal: 10, paddingVertical: 4, borderRadius: 99, backgroundColor: '#ECFDF5', borderWidth: 1, borderColor: '#A7F3D0' }}>
@@ -598,11 +598,11 @@ export function AiChatCompareView({
                 {/* Astrological Reason & Focal Action */}
                 <View style={{ paddingTop: 10, borderTopWidth: 1, borderTopColor: '#E5D9C8', gap: 5 }}>
                   <Text style={{ fontSize: 11, color: '#6B5E55', lineHeight: 16 }}>
-                    <Text style={{ fontWeight: '800', color: '#713B32' }}>Astrological Reason: </Text>
+                    <Text style={{ fontWeight: '800', color: '#713B32' }}>{'Astrological Reason'}{': '}</Text>
                     {curr.whyThisYear}
                   </Text>
                   <Text style={{ fontSize: 11, color: '#6B5E55', lineHeight: 16 }}>
-                    <Text style={{ fontWeight: '800', color: '#C9952B' }}>Focal Action: </Text>
+                    <Text style={{ fontWeight: '800', color: '#C9952B' }}>{'Focal Action'}{': '}</Text>
                     {curr.focalRecommendation}
                   </Text>
                 </View>
@@ -614,7 +614,7 @@ export function AiChatCompareView({
                 >
                   <BotTabIcon color="#FFFFFF" size={14} />
                   <Text style={{ color: '#FFFFFF', fontWeight: '800', fontSize: 12.5 }}>
-                    {`Ask Acharya Parihar About ${curr.year}`}
+                    {'Ask Acharya Parihar About'}{' '}{String(curr.year)}
                   </Text>
                 </Pressable>
               </View>
@@ -628,7 +628,7 @@ export function AiChatCompareView({
             Multi-Year Outlook Ready
           </Text>
           <Text style={{ fontSize: 12, color: '#6B5E55', textAlign: 'center', lineHeight: 18 }}>
-            {`Ask any question in chat with your birth details to generate the complete ${startYr}–${startYr + 3} comparison matrix!`}
+            {'Ask any question in chat with your birth details to generate the complete multi-year comparison matrix!'}{` (${startYr}–${startYr + 3})`}
           </Text>
           <Pressable
             onPress={onGoToChat}
@@ -756,7 +756,7 @@ export function AiChatTimelineView({
                       </Text>
                     </View>
                     <Text style={{ fontSize: 10.5, fontWeight: '800', color: '#713B32' }}>
-                      {`Lord: ${m.lord}`}
+                      {'Lord'}{': '}{m.lord}
                     </Text>
                   </View>
 
@@ -766,7 +766,7 @@ export function AiChatTimelineView({
 
                   <View style={{ padding: 9, borderRadius: 10, backgroundColor: '#F8F3EA', borderWidth: 1, borderColor: 'rgba(229,217,200,0.65)' }}>
                     <Text style={{ fontSize: 10.5, color: '#6B5E55', lineHeight: 15 }}>
-                      <Text style={{ fontWeight: '800', color: '#713B32' }}>Recommended Upaya: </Text>
+                      <Text style={{ fontWeight: '800', color: '#713B32' }}>{'Recommended Upaya'}{': '}</Text>
                       {m.recommendedAction}
                     </Text>
                   </View>

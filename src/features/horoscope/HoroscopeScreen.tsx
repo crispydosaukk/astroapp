@@ -254,7 +254,8 @@ export default function HoroscopeScreen() {
                   onPress={() => changeZodiac(z.sign)}
                   duration={200}
                   style={{
-                    width: 64,
+                    minWidth: 74,
+                    paddingHorizontal: 8,
                     height: 80,
                     borderRadius: 16,
                     alignItems: 'center',
@@ -269,7 +270,7 @@ export default function HoroscopeScreen() {
                   }}
                 >
                   <Text style={{ fontSize: 22, color: sel ? '#FFFFFF' : (colors.isLight ? '#7C5205' : '#A0A8C0') }}>{z.symbol}</Text>
-                  <Text numberOfLines={1} style={{ marginTop: 4, color: sel ? '#FFFFFF' : (colors.isLight ? '#5A6A85' : '#6B7A99'), fontSize: 9, fontWeight: '700' }}>{z.sign}</Text>
+                  <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.85} style={{ marginTop: 4, color: sel ? '#FFFFFF' : (colors.isLight ? '#5A6A85' : '#6B7A99'), fontSize: 10, fontWeight: '700', textAlign: 'center' }}>{z.sign}</Text>
                 </AnimatedPressable>
               );
             })}
@@ -302,12 +303,13 @@ export default function HoroscopeScreen() {
                 duration={200}
                 style={{
                   paddingVertical: 10,
+                  paddingHorizontal: 4,
                   borderRadius: 12,
                   alignItems: 'center',
                   backgroundColor: b.active ? '#713B32' : 'transparent',
                 }}
               >
-                <AnimatedText style={{ color: b.active ? '#FFFFFF' : (colors.isLight ? '#5A6A85' : '#6B7A99'), fontSize: 13, fontWeight: b.active ? '700' : '600' }}>{b.label}</AnimatedText>
+                <AnimatedText style={{ color: b.active ? '#FFFFFF' : (colors.isLight ? '#5A6A85' : '#6B7A99'), fontSize: 13, fontWeight: b.active ? '700' : '600', textAlign: 'center' }}>{b.label}</AnimatedText>
               </AnimatedPressable>
             )).map((el, i) => <View key={i} style={{ flex: 1 }}>{el}</View>)}
           </View>

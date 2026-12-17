@@ -8,7 +8,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { LinearGradient } from 'expo-linear-gradient';
 import React, { useEffect, useState } from 'react';
-import { Keyboard, LayoutAnimation, Platform, Pressable, ScrollView, useWindowDimensions, View } from 'react-native';
+import { Keyboard, KeyboardAvoidingView, LayoutAnimation, Platform, Pressable, ScrollView, useWindowDimensions, View } from 'react-native';
 import Animated, { Easing, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AnimatedBox, AnimatedPressable, switcherEntering } from '@/components/AnimatedBox';
@@ -518,6 +518,7 @@ export default function BirthProfileSetupScreen() {
         </View>
       </View>
 
+      <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
       <View style={{ flex: 1, paddingTop: 10 }}>
         <Animated.View key={`step${currentStep}`} style={{ flex: 1 }} entering={switcherEntering(width * 0.05, 350)}>
           {currentStep === 0 ? (
@@ -560,6 +561,7 @@ export default function BirthProfileSetupScreen() {
           fontWeight="700"
         />
       </View>
+      </KeyboardAvoidingView>
     </View>
   );
 }

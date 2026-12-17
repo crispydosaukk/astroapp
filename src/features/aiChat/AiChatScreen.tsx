@@ -8,10 +8,10 @@ import {
   FlatList,
   Keyboard,
   KeyboardAvoidingView,
-  Modal,
   Platform,
   Pressable,
   ScrollView,
+  StyleSheet,
   useWindowDimensions,
   View,
 } from 'react-native';
@@ -34,7 +34,7 @@ import {
   rechargeWallet,
   subscribeWallet,
 } from '@/services/walletService';
-import { showConfirmDialog, showSnackBar } from '@/components/overlays';
+import { PortalOverlay, showConfirmDialog, showSnackBar } from '@/components/overlays';
 import { withAlpha } from '@/theme/colors';
 import {
   sendLiveAIChatMessage,
@@ -2929,8 +2929,9 @@ export default function AiChatScreen() {
       </KeyboardAvoidingView>
 
       {/* 1. Language Selection Modal */}
-      <Modal visible={showLanguageModal} transparent animationType="fade" onRequestClose={() => setShowLanguageModal(false)}>
-        <Pressable onPress={() => setShowLanguageModal(false)} style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.65)', justifyContent: 'center', padding: 24 }}>
+      <PortalOverlay visible={showLanguageModal} onRequestClose={() => setShowLanguageModal(false)}>
+        <View style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.65)', justifyContent: 'center', padding: 24 }}>
+          <Pressable style={StyleSheet.absoluteFill} onPress={() => setShowLanguageModal(false)} />
           <View style={{ backgroundColor: colors.isLight ? '#FFFFFF' : '#0D1B2A', borderRadius: 24, padding: 22, borderWidth: 1.5, borderColor: '#C9A84C' }}>
             <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 14 }}>
               <Text style={{ color: colors.isLight ? '#1F1535' : '#FFFFFF', fontSize: 18, fontWeight: '800' }}>🌐 {cms.uiLabels?.selectLanguageTitle || 'Select Astrology Language'}</Text>
@@ -2971,12 +2972,13 @@ export default function AiChatScreen() {
               );
             })}
           </View>
-        </Pressable>
-      </Modal>
+        </View>
+      </PortalOverlay>
 
       {/* 2. Model & Astrologer Persona Selection Modal */}
-      <Modal visible={showModelModal} transparent animationType="fade" onRequestClose={() => setShowModelModal(false)}>
-        <Pressable onPress={() => setShowModelModal(false)} style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.65)', justifyContent: 'center', padding: 20 }}>
+      <PortalOverlay visible={showModelModal} onRequestClose={() => setShowModelModal(false)}>
+        <View style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.65)', justifyContent: 'center', padding: 20 }}>
+          <Pressable style={StyleSheet.absoluteFill} onPress={() => setShowModelModal(false)} />
           <View style={{ backgroundColor: colors.isLight ? '#FFFFFF' : '#0D1B2A', borderRadius: 24, padding: 20, borderWidth: 1.5, borderColor: '#C9A84C', maxHeight: '85%' }}>
             <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 }}>
               <Text style={{ color: colors.isLight ? '#1F1535' : '#FFFFFF', fontSize: 18, fontWeight: '800' }}>🔮 {cms.uiLabels?.selectModelTitle || 'Vedic Engine & Astrologer'}</Text>
@@ -3052,22 +3054,19 @@ export default function AiChatScreen() {
               })}
             </ScrollView>
           </View>
-        </Pressable>
-      </Modal>
+        </View>
+      </PortalOverlay>
 
       {/* 3. Recharge Wallet Modal (Matching Website & App Wallet module) */}
-      <Modal
+      <PortalOverlay
         visible={showRechargeModal}
-        transparent
-        animationType="slide"
         onRequestClose={() => setShowRechargeModal(false)}
       >
-        <Pressable
-          onPress={() => setShowRechargeModal(false)}
+        <View
           style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.65)', justifyContent: 'flex-end' }}
         >
-          <Pressable
-            onPress={(e) => e.stopPropagation()}
+          <Pressable style={StyleSheet.absoluteFill} onPress={() => setShowRechargeModal(false)} />
+          <View
             style={{
               backgroundColor: colors.isLight ? '#FFFFFF' : '#0D1B2A',
               borderTopLeftRadius: 24,
@@ -3278,15 +3277,15 @@ export default function AiChatScreen() {
                 </Text>
               </Pressable>
             </ScrollView>
-          </Pressable>
-        </Pressable>
-      </Modal>
+          </View>
+        </View>
+      </PortalOverlay>
 
       {/* 4. Auth Required Modal */}
-      <Modal visible={showAuthModal} transparent animationType="fade" onRequestClose={() => setShowAuthModal(false)}>
-        <Pressable onPress={() => setShowAuthModal(false)} style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.68)', justifyContent: 'center', padding: 24 }}>
-          <Pressable
-            onPress={(e) => e.stopPropagation()}
+      <PortalOverlay visible={showAuthModal} onRequestClose={() => setShowAuthModal(false)}>
+        <View style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.68)', justifyContent: 'center', padding: 24 }}>
+          <Pressable style={StyleSheet.absoluteFill} onPress={() => setShowAuthModal(false)} />
+          <View
             style={{
               backgroundColor: colors.isLight ? '#FFFFFF' : '#0D1B2A',
               borderRadius: 24,
@@ -3370,9 +3369,9 @@ export default function AiChatScreen() {
                 {cms.uiLabels?.cancelLabel || 'Maybe Later'}
               </Text>
             </Pressable>
-          </Pressable>
-        </Pressable>
-      </Modal>
+          </View>
+        </View>
+      </PortalOverlay>
     </View>
   );
 }

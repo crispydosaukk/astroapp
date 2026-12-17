@@ -42,7 +42,7 @@ import { useThemeColors } from '@/theme/themeStore';
 
 const STORAGE_REMEDY_PAYLOAD_CACHE = 'astroparihar_dynamic_remedies_payload';
 
-function Chip({ label, color }: { label: string; color?: string }) {
+function Chip({ label, color }: { label: React.ReactNode; color?: string }) {
   const colors = useThemeColors();
   const baseColor = color || colors.goldAccent;
   return (
@@ -270,20 +270,20 @@ function SpecificContent({
 
                   {m.meaning ? (
                     <Text style={{ marginTop: 8, color: colors.textMuted, fontSize: 11.5, lineHeight: 17 }}>
-                      {`Meaning: ${m.meaning}`}
+                      {'Meaning'}{': '}{m.meaning}
                     </Text>
                   ) : null}
 
                   <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 10 }}>
-                    {m.japaCount && <Chip label={`📿 ${m.japaCount}`} />}
-                    {m.bestTime && <Chip label={`⏰ ${m.bestTime}`} />}
-                    {m.mala && <Chip label={`✨ ${m.mala}`} />}
+                    {m.japaCount && <Chip label={<>{'📿 '}{m.japaCount}</>} />}
+                    {m.bestTime && <Chip label={<>{'⏰ '}{m.bestTime}</>} />}
+                    {m.mala && <Chip label={<>{'✨ '}{m.mala}</>} />}
                   </View>
 
                   {m.benefits ? (
                     <View style={{ marginTop: 8, paddingTop: 8, borderTopWidth: 1, borderTopColor: colors.cardBorder }}>
                       <Text style={{ color: colors.goldAccent, fontSize: 11, fontWeight: '700' }}>
-                        {`Benefits: ${m.benefits}`}
+                        {'Benefits'}{': '}{m.benefits}
                       </Text>
                     </View>
                   ) : null}
@@ -300,7 +300,7 @@ function SpecificContent({
                   {m.planet}
                 </Text>
                 <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
-                  <Chip label={`${m.count} times`} />
+                  <Chip label={<>{String(m.count)}{' '}{'times'}</>} />
                   <Chip label={m.time} />
                 </View>
               </View>
@@ -383,11 +383,11 @@ function SpecificContent({
               <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 4 }}>
                 <AppIcon name="auto_awesome" size={15} color={colors.goldAccent} style={{ marginRight: 6 }} />
                 <Text style={{ color: colors.textPrimary, fontSize: 13.5, fontWeight: '800', flex: 1 }}>
-                  {`Tailored for ${chartMeta.name || 'Your Chart'}`}
+                  {'Tailored for'}{' '}{chartMeta.name || 'Your Chart'}
                 </Text>
               </View>
               <Text style={{ color: colors.textSecondary, fontSize: 12, lineHeight: 18 }}>
-                {`${chartMeta.lagna} Lagna · ${chartMeta.moonSign} Rashi (${chartMeta.nakshatra}) · ${chartMeta.dasha}${chartMeta.sadeSatiActive ? ' · Shani Sade Sati Active' : ''}`}
+                {chartMeta.lagna}{' '}{'Lagna'}{' · '}{chartMeta.moonSign}{' '}{'Rashi'}{' ('}{chartMeta.nakshatra}{') · '}{chartMeta.dasha}{chartMeta.sadeSatiActive ? <>{' · '}{'Shani Sade Sati Active'}</> : null}
               </Text>
             </Card>
           ) : null}
@@ -404,7 +404,7 @@ function SpecificContent({
                   {h.isPrescribed ? (
                     <View style={{ flexDirection: 'row', flexWrap: 'wrap', marginBottom: 6 }}>
                       <Chip
-                        label={h.prescriptionTier === 'primary' ? '✨ Primary Chart Prescription' : '⭐ Supporting Planetary Homam'}
+                        label={h.prescriptionTier === 'primary' ? <>{'✨ '}{'Primary Chart Prescription'}</> : <>{'⭐ '}{'Supporting Planetary Homam'}</>}
                         color={colors.goldAccent}
                       />
                     </View>
@@ -488,14 +488,14 @@ function SpecificContent({
 
                   {h.materials ? (
                     <Text style={{ marginTop: 8, color: colors.textMuted, fontSize: 11, lineHeight: 16 }}>
-                      {`Materials: ${h.materials}`}
+                      {'Materials'}{': '}{h.materials}
                     </Text>
                   ) : null}
 
                   {h.benefits ? (
                     <View style={{ marginTop: 8, paddingTop: 8, borderTopWidth: 1, borderTopColor: colors.cardBorder }}>
                       <Text style={{ color: colors.goldAccent, fontSize: 11, fontWeight: '700', lineHeight: 16 }}>
-                        {`Benefits: ${h.benefits}`}
+                        {'Benefits'}{': '}{h.benefits}
                       </Text>
                     </View>
                   ) : null}
@@ -635,10 +635,10 @@ function SpecificContent({
               </View>
               <View style={{ flex: 1, minWidth: 0, marginLeft: 12, marginRight: 8 }}>
                 <Text style={{ color: colors.textPrimary, fontSize: 14, fontWeight: '700' }}>
-                  {`${g.gem} (${g.planet})`}
+                  {g.gem}{' ('}{g.planet}{')'}
                 </Text>
                 <Text style={{ color: colors.textSecondary, fontSize: 12, marginTop: 2 }}>
-                  {`Metal: ${g.metal} • Finger: ${g.finger}`}
+                  {'Metal'}{': '}{g.metal}{' • '}{'Finger'}{': '}{g.finger}
                 </Text>
               </View>
               <View style={{ flexShrink: 1, maxWidth: '38%' }}>
@@ -727,7 +727,7 @@ function SpecificContent({
                       </Text>
                       {elementLabel || planetLabel ? (
                         <Text style={{ color: colors.textMuted, fontSize: 11 }}>
-                          {`${elementLabel}${planetLabel ? ` • Graha: ${planetLabel}` : ''}`}
+                          {elementLabel}{planetLabel ? <>{' • '}{'Graha'}{': '}{planetLabel}</> : null}
                         </Text>
                       ) : null}
                     </View>
@@ -748,7 +748,7 @@ function SpecificContent({
 
                 {purposeLabel ? (
                   <Text style={{ marginTop: 6, color: colors.textSecondary, fontSize: 11.5 }}>
-                    {`Purpose: ${purposeLabel}`}
+                    {'Purpose'}{': '}{purposeLabel}
                   </Text>
                 ) : null}
               </Card>
@@ -775,10 +775,10 @@ function SpecificContent({
                 <Chip label={c.day} />
               </View>
               <Text style={{ marginTop: 6, color: colors.textSecondary, fontSize: 12.5 }}>
-                {`Donate: ${c.donation}`}
+                {'Donate'}{': '}{c.donation}
               </Text>
               <Text style={{ color: colors.textMuted, fontSize: 11, marginTop: 2 }}>
-                {`To: ${c.recipient}`}
+                {'To'}{': '}{c.recipient}
               </Text>
             </Card>
           ))}
@@ -828,7 +828,7 @@ function MandalaProtocolCard({ protocol }: { protocol: any }) {
             {protocol.title || headers.mandalaDefaultTitle}
           </Text>
         </View>
-        <Chip label={`${protocol.totalDays || 48} Days`} />
+        <Chip label={<>{String(protocol.totalDays || 48)}{' '}{'Days'}</>} />
       </View>
 
       {protocol.mandalaPurpose ? (
@@ -838,10 +838,10 @@ function MandalaProtocolCard({ protocol }: { protocol: any }) {
       ) : null}
 
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginVertical: 10 }}>
-        {protocol.presidingDeity && <Chip label={`🪔 Deity: ${protocol.presidingDeity}`} />}
-        {protocol.dailyMantra && <Chip label={`🕉️ ${protocol.dailyMantra}`} />}
-        {protocol.dailyJapaCount && <Chip label={`📿 ${protocol.dailyJapaCount}`} />}
-        {protocol.lampOffering && <Chip label={`🪔 ${protocol.lampOffering}`} />}
+        {protocol.presidingDeity && <Chip label={<>{'🪔 '}{'Deity'}{': '}{protocol.presidingDeity}</>} />}
+        {protocol.dailyMantra && <Chip label={<>{'🕉️ '}{protocol.dailyMantra}</>} />}
+        {protocol.dailyJapaCount && <Chip label={<>{'📿 '}{protocol.dailyJapaCount}</>} />}
+        {protocol.lampOffering && <Chip label={<>{'🪔 '}{protocol.lampOffering}</>} />}
       </View>
 
       {/* Protocol Milestones */}

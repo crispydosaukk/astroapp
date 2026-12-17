@@ -11,7 +11,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { LinearGradient } from 'expo-linear-gradient';
 import React, { useEffect, useMemo, useState } from 'react';
-import { Pressable, RefreshControl, ScrollView, View } from 'react-native';
+import { KeyboardAvoidingView, Platform, Pressable, RefreshControl, ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { API_ENDPOINTS, resolveMediaUrl } from '@/config/api';
 import { useAuthStore } from '@/features/auth/authStore';
@@ -354,6 +354,7 @@ function ServiceLayout({
   return (
     <View style={{ flex: 1, backgroundColor: colors.background }} testID={`${testID}.screen`}>
       <AppBar title={t(title, title)} onBack={pop} testIDPrefix={testID} backSize={24} backgroundColor={colors.background} backColor={colors.textPrimary} />
+      <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
       <ScrollView
         style={{ flex: 1 }}
         keyboardShouldPersistTaps="handled"
@@ -367,6 +368,7 @@ function ServiceLayout({
         {children}
         <View style={{ height: Math.max(140, insets.bottom + 85) }} />
       </ScrollView>
+      </KeyboardAvoidingView>
       <ConsultCTABar testIDPrefix={testID} />
     </View>
   );

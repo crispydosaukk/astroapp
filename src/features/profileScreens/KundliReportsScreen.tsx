@@ -16,7 +16,6 @@ import { router } from 'expo-router';
 import {
   ActivityIndicator,
   Alert,
-  Modal,
   Pressable,
   RefreshControl,
   ScrollView,
@@ -27,7 +26,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AppBar } from '@/components/AppBar';
 import { AppIcon } from '@/components/AppIcon';
 import { ElevatedButton, OutlinedButton } from '@/components/common';
-import { Dialog, showSnackBar } from '@/components/overlays';
+import { Dialog, PortalOverlay, showSnackBar } from '@/components/overlays';
 import { TabBar, TabPager } from '@/components/Tabs';
 import { Text } from '@/components/Text';
 import {
@@ -1149,9 +1148,8 @@ export default function KundliReportsScreen() {
       </Dialog>
 
       {/* Generated Report Details Viewer Modal */}
-      <Modal
+      <PortalOverlay
         visible={!!viewingReport}
-        animationType="slide"
         onRequestClose={() => setViewingReport(null)}
       >
         {viewingReport ? (
@@ -1292,12 +1290,11 @@ export default function KundliReportsScreen() {
             </ScrollView>
           </View>
         ) : null}
-      </Modal>
+      </PortalOverlay>
 
       {/* Interactive In-App Mahadasha Reader Modal */}
-      <Modal
+      <PortalOverlay
         visible={isReaderOpen && !!viewingGuide}
-        animationType="slide"
         onRequestClose={() => setIsReaderOpen(false)}
       >
         {viewingGuide ? (
@@ -1503,7 +1500,7 @@ export default function KundliReportsScreen() {
             </ScrollView>
           </View>
         ) : null}
-      </Modal>
+      </PortalOverlay>
     </View>
   );
 }
