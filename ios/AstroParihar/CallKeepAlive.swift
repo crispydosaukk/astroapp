@@ -30,7 +30,7 @@ final class CallKeepAlive: NSObject {
       ) { [weak self] _ in
         guard let self = self, self.isCallActive else { return }
         UIApplication.shared.isIdleTimerDisabled = true
-        self.configureCallAudioSession(active: true)
+        self.configureCallAudioSession(active: true, forRingback: false)
       }
     )
     observers.append(
@@ -43,7 +43,7 @@ final class CallKeepAlive: NSObject {
         self.isCallActive = false
         self.stopCallSoundsInternal()
         UIApplication.shared.isIdleTimerDisabled = false
-        self.configureCallAudioSession(active: false)
+        self.configureCallAudioSession(active: false, forRingback: false)
       }
     )
   }
@@ -69,7 +69,7 @@ final class CallKeepAlive: NSObject {
       }
       self.isCallActive = active
       UIApplication.shared.isIdleTimerDisabled = active
-      self.configureCallAudioSession(active: active)
+      self.configureCallAudioSession(active: active, forRingback: false)
       resolve(true)
     }
   }
@@ -85,26 +85,29 @@ final class CallKeepAlive: NSObject {
         return
       }
       self.stopCallSoundsInternal()
-      self.configureCallAudioSession(active: true)
+      self.configureCallAudioSession(active: true, forRingback: true)
       self.isSoundLoopActive = true
 
       if self.cachedRingbackData == nil {
         self.cachedRingbackData = Self.makeChordWavData(
           frequencies: [440.0, 480.0],
           durationSec: 1.45,
-          amplitude: 0.24
+          amplitude: 0.48
         )
       }
 
       let playOnce = { [weak self] in
         guard let self = self, self.isSoundLoopActive, let data = self.cachedRingbackData else { return }
-        self.playWavData(data, volume: 0.72)
+        self.configureCallAudioSession(active: true, forRingback: true)
+        self.playWavData(data, volume: 0.95)
       }
 
       playOnce()
-      self.loopTimer = Timer.scheduledTimer(withTimeInterval: 3.6, repeats: true) { _ in
+      let timer = Timer(timeInterval: 3.6, repeats: true) { _ in
         playOnce()
       }
+      RunLoop.main.add(timer, forMode: .common)
+      self.loopTimer = timer
       resolve(true)
     }
   }
@@ -120,27 +123,30 @@ final class CallKeepAlive: NSObject {
         return
       }
       self.stopCallSoundsInternal()
-      self.configureCallAudioSession(active: true)
+      self.configureCallAudioSession(active: true, forRingback: true)
       self.isSoundLoopActive = true
 
       if self.cachedIncomingData == nil {
         self.cachedIncomingData = Self.makeChordWavData(
           frequencies: [523.25, 659.25, 783.99],
           durationSec: 1.25,
-          amplitude: 0.28
+          amplitude: 0.52
         )
       }
 
       let playOnce = { [weak self] in
         guard let self = self, self.isSoundLoopActive, let data = self.cachedIncomingData else { return }
-        self.playWavData(data, volume: 0.85)
+        self.configureCallAudioSession(active: true, forRingback: true)
+        self.playWavData(data, volume: 0.98)
         AudioServicesPlaySystemSound(kSystemSoundID_Vibrate)
       }
 
       playOnce()
-      self.loopTimer = Timer.scheduledTimer(withTimeInterval: 2.6, repeats: true) { _ in
+      let timer = Timer(timeInterval: 2.6, repeats: true) { _ in
         playOnce()
       }
+      RunLoop.main.add(timer, forMode: .common)
+      self.loopTimer = timer
       resolve(true)
     }
   }
@@ -156,19 +162,19 @@ final class CallKeepAlive: NSObject {
         return
       }
       self.stopCallSoundsInternal()
-      self.configureCallAudioSession(active: true)
+      self.configureCallAudioSession(active: true, forRingback: false)
 
       if self.cachedConnectedCueData == nil {
         self.cachedConnectedCueData = Self.makeTwoStepChimeWavData(
           firstFreq: 587.33,
           secondFreq: 880.0,
           durationSec: 0.26,
-          amplitude: 0.26
+          amplitude: 0.45
         )
       }
 
       if let data = self.cachedConnectedCueData {
-        self.playWavData(data, volume: 0.78)
+        self.playWavData(data, volume: 0.9)
         let work = DispatchWorkItem { [weak self] in
           guard let self = self, !self.isSoundLoopActive else { return }
           self.audioPlayer?.stop()
@@ -202,28 +208,45 @@ final class CallKeepAlive: NSObject {
     audioPlayer = nil
   }
 
-  private func configureCallAudioSession(active: Bool) {
+  private func hasExternalAudioRoute() -> Bool {
+    let outputs = AVAudioSession.sharedInstance().currentRoute.outputs
+    return outputs.contains { out in
+      out.portType == .bluetoothA2DP ||
+      out.portType == .bluetoothHFP ||
+      out.portType == .bluetoothLE ||
+      out.portType == .headphones ||
+      out.portType == .usbAudio
+    }
+  }
+
+  private func configureCallAudioSession(active: Bool, forRingback: Bool) {
     let session = AVAudioSession.sharedInstance()
-    do {
-      if active {
+    if active {
+      do {
         try session.setCategory(
           .playAndRecord,
-          mode: .voiceChat,
+          mode: forRingback ? .default : .voiceChat,
           options: [.defaultToSpeaker, .allowBluetooth, .allowBluetoothA2DP, .mixWithOthers]
         )
         try session.setActive(true)
-      } else if !isSoundLoopActive {
-        try session.setActive(false, options: [.notifyOthersOnDeactivation])
+      } catch {
+        // Fallback to .playback when microphone permission isn't granted yet during outgoing ringback
+        try? session.setCategory(.playback, mode: .default, options: [.mixWithOthers])
+        try? session.setActive(true)
       }
-    } catch {
-      // Best-effort AVAudioSession configuration; ignore transient hardware interruptions.
+      if !hasExternalAudioRoute() {
+        try? session.overrideOutputAudioPort(.speaker)
+      }
+    } else if !isSoundLoopActive {
+      try? session.overrideOutputAudioPort(.none)
+      try? session.setActive(false, options: [.notifyOthersOnDeactivation])
     }
   }
 
   private func playWavData(_ data: Data, volume: Float) {
     do {
       audioPlayer?.stop()
-      let player = try AVAudioPlayer(data: data, fileTypeHint: AVFileType.wav.rawValue)
+      let player = try AVAudioPlayer(data: data)
       player.volume = volume
       player.prepareToPlay()
       player.play()

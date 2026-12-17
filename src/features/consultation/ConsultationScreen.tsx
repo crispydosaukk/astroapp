@@ -959,6 +959,8 @@ export default function ConsultationScreen() {
     redirectTimeoutsRef.current.forEach((t) => clearTimeout(t));
     redirectTimeoutsRef.current.clear();
     stopAstrologerSpeech();
+    stopCallSounds().catch(() => { });
+    setCallKeepAlive(false).catch(() => { });
     try {
       callWebViewRef.current?.injectJavaScript(`
         (function() {
@@ -1504,20 +1506,23 @@ export default function ConsultationScreen() {
     setAuthModalVisible(false);
     stopTimers();
     stopCallAudioImmediate();
-    if (!isAi) {
-      if (extra?.fromProfile && router.canGoBack()) {
+    const targetAstro = { ...(astro || {}), isOnline: (astro as any)?.isOnline ?? true };
+    setTimeout(() => {
+      if (!isAi) {
+        if (extra?.fromProfile && router.canGoBack()) {
+          router.back();
+        } else {
+          router.replace({
+            pathname: AppRoutes.astrologerDetailScreen as never,
+            params: { extra: JSON.stringify(targetAstro) },
+          } as any);
+        }
+      } else if (router.canGoBack()) {
         router.back();
       } else {
-        router.replace({
-          pathname: AppRoutes.astrologerDetailScreen as never,
-          params: { extra: JSON.stringify(astro) },
-        } as any);
+        router.replace(AppRoutes.liveAstrologersScreen as any);
       }
-    } else if (router.canGoBack()) {
-      router.back();
-    } else {
-      router.replace(AppRoutes.liveAstrologersScreen as any);
-    }
+    }, 60);
   }, [isAi, extra?.fromProfile, astro, stopCallAudioImmediate]);
 
   const scheduleRedirectToAstrologerProfile = useCallback(
@@ -3959,13 +3964,45 @@ export default function ConsultationScreen() {
             )}
           </View>
 
-          {/* 1. Primary CTA: View Consultation Summary Report */}
-          {lastGeneratedReportId || isGeneratingReport ? (
+          {/* 1. Primary CTA: Cleanly return to the Astrologer Profile / List */}
+          <Pressable
+            testID="consultation.backToAstro"
+            onPress={redirectAfterCallToAstrologerProfile}
+            style={{
+              marginTop: 16,
+              height: 48,
+              paddingHorizontal: 16,
+              borderRadius: 14,
+              backgroundColor: '#C9A84C',
+              alignItems: 'center',
+              flexDirection: 'row',
+              justifyContent: 'center',
+              shadowColor: '#C9A84C',
+              shadowOpacity: 0.35,
+              shadowRadius: 8,
+              elevation: 4,
+            }}
+          >
+            <AppIcon name="arrow_back" color="#0A0E1A" size={18} style={{ marginRight: 8 }} />
+            <Text
+              numberOfLines={1}
+              ellipsizeMode="tail"
+              style={{ color: '#0A0E1A', fontSize: 14, fontWeight: '800', textAlign: 'center' }}
+            >
+              {isAi ? (cms.uiLabels?.reviewSkipBtn || 'Back to Astrologers') : 'Back to Astrologer Profile'}
+            </Text>
+          </Pressable>
+
+          {/* 2. Secondary CTA: View Consultation Summary Report */}
+          {(lastGeneratedReportId || isGeneratingReport) ? (
             <Pressable
               testID="consultation.viewReport"
               disabled={isGeneratingReport && !lastGeneratedReportId}
               onPress={() => {
-                if (!lastGeneratedReportId) return;
+                if (!lastGeneratedReportId || hasRedirectedRef.current) return;
+                hasRedirectedRef.current = true;
+                callEndedRef.current = true;
+                isFocusedRef.current = false;
                 if (reviewRedirectTimerRef.current) {
                   clearTimeout(reviewRedirectTimerRef.current);
                   reviewRedirectTimerRef.current = null;
@@ -3973,93 +4010,46 @@ export default function ConsultationScreen() {
                 setEnded(false);
                 stopTimers();
                 stopCallAudioImmediate();
-                router.replace({
-                  pathname: AppRoutes.kundliReportsScreen as never,
-                  params: {
-                    extra: JSON.stringify({
-                      reportId: lastGeneratedReportId,
-                      reportObj: lastGeneratedReportObj || undefined,
-                      autoOpen: true,
-                      returnAstrologer: !isAi ? astro : undefined,
-                    }),
-                  },
-                } as any);
+                const reportExtra = {
+                  reportId: lastGeneratedReportId,
+                  reportObj: lastGeneratedReportObj || undefined,
+                  autoOpen: true,
+                  fromProfile: Boolean(extra?.fromProfile),
+                  returnAstrologer: !isAi ? astro : undefined,
+                };
+                setTimeout(() => {
+                  router.replace({
+                    pathname: AppRoutes.kundliReportsScreen as never,
+                    params: { extra: JSON.stringify(reportExtra) },
+                  } as any);
+                }, 60);
               }}
               style={{
-                marginTop: 16,
-                height: 48,
+                marginTop: 10,
+                paddingVertical: 12,
                 paddingHorizontal: 16,
                 borderRadius: 14,
-                backgroundColor: '#C9A84C',
+                backgroundColor: 'rgba(255, 255, 255, 0.08)',
+                borderWidth: 1,
+                borderColor: 'rgba(201, 168, 76, 0.35)',
                 opacity: isGeneratingReport && !lastGeneratedReportId ? 0.7 : 1,
                 alignItems: 'center',
                 flexDirection: 'row',
                 justifyContent: 'center',
-                shadowColor: '#C9A84C',
-                shadowOpacity: 0.35,
-                shadowRadius: 8,
-                elevation: 4,
               }}
             >
-              <AppIcon name="description" color="#0A0E1A" size={18} style={{ marginRight: 8 }} />
+              <AppIcon name="description" color={colors.goldAccent} size={16} style={{ marginRight: 7 }} />
               <Text
                 numberOfLines={1}
                 ellipsizeMode="tail"
-                style={{ color: '#0A0E1A', fontSize: 14, fontWeight: '800', textAlign: 'center' }}
+                style={{ color: colors.textPrimary, fontSize: 13, fontWeight: '700', textAlign: 'center' }}
               >
                 {isGeneratingReport && !lastGeneratedReportId
                   ? 'Preparing Summary Report...'
-                  : 'View Summary Report'}
+                  : 'View Summary Report →'}
               </Text>
             </Pressable>
-          ) : (
-            <Pressable
-              testID="consultation.backToAstro"
-              onPress={redirectAfterCallToAstrologerProfile}
-              style={{
-                marginTop: 16,
-                height: 48,
-                paddingHorizontal: 16,
-                borderRadius: 14,
-                backgroundColor: '#C9A84C',
-                alignItems: 'center',
-                flexDirection: 'row',
-                justifyContent: 'center',
-                shadowColor: '#C9A84C',
-                shadowOpacity: 0.35,
-                shadowRadius: 8,
-                elevation: 4,
-              }}
-            >
-              <AppIcon name="arrow_back" color="#0A0E1A" size={18} style={{ marginRight: 8 }} />
-              <Text
-                numberOfLines={1}
-                ellipsizeMode="tail"
-                style={{ color: '#0A0E1A', fontSize: 14, fontWeight: '800', textAlign: 'center' }}
-              >
-                {isAi ? 'Back to Astrologers' : 'Back to Astrologer Profile'}
-              </Text>
-            </Pressable>
-          )}
-
-          {/* 2. Secondary CTA: Cleanly return to the Astrologer Profile */}
-          <Pressable
-            testID="consultation.done"
-            onPress={redirectAfterCallToAstrologerProfile}
-            style={{
-              marginTop: 10,
-              paddingVertical: 12,
-              borderRadius: 14,
-              backgroundColor: 'rgba(255, 255, 255, 0.08)',
-              borderWidth: 1,
-              borderColor: 'rgba(201, 168, 76, 0.35)',
-              alignItems: 'center',
-            }}
-          >
-            <Text style={{ color: colors.textPrimary, fontSize: 13, fontWeight: '700' }}>
-              {isAi ? (cms.uiLabels?.reviewSkipBtn || 'Done / Close →') : 'Back to Astrologer Profile →'}
-            </Text>
-          </Pressable>
+          ) : null}
         </ScrollView>
       </Dialog>
 
@@ -4236,10 +4226,8 @@ export default function ConsultationScreen() {
       </PortalOverlay>
 
       {/* Professional Minimum 5-Min Balance Modal */}
-      <Modal
+      <PortalOverlay
         visible={lowBalanceVisible}
-        transparent
-        animationType="fade"
         onRequestClose={() => {
           redirectAfterCallToAstrologerProfile();
         }}
@@ -4411,13 +4399,11 @@ export default function ConsultationScreen() {
             </Pressable>
           </View>
         </View>
-      </Modal>
+      </PortalOverlay>
 
       {/* Authentication Prompt Modal for Guests */}
-      <Modal
+      <PortalOverlay
         visible={authModalVisible}
-        transparent
-        animationType="fade"
         onRequestClose={redirectAfterCallToAstrologerProfile}
       >
         <View
@@ -4510,13 +4496,11 @@ export default function ConsultationScreen() {
             </Pressable>
           </View>
         </View>
-      </Modal>
+      </PortalOverlay>
 
       {/* 4. Professional Confirmation Modal when User taps Back or End Call */}
-      <Modal
+      <PortalOverlay
         visible={confirmEndCallVisible}
-        transparent
-        animationType="fade"
         onRequestClose={() => setConfirmEndCallVisible(false)}
       >
         <View
@@ -4620,7 +4604,7 @@ export default function ConsultationScreen() {
             </Pressable>
           </View>
         </View>
-      </Modal>
+      </PortalOverlay>
     </View>
   );
 }

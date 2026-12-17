@@ -72,6 +72,7 @@ export default function KundliReportsScreen() {
     reportObj?: KundliReportItem;
     autoOpen?: boolean;
     initialTab?: number;
+    fromProfile?: boolean;
     returnAstrologer?: any;
   }>();
   const hasAutoOpenedRef = useRef(false);
@@ -352,13 +353,15 @@ export default function KundliReportsScreen() {
       <AppBar
         title={cms.headerTitle}
         onBack={() => {
-          if (router.canGoBack()) {
-            pop();
-          } else if (extra?.returnAstrologer) {
-            router.replace({
-              pathname: AppRoutes.astrologerDetailScreen as never,
-              params: { extra: JSON.stringify(extra.returnAstrologer) },
-            } as any);
+          if (extra?.returnAstrologer) {
+            if (extra?.fromProfile && router.canGoBack()) {
+              pop();
+            } else {
+              router.replace({
+                pathname: AppRoutes.astrologerDetailScreen as never,
+                params: { extra: JSON.stringify(extra.returnAstrologer) },
+              } as any);
+            }
           } else {
             pop();
           }
