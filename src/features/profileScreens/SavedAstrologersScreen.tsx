@@ -3,8 +3,9 @@
  * persistent AsyncStorage bookmark cache, real-time online status, and instant Chat/Call actions.
  */
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import React, { useEffect, useState } from 'react';
-import { ActivityIndicator, Pressable, RefreshControl, ScrollView, View } from 'react-native';
+import { useFocusEffect } from 'expo-router';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { ActivityIndicator, AppState, Pressable, RefreshControl, ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AppBar, IconButton } from '@/components/AppBar';
 import { AppIcon } from '@/components/AppIcon';
@@ -14,7 +15,11 @@ import { showSnackBar } from '@/components/overlays';
 import { Text } from '@/components/Text';
 import { AppRoutes, go, pop, push } from '@/navigation/routes';
 import { useCurrencyStore } from '@/services/currencyStore';
-import { fetchRealAstrologers, LiveAstrologer } from '@/services/homeDataService';
+import {
+  fetchRealAstrologers,
+  LiveAstrologer,
+  subscribeRealAstrologerUpdates,
+} from '@/services/homeDataService';
 import { withAlpha } from '@/theme/colors';
 import { useThemeColors } from '@/theme/themeStore';
 import { fillCmsTemplate, useAppScreensCmsStore } from '@/services/appScreensCmsStore';
@@ -77,9 +82,39 @@ export default function SavedAstrologersScreen() {
     }
   };
 
+  const isSavedFocusedRef = useRef(true);
+
   useEffect(() => {
-    loadData();
+    loadData(true);
+    const unsubReal = subscribeRealAstrologerUpdates((updated) => {
+      setAllAstrologers(updated);
+    });
+    const poll = setInterval(() => {
+      if (isSavedFocusedRef.current && AppState.currentState === 'active') {
+        loadData(true);
+      }
+    }, 5000);
+    const appStateSub = AppState.addEventListener('change', (state) => {
+      if (state === 'active' && isSavedFocusedRef.current) {
+        loadData(true);
+      }
+    });
+    return () => {
+      unsubReal();
+      clearInterval(poll);
+      appStateSub.remove();
+    };
   }, []);
+
+  useFocusEffect(
+    useCallback(() => {
+      isSavedFocusedRef.current = true;
+      loadData(true);
+      return () => {
+        isSavedFocusedRef.current = false;
+      };
+    }, [])
+  );
 
   const onRefresh = () => {
     setRefreshing(true);

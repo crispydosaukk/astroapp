@@ -534,10 +534,20 @@ export async function fetchAstrologerProfileFromFirestore(
   astrologerId: string
 ): Promise<Record<string, any> | null> {
   if (!astrologerId) return null;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 5000);
   try {
+    const fetchOpts: RequestInit = {
+      signal: controller.signal,
+      cache: 'no-store',
+      headers: {
+        'Cache-Control': 'no-cache, no-store, must-revalidate',
+        Pragma: 'no-cache',
+      },
+    };
     const [res1, res2] = await Promise.all([
-      fetch(`${FIRESTORE_BASE_URL}/astrologers/${encodeURIComponent(astrologerId)}?key=${FIREBASE_API_KEY}`),
-      fetch(`${FIRESTORE_BASE_URL}/candidates/${encodeURIComponent(astrologerId)}?key=${FIREBASE_API_KEY}`),
+      fetch(`${FIRESTORE_BASE_URL}/astrologers/${encodeURIComponent(astrologerId)}?key=${FIREBASE_API_KEY}`, fetchOpts),
+      fetch(`${FIRESTORE_BASE_URL}/candidates/${encodeURIComponent(astrologerId)}?key=${FIREBASE_API_KEY}`, fetchOpts),
     ]);
 
     const astDoc = res1.ok ? parseFirestoreDoc(await res1.json()) : null;
@@ -557,6 +567,8 @@ export async function fetchAstrologerProfileFromFirestore(
     if (candDoc) return candDoc;
   } catch (err) {
     console.warn('fetchAstrologerProfileFromFirestore error:', err);
+  } finally {
+    clearTimeout(timer);
   }
   return null;
 }

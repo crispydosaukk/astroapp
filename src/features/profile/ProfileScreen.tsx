@@ -23,7 +23,7 @@ import Constants from 'expo-constants';
 import { AppBar } from '@/components/AppBar';
 import { AppIcon } from '@/components/AppIcon';
 import { ElevatedButton } from '@/components/common';
-import { BottomSheet, showConfirmDialog, showSnackBar } from '@/components/overlays';
+import { BottomSheet, PortalOverlay, showConfirmDialog, showSnackBar } from '@/components/overlays';
 import { FamilyProfileSwitcherModal } from '@/components/FamilyProfileSwitcherModal';
 import { LocationSearchInput } from '@/components/LocationSearchInput';
 import { formatDobToDDMMYYYY, formatTimeOfDay, parseDobToDate, parseTimeToDate, pickDate, pickTime } from '@/components/pickers';
@@ -845,7 +845,7 @@ export default function ProfileScreen() {
       nakshatra: config.defaultNakshatra,
     });
     showSnackBar('Signed out safely', colors.surfaceVariant);
-    go(AppRoutes.initial);
+    go(AppRoutes.signInScreen);
   };
 
   const handleSignOutPress = () => {
@@ -1253,7 +1253,7 @@ export default function ProfileScreen() {
                 >
                   <AppIcon name="cake_rounded" size={17} color={colors.goldAccent} />
                 </View>
-                <View style={{ marginLeft: 10 }}>
+                <View style={{ marginLeft: 10, marginRight: 8, flex: 1, minWidth: 0 }}>
                   <Text style={{ color: colors.textPrimary, fontSize: 14.5, fontWeight: '800' }}>
                     {config.birthDetailsCardTitle || t('Birth Details & Location', 'Birth Details & Location')}
                   </Text>
@@ -1758,24 +1758,25 @@ export default function ProfileScreen() {
       </ScrollView>
 
       {/* Language Selection Modal */}
-      <Modal
+      <PortalOverlay
         visible={languageModalOpen}
-        transparent
-        animationType="fade"
         onRequestClose={() => setLanguageModalOpen(false)}
       >
-        <Pressable
-          onPress={() => setLanguageModalOpen(false)}
+        <View
           style={{
             flex: 1,
-            backgroundColor: 'rgba(0,0,0,0.65)',
             justifyContent: 'center',
             alignItems: 'center',
             padding: 20,
           }}
         >
           <Pressable
-            onPress={(e) => e.stopPropagation()}
+            accessibilityRole="button"
+            accessibilityLabel="Dismiss language selector"
+            onPress={() => setLanguageModalOpen(false)}
+            style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(0,0,0,0.65)' }}
+          />
+          <View
             style={{
               width: '100%',
               maxWidth: 360,
@@ -1802,8 +1803,8 @@ export default function ProfileScreen() {
                   <Pressable
                     key={lang.name}
                     onPress={() => {
-                      setLanguage(lang.name as AppLanguage);
                       setLanguageModalOpen(false);
+                      setLanguage(lang.name as AppLanguage);
                       showSnackBar(`Language updated to ${lang.nativeName}`);
                     }}
                     style={{
@@ -1832,9 +1833,9 @@ export default function ProfileScreen() {
                 );
               })}
             </View>
-          </Pressable>
-        </Pressable>
-      </Modal>
+          </View>
+        </View>
+      </PortalOverlay>
 
       {/* Edit Profile Sheet - 100% Dynamic Labels & Full Keyboard Scroll Support */}
       <BottomSheet

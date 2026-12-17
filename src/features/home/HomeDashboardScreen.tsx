@@ -14,7 +14,7 @@ import { AppIcon } from '@/components/AppIcon';
 import { AppImage } from '@/components/AppImage';
 import { ProgressRing } from '@/components/common';
 import { FamilyProfileSwitcherModal } from '@/components/FamilyProfileSwitcherModal';
-import { showConfirmDialog } from '@/components/overlays';
+import { PortalOverlay, showConfirmDialog } from '@/components/overlays';
 import { lh, Text, TextInput } from '@/components/Text';
 import { API_ENDPOINTS } from '@/config/api';
 import { REMEDIES, Remedy } from '@/data/remedies';
@@ -34,6 +34,7 @@ import {
   getDynamicCosmicInsights,
   getDynamicPromotions,
   LiveAstrologer,
+  subscribeRealAstrologerUpdates,
 } from '@/services/homeDataService';
 import { useLocationStore } from '@/services/locationService';
 import { useNotificationStore } from '@/services/notificationStore';
@@ -226,6 +227,7 @@ function HomeHeader() {
           <Pressable
             testID="home.languagePill"
             onPress={() => setShowLanguageModal(true)}
+            hitSlop={8}
             style={{
               width: 36,
               height: 36,
@@ -320,24 +322,25 @@ function HomeHeader() {
       </View>
 
       {/* Professional Language Selection Modal */}
-      <Modal
+      <PortalOverlay
         visible={showLanguageModal}
-        transparent
-        animationType="fade"
         onRequestClose={() => setShowLanguageModal(false)}
       >
-        <Pressable
-          onPress={() => setShowLanguageModal(false)}
+        <View
           style={{
             flex: 1,
-            backgroundColor: 'rgba(0, 0, 0, 0.65)',
             justifyContent: 'center',
             alignItems: 'center',
             padding: 20,
           }}
         >
           <Pressable
-            onPress={(e) => e.stopPropagation()}
+            accessibilityRole="button"
+            accessibilityLabel="Dismiss language selector"
+            onPress={() => setShowLanguageModal(false)}
+            style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(0, 0, 0, 0.65)' }}
+          />
+          <View
             style={{
               width: '100%',
               maxWidth: 360,
@@ -404,8 +407,8 @@ function HomeHeader() {
                     key={lang.code}
                     testID={`home.langOption.${lang.code.toLowerCase()}`}
                     onPress={() => {
-                      setLanguage(lang.code);
                       setShowLanguageModal(false);
+                      setLanguage(lang.code);
                     }}
                     style={{
                       flexDirection: 'row',
@@ -482,9 +485,9 @@ function HomeHeader() {
                 {homeCms.languageModal.footerNote}
               </Text>
             </View>
-          </Pressable>
-        </Pressable>
-      </Modal>
+          </View>
+        </View>
+      </PortalOverlay>
 
       {/* Family Profile Switcher Modal */}
       <FamilyProfileSwitcherModal
@@ -1074,12 +1077,11 @@ function HoroscopeCards({ refreshKey }: { refreshKey?: number }) {
         ...c,
         score: typeof liveCat.score === 'number' ? liveCat.score : c.score,
         insight: liveCat.text || c.insight,
-        tip: liveSignData?.lucky_color
-          ? `Lucky Colour: ${liveSignData.lucky_color}${liveSignData.lucky_number ? ` • Lucky No: ${liveSignData.lucky_number}` : ''}`
-          : c.tip,
+        luckyColor: liveSignData?.lucky_color ? String(liveSignData.lucky_color) : '',
+        luckyNumber: liveSignData?.lucky_number ? String(liveSignData.lucky_number) : '',
       };
     }
-    return c;
+    return { ...c, luckyColor: '', luckyNumber: '' };
   });
 
   const cat = liveCategories[selected] || liveCategories[0];
@@ -1164,14 +1166,16 @@ function HoroscopeCards({ refreshKey }: { refreshKey?: number }) {
             }}
           >
             <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-              <Text style={{ fontSize: 24 }}>{cat.emoji}</Text>
-              <View style={{ marginLeft: 10, flex: 1 }}>
-                <Text style={{ color: colors.isLight ? '#1A1A2E' : '#F0EAD6', fontSize: 16, fontWeight: '700' }}>{`${cat.label} Horoscope`}</Text>
-                <Text style={{ color: colors.isLight ? '#5A6A85' : '#7E8BA8', fontSize: 12 }}>
-                  {`${activeSign} ${homeCms.horoscopeTransitSuffix}`}
+              <Text style={{ fontSize: 24, flexShrink: 0 }}>{cat.emoji}</Text>
+              <View style={{ marginLeft: 10, marginRight: 8, flex: 1, minWidth: 0 }}>
+                <Text style={{ color: colors.isLight ? '#1A1A2E' : '#F0EAD6', fontSize: 16, fontWeight: '700' }}>
+                  {cat.label} {'Horoscope'}
+                </Text>
+                <Text style={{ color: colors.isLight ? '#5A6A85' : '#7E8BA8', fontSize: 12, marginTop: 1 }}>
+                  {activeSign} {homeCms.horoscopeTransitSuffix}
                 </Text>
               </View>
-              <View style={{ width: 52, height: 52, alignItems: 'center', justifyContent: 'center' }}>
+              <View style={{ width: 52, height: 52, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
                 <ProgressRing value={cat.score / 100} size={36} strokeWidth={4} color={cat.color} backgroundColor={withAlpha(cat.color, 51)} />
                 <Text style={{ position: 'absolute', color: colors.isLight ? '#1A1A2E' : '#F0EAD6', fontSize: 13, fontWeight: '700' }}>{String(cat.score)}</Text>
               </View>
@@ -1189,8 +1193,33 @@ function HoroscopeCards({ refreshKey }: { refreshKey?: number }) {
                 alignItems: 'center',
               }}
             >
-              <Text style={{ fontSize: 14 }}>🕯️</Text>
-              <Text style={{ marginLeft: 8, flex: 1, color: colors.isLight ? '#7C5205' : '#C9A84C', fontSize: 12, fontStyle: 'italic', fontWeight: '500' }}>{cat.tip}</Text>
+              <Text style={{ fontSize: 14, flexShrink: 0 }}>🕯️</Text>
+              {(cat as any).luckyColor ? (
+                <View style={{ marginLeft: 8, flex: 1, flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center' }}>
+                  <Text style={{ color: colors.isLight ? '#7C5205' : '#C9A84C', fontSize: 12, fontStyle: 'italic', fontWeight: '600' }}>
+                    Lucky Colour
+                  </Text>
+                  <Text style={{ color: colors.isLight ? '#7C5205' : '#C9A84C', fontSize: 12, fontStyle: 'italic', fontWeight: '600' }}>
+                    {': '}
+                  </Text>
+                  <Text style={{ color: colors.isLight ? '#7C5205' : '#C9A84C', fontSize: 12, fontStyle: 'italic', fontWeight: '700' }}>
+                    {(cat as any).luckyColor}
+                  </Text>
+                  {(cat as any).luckyNumber ? (
+                    <>
+                      <Text style={{ color: colors.isLight ? '#7C5205' : '#C9A84C', fontSize: 12 }}>{' • '}</Text>
+                      <Text style={{ color: colors.isLight ? '#7C5205' : '#C9A84C', fontSize: 12, fontStyle: 'italic', fontWeight: '600' }}>
+                        Lucky No
+                      </Text>
+                      <Text style={{ color: colors.isLight ? '#7C5205' : '#C9A84C', fontSize: 12, fontStyle: 'italic', fontWeight: '600' }}>
+                        {`: ${(cat as any).luckyNumber}`}
+                      </Text>
+                    </>
+                  ) : null}
+                </View>
+              ) : (
+                <Text style={{ marginLeft: 8, flex: 1, color: colors.isLight ? '#7C5205' : '#C9A84C', fontSize: 12, fontStyle: 'italic', fontWeight: '500' }}>{cat.tip}</Text>
+              )}
             </View>
 
             {/* AI Astrologer Consultation Button for this Category */}
@@ -1563,35 +1592,38 @@ function RealAstrologersCarousel({ realAstrologers = [] }: { realAstrologers?: L
 
   return (
     <View>
-      <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 20 }}>
-        <View style={{ flex: 1, marginRight: 10 }}>
-          <View style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
-            <Text style={{ color: colors.textPrimary, fontSize: 17, fontWeight: '800' }}>{realCms.title}</Text>
-            <View style={{ flexDirection: 'row', alignItems: 'center', paddingHorizontal: 7, paddingVertical: 2, borderRadius: 100, backgroundColor: colors.isLight ? '#DCFCE7' : argb('1A3DCB7A'), borderWidth: colors.isLight ? 1 : 0, borderColor: '#86EFAC' }}>
-              <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: colors.isLight ? '#16A34A' : '#3DCB7A' }} />
-              <Text style={{ marginLeft: 4, color: colors.isLight ? '#15803D' : '#3DCB7A', fontSize: 11, fontWeight: '700' }}>
-                {`${onlineCount} ${realCms.onlineSuffix}`}
-              </Text>
-            </View>
+      <View style={{ paddingHorizontal: 20 }}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
+          <Text numberOfLines={2} style={{ flex: 1, minWidth: 0, color: colors.textPrimary, fontSize: 17, fontWeight: '800' }}>
+            {realCms.title}
+          </Text>
+          <Pressable
+            testID="home.astrologers.viewAll"
+            onPress={() => push(AppRoutes.liveAstrologersScreen)}
+            style={{
+              flexShrink: 0,
+              paddingHorizontal: 10,
+              paddingVertical: 5,
+              borderRadius: 10,
+              backgroundColor: colors.isLight ? '#FAF5E8' : 'rgba(201,168,76,0.12)',
+              borderWidth: 1,
+              borderColor: colors.isLight ? 'rgba(201,168,76,0.35)' : 'rgba(201,168,76,0.25)',
+            }}
+          >
+            <Text style={{ color: colors.isLight ? '#713B32' : '#C9A84C', fontSize: 12, fontWeight: '700' }}>{realCms.viewAllLabel}</Text>
+          </Pressable>
+        </View>
+        <View style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginTop: 5 }}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', paddingHorizontal: 7, paddingVertical: 2, borderRadius: 100, backgroundColor: colors.isLight ? '#DCFCE7' : argb('1A3DCB7A'), borderWidth: colors.isLight ? 1 : 0, borderColor: '#86EFAC' }}>
+            <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: colors.isLight ? '#16A34A' : '#3DCB7A' }} />
+            <Text style={{ marginLeft: 4, color: colors.isLight ? '#15803D' : '#3DCB7A', fontSize: 11, fontWeight: '700' }}>
+              {`${onlineCount} ${realCms.onlineSuffix}`}
+            </Text>
           </View>
-          <Text style={{ color: colors.isLight ? '#7C5205' : colors.goldAccent, fontSize: 11, fontWeight: '600', marginTop: 2 }}>
+          <Text style={{ color: colors.isLight ? '#7C5205' : colors.goldAccent, fontSize: 11, fontWeight: '600', flex: 1, minWidth: 160 }}>
             {realCms.subtitle}
           </Text>
         </View>
-        <Pressable
-          testID="home.astrologers.viewAll"
-          onPress={() => push(AppRoutes.liveAstrologersScreen)}
-          style={{
-            paddingHorizontal: 10,
-            paddingVertical: 5,
-            borderRadius: 10,
-            backgroundColor: colors.isLight ? '#FAF5E8' : 'rgba(201,168,76,0.12)',
-            borderWidth: 1,
-            borderColor: colors.isLight ? 'rgba(201,168,76,0.35)' : 'rgba(201,168,76,0.25)',
-          }}
-        >
-          <Text style={{ color: colors.isLight ? '#713B32' : '#C9A84C', fontSize: 12, fontWeight: '700' }}>{realCms.viewAllLabel}</Text>
-        </Pressable>
       </View>
 
       <ScrollView
@@ -1643,8 +1675,8 @@ function RealAstrologersCarousel({ realAstrologers = [] }: { realAstrologers?: L
               testID={`home.realAstrologer.${a.id || a.name}`}
               onPress={() => push(AppRoutes.astrologerDetailScreen, a)}
               style={{
-                width: 300,
-                height: 124,
+                width: 312,
+                minHeight: 128,
                 marginRight: 14,
                 borderRadius: 20,
                 backgroundColor: colors.isLight ? '#FFFFFF' : argb('0FFFFFFF'),
@@ -1653,6 +1685,7 @@ function RealAstrologersCarousel({ realAstrologers = [] }: { realAstrologers?: L
                 padding: 12,
                 flexDirection: 'row',
                 alignItems: 'center',
+                overflow: 'hidden',
                 shadowColor: colors.isLight ? '#C9A84C' : '#000',
                 shadowOpacity: colors.isLight ? 0.08 : 0.2,
                 shadowRadius: 6,
@@ -1660,7 +1693,7 @@ function RealAstrologersCarousel({ realAstrologers = [] }: { realAstrologers?: L
               }}
             >
               {/* Left Side: Circular Image with Online & Verified Indicators */}
-              <View style={{ width: 66, height: 66, alignItems: 'center', justifyContent: 'center' }}>
+              <View style={{ width: 72, height: 70, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
                 <View
                   style={{
                     width: 60,
@@ -1693,7 +1726,7 @@ function RealAstrologersCarousel({ realAstrologers = [] }: { realAstrologers?: L
                   style={{
                     position: 'absolute',
                     top: 2,
-                    right: 2,
+                    right: 4,
                     width: 12,
                     height: 12,
                     borderRadius: 6,
@@ -1707,8 +1740,9 @@ function RealAstrologersCarousel({ realAstrologers = [] }: { realAstrologers?: L
                 <View
                   style={{
                     position: 'absolute',
-                    bottom: -2,
-                    paddingHorizontal: 6,
+                    bottom: -1,
+                    maxWidth: 72,
+                    paddingHorizontal: 5,
                     paddingVertical: 1.5,
                     borderRadius: 100,
                     backgroundColor: colors.isLight ? '#FEF3C7' : '#0D1B2A',
@@ -1718,15 +1752,20 @@ function RealAstrologersCarousel({ realAstrologers = [] }: { realAstrologers?: L
                     alignItems: 'center',
                   }}
                 >
-                  <AppIcon name="verified_rounded" color={colors.isLight ? '#B45309' : '#C9A84C'} size={8} />
-                  <Text style={{ marginLeft: 2, color: colors.isLight ? '#B45309' : '#F0EAD6', fontSize: 8, fontWeight: '700' }}>
+                  <AppIcon name="verified_rounded" color={colors.isLight ? '#B45309' : '#C9A84C'} size={8} style={{ flexShrink: 0 }} />
+                  <Text
+                    numberOfLines={1}
+                    adjustsFontSizeToFit
+                    minimumFontScale={0.62}
+                    style={{ marginLeft: 2, color: colors.isLight ? '#B45309' : '#F0EAD6', fontSize: 7.5, fontWeight: '700', flexShrink: 1 }}
+                  >
                     {realCms.verifiedBadge}
                   </Text>
                 </View>
               </View>
 
               {/* Right Side: Related Content */}
-              <View style={{ flex: 1, marginLeft: 12, justifyContent: 'center' }}>
+              <View style={{ flex: 1, minWidth: 0, marginLeft: 10, justifyContent: 'center' }}>
                 <Text numberOfLines={1} style={{ color: colors.textPrimary, fontSize: 13.5, fontWeight: '700' }}>
                   {formattedName}
                 </Text>
@@ -1734,8 +1773,8 @@ function RealAstrologersCarousel({ realAstrologers = [] }: { realAstrologers?: L
                   {a.specialty}
                 </Text>
 
-                <View style={{ marginTop: 4, flexDirection: 'row', alignItems: 'center' }}>
-                  <AppIcon name="star_rounded" color={colors.isLight ? '#D97706' : '#C9A84C'} size={12} />
+                <View style={{ marginTop: 4, flexDirection: 'row', alignItems: 'center', flexShrink: 1 }}>
+                  <AppIcon name="star_rounded" color={colors.isLight ? '#D97706' : '#C9A84C'} size={12} style={{ flexShrink: 0 }} />
                   <Text style={{ marginLeft: 2, color: colors.isLight ? '#B45309' : '#C9A84C', fontSize: 11, fontWeight: '700' }}>
                     {String(a.rating)}
                   </Text>
@@ -1743,18 +1782,25 @@ function RealAstrologersCarousel({ realAstrologers = [] }: { realAstrologers?: L
                     {`(${a.reviews})`}
                   </Text>
                   <Text style={{ marginHorizontal: 4, color: colors.isLight ? '#9CA3AF' : '#6B7A99', fontSize: 10 }}>•</Text>
-                  <Text style={{ color: colors.isLight ? '#4B5563' : '#8F9CAE', fontSize: 10, fontWeight: '500' }}>
+                  <Text numberOfLines={1} style={{ color: colors.isLight ? '#4B5563' : '#8F9CAE', fontSize: 10, fontWeight: '500', flexShrink: 1 }}>
                     {a.experience}
                   </Text>
                 </View>
 
-                <View style={{ marginTop: 6, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-                  <Text style={{ color: colors.textPrimary, fontSize: 12, fontWeight: '700' }}>
+                <View style={{ marginTop: 6, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
+                  <Text
+                    numberOfLines={1}
+                    adjustsFontSizeToFit
+                    minimumFontScale={0.75}
+                    style={{ color: colors.textPrimary, fontSize: 11.5, fontWeight: '700', flexShrink: 0 }}
+                  >
                     {formatRate(a.price || 25)}
                   </Text>
                   <View
                     style={{
-                      paddingHorizontal: 12,
+                      flexShrink: 1,
+                      maxWidth: '64%',
+                      paddingHorizontal: 9,
                       paddingVertical: 5,
                       borderRadius: 100,
                       backgroundColor: '#713B32',
@@ -1762,8 +1808,13 @@ function RealAstrologersCarousel({ realAstrologers = [] }: { realAstrologers?: L
                       alignItems: 'center',
                     }}
                   >
-                    <AppIcon name="call_rounded" color="#FFFFFF" size={11} />
-                    <Text style={{ marginLeft: 4, color: '#FFFFFF', fontSize: 10, fontWeight: '800', letterSpacing: 0.4 }}>
+                    <AppIcon name="call_rounded" color="#FFFFFF" size={11} style={{ flexShrink: 0 }} />
+                    <Text
+                      numberOfLines={1}
+                      adjustsFontSizeToFit
+                      minimumFontScale={0.68}
+                      style={{ marginLeft: 4, color: '#FFFFFF', fontSize: 10, fontWeight: '800', letterSpacing: 0.2, flexShrink: 1 }}
+                    >
                       {realCms.consultButton}
                     </Text>
                   </View>
@@ -1788,32 +1839,35 @@ function AiAstrologersCarousel({ aiAstrologers = [] }: { aiAstrologers?: LiveAst
 
   return (
     <View>
-      <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 20 }}>
-        <View style={{ flex: 1, marginRight: 10 }}>
-          <View style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
-            <Text style={{ color: colors.textPrimary, fontSize: 17, fontWeight: '800' }}>{aiCms.title}</Text>
-            <View style={{ paddingHorizontal: 7, paddingVertical: 2, borderRadius: 100, backgroundColor: '#713B32', borderWidth: 0.5, borderColor: '#C9A84C' }}>
-              <Text style={{ color: '#F0EAD6', fontSize: 10, fontWeight: '800' }}>{aiCms.instantBadge}</Text>
-            </View>
+      <View style={{ paddingHorizontal: 20 }}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
+          <Text numberOfLines={2} style={{ flex: 1, minWidth: 0, color: colors.textPrimary, fontSize: 17, fontWeight: '800' }}>
+            {aiCms.title}
+          </Text>
+          <Pressable
+            testID="home.aiAstrologers.viewAll"
+            onPress={() => push(AppRoutes.liveAstrologersScreen, { astrologerType: 'ai' })}
+            style={{
+              flexShrink: 0,
+              paddingHorizontal: 10,
+              paddingVertical: 5,
+              borderRadius: 10,
+              backgroundColor: '#713B32',
+              borderWidth: 1,
+              borderColor: '#C9A84C',
+            }}
+          >
+            <Text style={{ color: '#FFFFFF', fontSize: 12, fontWeight: '700' }}>{aiCms.viewAllLabel}</Text>
+          </Pressable>
+        </View>
+        <View style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginTop: 5 }}>
+          <View style={{ paddingHorizontal: 7, paddingVertical: 2, borderRadius: 100, backgroundColor: '#713B32', borderWidth: 0.5, borderColor: '#C9A84C' }}>
+            <Text style={{ color: '#F0EAD6', fontSize: 10, fontWeight: '800' }}>{aiCms.instantBadge}</Text>
           </View>
-          <Text style={{ color: colors.isLight ? '#7C5205' : colors.goldAccent, fontSize: 11, fontWeight: '600', marginTop: 2 }}>
+          <Text style={{ color: colors.isLight ? '#7C5205' : colors.goldAccent, fontSize: 11, fontWeight: '600', flex: 1, minWidth: 160 }}>
             {aiCms.subtitle}
           </Text>
         </View>
-        <Pressable
-          testID="home.aiAstrologers.viewAll"
-          onPress={() => push(AppRoutes.liveAstrologersScreen, { astrologerType: 'ai' })}
-          style={{
-            paddingHorizontal: 10,
-            paddingVertical: 5,
-            borderRadius: 10,
-            backgroundColor: '#713B32',
-            borderWidth: 1,
-            borderColor: '#C9A84C',
-          }}
-        >
-          <Text style={{ color: '#FFFFFF', fontSize: 12, fontWeight: '700' }}>{aiCms.viewAllLabel}</Text>
-        </Pressable>
       </View>
 
       <ScrollView
@@ -2296,8 +2350,13 @@ function StickyHomeCTAs() {
             elevation: 2,
           }}
         >
-          <AppIcon name="auto_awesome_rounded" color="#FFFFFF" size={15} />
-          <Text numberOfLines={1} ellipsizeMode="tail" style={{ marginLeft: 6, color: '#FFFFFF', fontSize: 11.5, fontWeight: '800' }}>
+          <AppIcon name="auto_awesome_rounded" color="#FFFFFF" size={15} style={{ flexShrink: 0 }} />
+          <Text
+            numberOfLines={1}
+            adjustsFontSizeToFit
+            minimumFontScale={0.7}
+            style={{ marginLeft: 6, color: '#FFFFFF', fontSize: 11.5, fontWeight: '800', flexShrink: 1 }}
+          >
             {stickyCms.chatAiLabel}
           </Text>
         </Pressable>
@@ -2322,8 +2381,13 @@ function StickyHomeCTAs() {
             elevation: 2,
           }}
         >
-          <AppIcon name="call_rounded" color="#FFFFFF" size={15} />
-          <Text numberOfLines={1} ellipsizeMode="tail" style={{ marginLeft: 6, color: '#FFFFFF', fontSize: 11.5, fontWeight: '800' }}>
+          <AppIcon name="call_rounded" color="#FFFFFF" size={15} style={{ flexShrink: 0 }} />
+          <Text
+            numberOfLines={1}
+            adjustsFontSizeToFit
+            minimumFontScale={0.7}
+            style={{ marginLeft: 6, color: '#FFFFFF', fontSize: 11.5, fontWeight: '800', flexShrink: 1 }}
+          >
             {stickyCms.callHumanLabel}
           </Text>
         </Pressable>
@@ -2353,6 +2417,8 @@ export default function HomeDashboardScreen() {
     } catch { }
   };
 
+  const isHomeFocusedRef = useRef(true);
+
   useEffect(() => {
     // 1. Instantly load cached real astrologers from AsyncStorage for 0ms initial render
     AsyncStorage.getItem(STORAGE_REAL_ASTROLOGERS_KEY).then((cached) => {
@@ -2366,16 +2432,25 @@ export default function HomeDashboardScreen() {
       }
     });
 
-    // 2. Fetch fresh live data and poll gently at 25s intervals
+    const unsubReal = subscribeRealAstrologerUpdates((updated) => {
+      setRealAstrologers(updated);
+    });
+
+    // 2. Fetch fresh live data and poll every 5s while screen is focused & app active
     loadData(true);
-    const poll = setInterval(() => loadData(true), 25000);
+    const poll = setInterval(() => {
+      if (isHomeFocusedRef.current && AppState.currentState === 'active') {
+        loadData(true);
+      }
+    }, 5000);
     const appStateSub = AppState.addEventListener('change', (state) => {
-      if (state === 'active') {
+      if (state === 'active' && isHomeFocusedRef.current) {
         setRefreshKey((k) => k + 1);
         loadData(true);
       }
     });
     return () => {
+      unsubReal();
       clearInterval(poll);
       appStateSub.remove();
     };
@@ -2385,16 +2460,24 @@ export default function HomeDashboardScreen() {
   const lastHomeFocusRefreshRef = useRef(0);
   useFocusEffect(
     useCallback(() => {
+      isHomeFocusedRef.current = true;
       if (!hasMountedHomeRef.current) {
         hasMountedHomeRef.current = true;
         lastHomeFocusRefreshRef.current = Date.now();
-        return;
+        return () => {
+          isHomeFocusedRef.current = false;
+        };
       }
       const now = Date.now();
-      if (now - lastHomeFocusRefreshRef.current < 15000) return;
-      lastHomeFocusRefreshRef.current = now;
-      setRefreshKey((k) => k + 1);
-      useAppScreensCmsStore.getState().fetchConfig(true);
+      if (now - lastHomeFocusRefreshRef.current >= 1500) {
+        lastHomeFocusRefreshRef.current = now;
+        loadData(true);
+        setRefreshKey((k) => k + 1);
+        useAppScreensCmsStore.getState().fetchConfig(true);
+      }
+      return () => {
+        isHomeFocusedRef.current = false;
+      };
     }, [])
   );
 

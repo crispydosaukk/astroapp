@@ -107,12 +107,10 @@ export default function SplashScreen() {
 
       const { isAuthenticated: authedNow, hasCompletedOnboarding: onboardedNow } = useAuthStore.getState();
 
-      if (hasValidAstroSession && (activePortal === 'astrologer' || !authedNow)) {
+      if (hasValidAstroSession && activePortal === 'astrologer' && !authedNow) {
         go(AppRoutes.astrologerDashboardScreen);
       } else if (authedNow) {
         go(AppRoutes.homeDashboardScreen);
-      } else if (hasValidAstroSession) {
-        go(AppRoutes.astrologerDashboardScreen);
       } else if (onboardedNow) {
         go(AppRoutes.signInScreen);
       } else {

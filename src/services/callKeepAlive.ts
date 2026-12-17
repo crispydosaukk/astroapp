@@ -1,7 +1,13 @@
 import { NativeModules, Platform } from 'react-native';
 
 const CallKeepAliveNative = NativeModules.CallKeepAlive as
-  | { setCallActive?: (active: boolean) => Promise<boolean> }
+  | {
+      setCallActive?: (active: boolean) => Promise<boolean>;
+      startOutgoingRingback?: () => Promise<boolean>;
+      startIncomingRingtone?: () => Promise<boolean>;
+      playCallConnectedCue?: () => Promise<boolean>;
+      stopCallSounds?: () => Promise<boolean>;
+    }
   | undefined;
 
 /**
@@ -20,4 +26,32 @@ export async function setCallKeepAlive(active: boolean): Promise<void> {
   } catch {
     // Non-fatal fallback if native module hasn't been linked
   }
+}
+
+export async function startOutgoingRingback(): Promise<void> {
+  if (Platform.OS === 'web') return;
+  try {
+    await CallKeepAliveNative?.startOutgoingRingback?.();
+  } catch {}
+}
+
+export async function startIncomingRingtone(): Promise<void> {
+  if (Platform.OS === 'web') return;
+  try {
+    await CallKeepAliveNative?.startIncomingRingtone?.();
+  } catch {}
+}
+
+export async function playCallConnectedCue(): Promise<void> {
+  if (Platform.OS === 'web') return;
+  try {
+    await CallKeepAliveNative?.playCallConnectedCue?.();
+  } catch {}
+}
+
+export async function stopCallSounds(): Promise<void> {
+  if (Platform.OS === 'web') return;
+  try {
+    await CallKeepAliveNative?.stopCallSounds?.();
+  } catch {}
 }

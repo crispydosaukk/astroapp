@@ -50,12 +50,14 @@ function TabItem({
       style={{ flex: 1 }}
     >
       <Animated.View
-        style={[{ flex: 1, marginHorizontal: 4, marginVertical: 8, borderRadius: 24, alignItems: 'center', justifyContent: 'center' }, pill]}
+        style={[{ flex: 1, marginHorizontal: 1.5, marginVertical: 8, borderRadius: 24, alignItems: 'center', justifyContent: 'center' }, pill]}
       >
         <AppIcon name={active ? spec.activeIcon : spec.icon} color={color} size={22} />
         <Animated.Text
           allowFontScaling={false}
           numberOfLines={1}
+          adjustsFontSizeToFit
+          minimumFontScale={0.85}
           ellipsizeMode="tail"
           style={{
             marginTop: 3,

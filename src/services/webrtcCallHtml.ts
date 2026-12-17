@@ -145,6 +145,7 @@ export function buildWebRtcCallHtml(params: {
       var remoteStream = null;
       var pollTimer = null;
       var keepAliveTimer = null;
+      var watchdogTimer = null;
       var disconnectedTimer = null;
       var wakeLockSentinel = null;
       var audioKeepAliveCtx = null;
@@ -160,6 +161,16 @@ export function buildWebRtcCallHtml(params: {
       var lastRestartReqAt = 0;
       var isRestartingIce = false;
       var iceRestartCount = 0;
+      var lastIceRestartAt = 0;
+      var pollFetchInFlight = false;
+      var connectedAtMs = 0;
+      var hadInboundMedia = false;
+      var lastFlowOkAt = 0;
+      var lastInboundAudioBytes = -1;
+      var lastOutboundAudioBytes = -1;
+      var inboundStallTicks = 0;
+      var outboundStallTicks = 0;
+      var micRecovering = false;
       var seenCands = {};
       var pendingIce = [];
 
@@ -239,6 +250,7 @@ export function buildWebRtcCallHtml(params: {
         stopped = true;
         if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
         if (keepAliveTimer) { clearInterval(keepAliveTimer); keepAliveTimer = null; }
+        if (watchdogTimer) { clearInterval(watchdogTimer); watchdogTimer = null; }
         if (disconnectedTimer) { clearTimeout(disconnectedTimer); disconnectedTimer = null; }
         try {
           if (wakeLockSentinel && wakeLockSentinel.release) {
@@ -422,8 +434,20 @@ export function buildWebRtcCallHtml(params: {
       }
 
       async function performCustomerIceRestart() {
-        if (stopped || ending || !pc || ROLE !== 'customer' || isRestartingIce || iceRestartCount >= 6) return;
+        var now = Date.now();
+        if (
+          stopped ||
+          ending ||
+          !pc ||
+          ROLE !== 'customer' ||
+          isRestartingIce ||
+          iceRestartCount >= 8 ||
+          now - lastIceRestartAt < 8000
+        ) {
+          return;
+        }
         isRestartingIce = true;
+        lastIceRestartAt = now;
         iceRestartCount += 1;
         try {
           var nextEpoch = Date.now();
@@ -489,6 +513,133 @@ export function buildWebRtcCallHtml(params: {
             }
           ).catch(function(){});
         } catch (e) {}
+      }
+
+      async function recoverMicTrackIfEnded() {
+        if (stopped || ending || micMuted || micRecovering || !pc) return;
+        var curAudio = localStream && localStream.getAudioTracks ? localStream.getAudioTracks()[0] : null;
+        if (curAudio && curAudio.readyState === 'live') {
+          if (!curAudio.enabled) curAudio.enabled = true;
+          return;
+        }
+        micRecovering = true;
+        try {
+          var freshStream = await navigator.mediaDevices.getUserMedia({
+            audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+            video: false
+          });
+          var freshTrack = freshStream && freshStream.getAudioTracks ? freshStream.getAudioTracks()[0] : null;
+          if (!freshTrack || stopped || ending || !pc) return;
+          freshTrack.enabled = !micMuted;
+          if (localStream) {
+            if (curAudio) {
+              try { localStream.removeTrack(curAudio); curAudio.stop(); } catch (e) {}
+            }
+            localStream.addTrack(freshTrack);
+          } else {
+            localStream = freshStream;
+          }
+          var audioSender = pc.getSenders().find(function(s) {
+            return s.track ? s.track.kind === 'audio' : true;
+          });
+          if (audioSender && audioSender.replaceTrack) {
+            await audioSender.replaceTrack(freshTrack);
+          } else {
+            pc.addTrack(freshTrack, localStream);
+          }
+        } catch (e) {
+        } finally {
+          micRecovering = false;
+        }
+      }
+
+      function startMediaAndRtpWatchdog() {
+        if (watchdogTimer) clearInterval(watchdogTimer);
+        watchdogTimer = setInterval(async function() {
+          if (stopped || ending || !pc) return;
+          try {
+            if (audioKeepAliveCtx && audioKeepAliveCtx.state === 'suspended' && audioKeepAliveCtx.resume) {
+              audioKeepAliveCtx.resume().catch(function(){});
+            }
+          } catch (e) {}
+
+          try {
+            if (remoteStream && remoteStream.getAudioTracks) {
+              remoteStream.getAudioTracks().forEach(function(t) {
+                if (!t.enabled) t.enabled = true;
+              });
+              var targetEl = IS_VIDEO ? remoteVideo : remoteAudio;
+              if (targetEl) {
+                if (targetEl.srcObject !== remoteStream) {
+                  targetEl.srcObject = remoteStream;
+                }
+                if (targetEl.muted) targetEl.muted = false;
+                if (targetEl.volume < 1) targetEl.volume = 1.0;
+                if (targetEl.paused) {
+                  attemptPlayMedia();
+                }
+              }
+            }
+          } catch (e) {}
+
+          recoverMicTrackIfEnded();
+
+          try {
+            if (!pc.getStats) return;
+            var stats = await pc.getStats();
+            if (stopped || ending || !pc) return;
+            var inBytes = 0;
+            var outBytes = 0;
+            var hasIn = false;
+            var hasOut = false;
+            stats.forEach(function(report) {
+              if (!report) return;
+              var k = report.kind || report.mediaType;
+              if (report.type === 'inbound-rtp' && k === 'audio') {
+                hasIn = true;
+                inBytes += Number(report.bytesReceived || 0);
+              } else if (report.type === 'outbound-rtp' && k === 'audio') {
+                hasOut = true;
+                outBytes += Number(report.bytesSent || 0);
+              }
+            });
+
+            var now = Date.now();
+            if (hasIn && inBytes > 0) hadInboundMedia = true;
+
+            if (hasIn && lastInboundAudioBytes >= 0) {
+              if (inBytes > lastInboundAudioBytes) {
+                inboundStallTicks = 0;
+                lastFlowOkAt = now;
+              } else if (hadInboundMedia) {
+                inboundStallTicks += 1;
+              }
+            }
+            if (hasIn) lastInboundAudioBytes = inBytes;
+
+            if (hasOut && lastOutboundAudioBytes >= 0) {
+              if (outBytes > lastOutboundAudioBytes) {
+                outboundStallTicks = 0;
+                lastFlowOkAt = now;
+              } else if (!micMuted && connectedAtMs && now - connectedAtMs > 6000) {
+                outboundStallTicks += 1;
+              }
+            }
+            if (hasOut) lastOutboundAudioBytes = outBytes;
+
+            if (lastFlowOkAt && now - lastFlowOkAt < 4000 && iceRestartCount > 0 && now - lastIceRestartAt > 15000) {
+              iceRestartCount = 0;
+            }
+
+            // If audio RTP freezes for 6s+ (3 x 2s ticks), re-kick media playback and recover ICE path cleanly
+            if ((inboundStallTicks >= 3 || outboundStallTicks >= 3) && (hadInboundMedia || (connectedAtMs && now - connectedAtMs > 10000))) {
+              inboundStallTicks = 0;
+              outboundStallTicks = 0;
+              attemptPlayMedia();
+              requestIceRestart();
+            }
+          } catch (e) {}
+        }, 2000);
       }
 
       function attachDataChannel(ch) {
@@ -639,10 +790,12 @@ export function buildWebRtcCallHtml(params: {
             if (stopped || ending) return;
             if (st === 'connected' || st === 'completed') {
               if (disconnectedTimer) { clearTimeout(disconnectedTimer); disconnectedTimer = null; }
+              if (!connectedAtMs) connectedAtMs = Date.now();
+              lastFlowOkAt = Date.now();
               isRestartingIce = false;
-              iceRestartCount = 0;
               if (IS_VIDEO) statusWrap.style.display = 'none';
               else statusTitle.textContent = 'Connected';
+              attemptPlayMedia();
             } else if (st === 'disconnected') {
               if (!disconnectedTimer) {
                 disconnectedTimer = setTimeout(function() {
@@ -677,6 +830,8 @@ export function buildWebRtcCallHtml(params: {
             if (!ev.candidate) return;
             sendIceCandidate(ROLE === 'customer' ? 'offerCandidates' : 'answerCandidates', ev.candidate);
           };
+
+          startMediaAndRtpWatchdog();
 
           if (ROLE === 'customer') {
             try {
@@ -719,7 +874,8 @@ export function buildWebRtcCallHtml(params: {
             });
 
             pollTimer = setInterval(function() {
-              if (stopped || ending) return;
+              if (stopped || ending || pollFetchInFlight) return;
+              pollFetchInFlight = true;
               fetch(roomUrl())
                 .then(function(r) { return r.ok ? r.json() : null; })
                 .then(async function(doc) {
@@ -749,13 +905,14 @@ export function buildWebRtcCallHtml(params: {
                   isRestartingIce = false;
                   await pc.setRemoteDescription(new RTCSessionDescription({ type: typ, sdp: sdp }));
                   flushIce();
-                }).catch(function(){});
+                }).catch(function(){}).finally(function() { pollFetchInFlight = false; });
               pollCandidates('answerCandidates');
             }, 1200);
           } else {
             statusTitle.textContent = 'Joining live customer stream...';
             pollTimer = setInterval(function() {
-              if (stopped || ending) return;
+              if (stopped || ending || pollFetchInFlight) return;
+              pollFetchInFlight = true;
               fetch(roomUrl())
                 .then(function(r) { return r.ok ? r.json() : null; })
                 .then(async function(doc) {
@@ -803,7 +960,7 @@ export function buildWebRtcCallHtml(params: {
                     }
                   );
                   flushIce();
-                }).catch(function(){});
+                }).catch(function(){}).finally(function() { pollFetchInFlight = false; });
               pollCandidates('offerCandidates');
             }, 1200);
           }

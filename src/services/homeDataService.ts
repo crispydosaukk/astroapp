@@ -435,25 +435,40 @@ async function fetchDirectFirestoreRealAstrologers(): Promise<{
   items: LiveAstrologer[];
 }> {
   try {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 7000);
     // IMPORTANT: Do NOT append custom query params like `&_t=...` to Firestore REST API
     // because Google Firestore rejects unknown query parameters with HTTP 400 INVALID_ARGUMENT.
-    const res = await fetch(
-      'https://firestore.googleapis.com/v1/projects/astroparihar-85e2d/databases/(default)/documents/astrologers?pageSize=100',
-      {
+    const rawDocs: any[] = [];
+    let pageToken: string | undefined;
+    for (let page = 0; page < 5; page++) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 7000);
+      const url = pageToken
+        ? `https://firestore.googleapis.com/v1/projects/astroparihar-85e2d/databases/(default)/documents/astrologers?pageSize=100&pageToken=${encodeURIComponent(pageToken)}`
+        : 'https://firestore.googleapis.com/v1/projects/astroparihar-85e2d/databases/(default)/documents/astrologers?pageSize=100';
+      const res = await fetch(url, {
         signal: controller.signal,
         cache: 'no-store',
-        headers: { 'Cache-Control': 'no-cache, no-store, must-revalidate' },
+        headers: {
+          'Cache-Control': 'no-cache, no-store, must-revalidate',
+          Pragma: 'no-cache',
+        },
+      });
+      clearTimeout(timer);
+      if (!res.ok) return { ok: false, items: [] };
+      const json = await res.json();
+      if (Array.isArray(json.documents)) {
+        rawDocs.push(...json.documents);
       }
-    );
-    clearTimeout(timer);
-    if (!res.ok) return { ok: false, items: [] };
-    const json = await res.json();
-    if (!Array.isArray(json.documents)) return { ok: true, items: [] };
+      if (json.nextPageToken) {
+        pageToken = String(json.nextPageToken);
+      } else {
+        break;
+      }
+    }
+    if (rawDocs.length === 0) return { ok: true, items: [] };
 
     const allVerified: LiveAstrologer[] = [];
-    for (const doc of json.documents) {
+    for (const doc of rawDocs) {
       const id = doc.name ? doc.name.split('/').pop() : '';
       const f = doc.fields || {};
       const status = String(f.status?.stringValue || '').toLowerCase().trim();
@@ -606,6 +621,10 @@ async function fetchBackendRealAstrologers(): Promise<{
     const res = await fetch(`${API_ENDPOINTS.astrologers}?type=real`, {
       signal: controller.signal,
       cache: 'no-store',
+      headers: {
+        'Cache-Control': 'no-cache, no-store, must-revalidate',
+        Pragma: 'no-cache',
+      },
     });
     clearTimeout(timer);
     if (!res.ok) return { ok: false, items: [] };
@@ -658,6 +677,60 @@ async function fetchBackendRealAstrologers(): Promise<{
 let memoryCachedRealAstrologers: LiveAstrologer[] | null = null;
 let lastRealFetchTime = 0;
 let inFlightRealPromise: Promise<LiveAstrologer[]> | null = null;
+const realStatusListeners = new Set<(items: LiveAstrologer[]) => void>();
+
+export function subscribeRealAstrologerUpdates(
+  listener: (items: LiveAstrologer[]) => void
+): () => void {
+  realStatusListeners.add(listener);
+  return () => {
+    realStatusListeners.delete(listener);
+  };
+}
+
+function notifyRealListeners(items: LiveAstrologer[]) {
+  for (const fn of realStatusListeners) {
+    try {
+      fn(items);
+    } catch {}
+  }
+}
+
+/**
+ * Immediately reflect a local Online/Offline toggle into in-memory & AsyncStorage
+ * customer lists while forcing the next fetchRealAstrologers call to bypass TTL.
+ */
+export function patchCachedRealAstrologerOnline(astrologerId: string, isOnline: boolean): void {
+  if (!astrologerId) return;
+  lastRealFetchTime = 0;
+  const applyPatch = (list: LiveAstrologer[]): LiveAstrologer[] =>
+    list
+      .map((a) => (a.id === astrologerId ? { ...a, isOnline } : a))
+      .sort((a, b) => Number(b.isOnline) - Number(a.isOnline));
+
+  if (memoryCachedRealAstrologers && memoryCachedRealAstrologers.length > 0) {
+    memoryCachedRealAstrologers = applyPatch(memoryCachedRealAstrologers);
+    AsyncStorage.setItem(
+      STORAGE_REAL_ASTROLOGERS_KEY,
+      JSON.stringify(memoryCachedRealAstrologers)
+    ).catch(() => {});
+    notifyRealListeners(memoryCachedRealAstrologers);
+    return;
+  }
+
+  AsyncStorage.getItem(STORAGE_REAL_ASTROLOGERS_KEY)
+    .then((raw) => {
+      if (!raw) return;
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed) && parsed.length > 0) {
+        const updated = applyPatch(parsed);
+        memoryCachedRealAstrologers = updated;
+        AsyncStorage.setItem(STORAGE_REAL_ASTROLOGERS_KEY, JSON.stringify(updated)).catch(() => {});
+        notifyRealListeners(updated);
+      }
+    })
+    .catch(() => {});
+}
 
 let memoryCachedAiAstrologers: LiveAstrologer[] | null = null;
 let lastAiFetchTime = 0;
@@ -746,7 +819,7 @@ async function fetchDirectFirestoreAiAstrologers(): Promise<LiveAstrologer[]> {
  */
 export async function fetchRealAstrologers(forceFresh = false): Promise<LiveAstrologer[]> {
   const now = Date.now();
-  if (!forceFresh && memoryCachedRealAstrologers && (now - lastRealFetchTime < 25000)) {
+  if (!forceFresh && memoryCachedRealAstrologers && (now - lastRealFetchTime < 3000)) {
     return memoryCachedRealAstrologers;
   }
 
@@ -778,6 +851,7 @@ export async function fetchRealAstrologers(forceFresh = false): Promise<LiveAstr
           STORAGE_REAL_ASTROLOGERS_KEY,
           JSON.stringify(directRes.items)
         ).catch(() => {});
+        notifyRealListeners(directRes.items);
         return directRes.items;
       }
 
@@ -790,6 +864,7 @@ export async function fetchRealAstrologers(forceFresh = false): Promise<LiveAstr
           STORAGE_REAL_ASTROLOGERS_KEY,
           JSON.stringify(apiRes.items)
         ).catch(() => {});
+        notifyRealListeners(apiRes.items);
         return apiRes.items;
       }
 

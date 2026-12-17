@@ -1584,8 +1584,8 @@ export const TRANSLATIONS: Record<AppLanguage, TranslationMap> = {
   },
   "Tamil": {
     "nav.home": "முகப்பு",
-    "nav.aiAstro": "AI ஆஸ்ட்ரோ",
-    "nav.astrologers": "ஜோதிடர்கள்",
+    "nav.aiAstro": "AI ஜோதி",
+    "nav.astrologers": "ஜோதிடர்",
     "nav.services": "சேவைகள்",
     "nav.profile": "சுயவிவரம்",
     "Home": "முகப்பு",
@@ -1845,8 +1845,8 @@ export const TRANSLATIONS: Record<AppLanguage, TranslationMap> = {
     "Check Ashtakoot planetary harmony for marriage": "திருமணத்திற்கான அஷ்டகூட கிரக பொருத்தத்தை சோதிக்கவும்",
     "Talk to Verified Astrologers": "சரிபார்க்கப்பட்ட ஜோதிடர்களுடன் பேசுங்கள்",
     "Authentic Human Gurus from Backend Onboarding": "உண்மையான மற்றும் அனுபவம் வாய்ந்த ஜோதிடர்கள்",
-    "Consult Now": "இப்போதே ஆலோசிக்கவும்",
-    "Verified": "சரிபார்க்கப்பட்டது",
+    "Consult Now": "ஆலோசிக்கவும்",
+    "Verified": "சரிபார்த்தது",
     "24/7 EXPERT ASTROLOGERS • INSTANT AI": "24/7 நிபுணத்துவ ஜோதிடர்கள் • உடனடி AI",
     "✦ 24/7 AI Expert Astrologers": "✦ 24/7 AI நிபுணத்துவ ஜோதிடர்கள்",
     "Instant": "உடனடி",
@@ -1854,8 +1854,8 @@ export const TRANSLATIONS: Record<AppLanguage, TranslationMap> = {
     "Sub-Second Vedic Calculations Powered by AstroParihar AI": "ஆஸ்ட்ரோபரிஹார் AI மூலம் நொடிகளில் வேத கணிப்புகள்",
     "Chat AI": "AI அரட்டை",
     "<1s reply": "<1 வினாடி பதில்",
-    "Chat with AI Astrologer": "AI ஜோதிடருடன் உரையாடுங்கள்",
-    "Call Astrologer": "ஜோதிடருக்கு அழைக்கவும்",
+    "Chat with AI Astrologer": "AI அரட்டை",
+    "Call Astrologer": "ஜோதிடர் அழைப்பு",
     "Balance": "இருப்பு",
     "Balance:": "இருப்பு:",
     "Listen": "கேளுங்கள்",
@@ -1967,7 +1967,7 @@ export const TRANSLATIONS: Record<AppLanguage, TranslationMap> = {
     "Detailed PDF reports": "விரிவான PDF அறிக்கைகள்",
     "24/7 AI Vedic Astrologer": "24/7 AI வேத ஜோதிடர்",
     "Ask your Kundli questions anytime with our intelligent spiritual AI guide.": "எங்கள் ஆன்மீக AI ஜோதிடரிடம் உங்கள் ஜாதகக் கேள்விகளை எப்போது வேண்டுமானாலும் கேளுங்கள்.",
-    "Chat Now": "இப்போதே அரட்டையடிக்கவும்",
+    "Chat Now": "இப்போது அரட்டை",
     "Daily Shubh Muhurat & Panchang": "தினசரி சுப முகூர்த்தம் & பஞ்சாங்கம்",
     "Find the most auspicious planetary hours for ceremonies and business decisions.": "சுப காரியங்கள் மற்றும் தொழில் முடிவுகளுக்கான சிறந்த நேரத்தைக் கண்டறியுங்கள்.",
     "Daily Vedic Guide": "தினசரி வேத வழிகாட்டி",
@@ -1977,7 +1977,7 @@ export const TRANSLATIONS: Record<AppLanguage, TranslationMap> = {
     "Vedic Engine & Astrologer": "வேத எஞ்சின் & ஜோதிடர்",
     "AI Calculation Engine": "AI கணக்கீட்டு எஞ்சின்",
     "Vedic Master Persona": "வேத ஜோதிட குரு",
-    "Recharge Wallet": "வாலட்டை ரீசார்ஜ் செய்யவும்",
+    "Recharge Wallet": "வாலட் ரீசார்ஜ்",
     "Instant credit for AI & Astrologer Consultations": "AI & ஜோதிட ஆலோசனைகளுக்கான உடனடி இருப்பு",
     "Current Balance": "தற்போதைய இருப்பு",
     "Consultation Rate": "ஆலோசனை கட்டணம்",
@@ -2734,8 +2734,8 @@ export const TRANSLATIONS: Record<AppLanguage, TranslationMap> = {
   },
   "Malayalam": {
     "nav.home": "ഹോം",
-    "nav.aiAstro": "AI ആസ്ട്രോ",
-    "nav.astrologers": "ജ്യോത്സ്യന്മാർ",
+    "nav.aiAstro": "AI ജ്യോതി",
+    "nav.astrologers": "ജ്യോതിഷി",
     "nav.services": "സേവനങ്ങൾ",
     "nav.profile": "പ്രൊഫൈൽ",
     "Home": "ഹോം",
@@ -2995,8 +2995,8 @@ export const TRANSLATIONS: Record<AppLanguage, TranslationMap> = {
     "Check Ashtakoot planetary harmony for marriage": "വിവാഹത്തിനായി അഷ്ടകൂട ഗ്രഹ പൊരുത്തം പരിശോധിക്കുക",
     "Talk to Verified Astrologers": "സ്ഥിരീകരിച്ച ജ്യോത്സ്യന്മാരുമായി സംസാരിക്കുക",
     "Authentic Human Gurus from Backend Onboarding": "പരിചയസമ്പന്നരായ യഥാർത്ഥ വൈദിക ജ്യോത്സ്യന്മാർ",
-    "Consult Now": "ഇപ്പോൾ ആലോചിക്കുക",
-    "Verified": "സ്ഥിരീകരിച്ചു",
+    "Consult Now": "ആലോചിക്കുക",
+    "Verified": "അംഗീകൃതം",
     "24/7 EXPERT ASTROLOGERS • INSTANT AI": "24/7 വിദഗ്ദ്ധ ജ്യോത്സ്യന്മാർ • തൽക്ഷണ AI",
     "✦ 24/7 AI Expert Astrologers": "✦ 24/7 വിദഗ്ദ്ധ AI ജ്യോത്സ്യന്മാർ",
     "Instant": "തൽക്ഷണം",
@@ -3004,8 +3004,8 @@ export const TRANSLATIONS: Record<AppLanguage, TranslationMap> = {
     "Sub-Second Vedic Calculations Powered by AstroParihar AI": "ആസ്ട്രോപരിഹാർ AI നൽകുന്ന അതിവേഗ ഗ്രഹഗണനകൾ",
     "Chat AI": "AI ചാറ്റ്",
     "<1s reply": "<1 സെ. മറുപടി",
-    "Chat with AI Astrologer": "AI ജ്യോത്സ്യനുമായി ചാറ്റ് ചെയ്യുക",
-    "Call Astrologer": "ജ്യോത്സ്യനെ വിളിക്കുക",
+    "Chat with AI Astrologer": "AI ചാറ്റ്",
+    "Call Astrologer": "ജ്യോതിഷി കോൾ",
     "Balance": "ബാക്കി തുക",
     "Balance:": "ബാക്കി തുക:",
     "Listen": "കേൾക്കുക",
@@ -3117,7 +3117,7 @@ export const TRANSLATIONS: Record<AppLanguage, TranslationMap> = {
     "Detailed PDF reports": "വിശദമായ PDF റിപ്പോർട്ടുകൾ",
     "24/7 AI Vedic Astrologer": "24/7 AI വൈദിക ജ്യോത്സ്യൻ",
     "Ask your Kundli questions anytime with our intelligent spiritual AI guide.": "ഞങ്ങളുടെ ആത്മീയ AI ഗൈഡിലൂടെ ജാതക സംശയങ്ങൾ എപ്പോൾ വേണമെങ്കിലും ചോദിക്കാം.",
-    "Chat Now": "ഇപ്പോൾ ചാറ്റ് ചെയ്യുക",
+    "Chat Now": "ഇപ്പോൾ ചാറ്റ്",
     "Daily Shubh Muhurat & Panchang": "ദിവസേനയുള്ള ശുഭ മുഹൂർത്തവും പഞ്ചാംഗവും",
     "Find the most auspicious planetary hours for ceremonies and business decisions.": "ശുഭ കർമ്മങ്ങൾക്കും ബിസിനസ്സ് തീരുമാനങ്ങൾക്കുമുള്ള ഉത്തമ സമയം കണ്ടെത്തുക.",
     "Daily Vedic Guide": "ദൈനംദിന വൈദിക വഴികാട്ടി",
@@ -3127,7 +3127,7 @@ export const TRANSLATIONS: Record<AppLanguage, TranslationMap> = {
     "Vedic Engine & Astrologer": "വൈദിക എഞ്ചിൻ & ജ്യോത്സ്യൻ",
     "AI Calculation Engine": "AI കണക്കുകൂട്ടൽ എഞ്ചിൻ",
     "Vedic Master Persona": "വൈദിക ജ്യോതിഷ ഗുരു",
-    "Recharge Wallet": "വാലറ്റ് റീചാർജ് ചെയ്യുക",
+    "Recharge Wallet": "വാലറ്റ് റീചാർജ്",
     "Instant credit for AI & Astrologer Consultations": "AI & ജ്യോതിഷ കൺസൾട്ടേഷനുകൾക്കായി തൽക്ഷണ ക്രെഡിറ്റ്",
     "Current Balance": "നിലവിലെ ബാലൻസ്",
     "Consultation Rate": "കൺസൾട്ടേഷൻ നിരക്ക്",
@@ -4402,15 +4402,27 @@ export function translateStringWithDict(text: string, lang: AppLanguage): string
     }
   }
 
-  // 3. Compounds with bullets " • " or " | " or " · "
-  if (trimmed.includes(' • ') || trimmed.includes(' | ') || trimmed.includes(' · ')) {
-    const delim = trimmed.includes(' • ') ? ' • ' : trimmed.includes(' | ') ? ' | ' : ' · ';
-    const parts = trimmed.split(delim);
-    const translatedParts = parts.map((part) => translateStringWithDict(part, lang));
-    return `${leadWs}${translatedParts.join(delim)}${trailWs}`;
+  // 3. Compounds with bullets " • " or " | " or " · " (including multi-line bullets like "Online •\nInstant Connect")
+  if (/[•·|]/.test(trimmed)) {
+    const bulletMatch = trimmed.match(/(\s*[•·|]\s*)/);
+    if (bulletMatch) {
+      const delimChar = trimmed.includes('•') ? ' • ' : trimmed.includes('|') ? ' | ' : ' · ';
+      const parts = trimmed.split(/\s*[•·|]\s*/);
+      if (parts.length > 1) {
+        let anyPartChanged = false;
+        const translatedParts = parts.map((part) => {
+          const tPart = translateStringWithDict(part, lang);
+          if (tPart !== part) anyPartChanged = true;
+          return tPart;
+        });
+        if (anyPartChanged) {
+          return `${leadWs}${translatedParts.join(delimChar)}${trailWs}`;
+        }
+      }
+    }
   }
 
-  // 4. Prefix with colon (e.g. "Balance: ₹0", "Live Consultation: sharma", "Talk to AI Astrologer: Acharya")
+  // 4. Prefix with colon (e.g. "Balance: ₹0", "Duration:", "Live Consultation: sharma")
   const colonMatch = trimmed.match(/^([^:\n]+):\s*(.*)$/);
   if (colonMatch) {
     const prefix = colonMatch[1].trim();
@@ -4425,12 +4437,12 @@ export function translateStringWithDict(text: string, lang: AppLanguage): string
         }
       }
     }
-    if (!trPrefix && trimmed.endsWith(':') === false) {
+    if (!trPrefix) {
       trPrefix = map[`${prefix}:`]?.replace(/:$/, '');
     }
     if (trPrefix) {
       const trRest = rest ? translateStringWithDict(rest, lang) : '';
-      return `${leadWs}${trPrefix}: ${trRest}${trailWs}`.trimEnd();
+      return rest ? `${leadWs}${trPrefix}: ${trRest}${trailWs}`.trimEnd() : `${leadWs}${trPrefix}:${trailWs}`;
     }
   }
 
@@ -4815,6 +4827,65 @@ export function translateStringWithDict(text: string, lang: AppLanguage): string
     if (lang === 'Tamil') return `${leadWs}${timeVal} வரை${trailWs}`;
     if (lang === 'Kannada') return `${leadWs}${timeVal} ವರೆಗೆ${trailWs}`;
     if (lang === 'Malayalam') return `${leadWs}${timeVal} വരെ${trailWs}`;
+  }
+
+  // B2. "Reviews (3)", "Purchased Guides (2)", "<Label> (<N>)"
+  const labelParenCountMatch = trimmed.match(/^([A-Za-z][A-Za-z\s/&'-]+?)\s*\((\d+)\)$/);
+  if (labelParenCountMatch) {
+    const baseLbl = labelParenCountMatch[1].trim();
+    const cntNum = labelParenCountMatch[2];
+    const trBase = translateStringWithDict(baseLbl, lang);
+    if (trBase !== baseLbl) {
+      return `${leadWs}${trBase} (${cntNum})${trailWs}`;
+    }
+  }
+
+  // B3. "About <Astrologer Name>" (e.g., "About Kv")
+  const aboutWhoMatch = trimmed.match(/^About\s+(.+)$/i);
+  if (aboutWhoMatch) {
+    const who = translateStringWithDict(aboutWhoMatch[1].trim(), lang);
+    if (lang === 'Telugu') return `${leadWs}${who} గురించి${trailWs}`;
+    if (lang === 'Hindi') return `${leadWs}${who} के बारे में${trailWs}`;
+    if (lang === 'Tamil') return `${leadWs}${who} பற்றி${trailWs}`;
+    if (lang === 'Kannada') return `${leadWs}${who} ಬಗ್ಗೆ${trailWs}`;
+    if (lang === 'Malayalam') return `${leadWs}${who} സംബന്ധിച്ച്${trailWs}`;
+  }
+
+  // B4. "Welcome, <Name>!" and "7 completed today"
+  const welcomeNameMatch = trimmed.match(/^Welcome,\s*(.+?)!*$/i);
+  if (welcomeNameMatch) {
+    const nm = welcomeNameMatch[1].trim();
+    if (lang === 'Telugu') return `${leadWs}స్వాగతం, ${nm}!${trailWs}`;
+    if (lang === 'Hindi') return `${leadWs}स्वागत है, ${nm}!${trailWs}`;
+    if (lang === 'Tamil') return `${leadWs}வரவேற்கிறோம், ${nm}!${trailWs}`;
+    if (lang === 'Kannada') return `${leadWs}ಸ್ವಾಗತ, ${nm}!${trailWs}`;
+    if (lang === 'Malayalam') return `${leadWs}സ്വാഗതം, ${nm}!${trailWs}`;
+  }
+
+  const completedTodayMatch = trimmed.match(/^(\d+)\s+completed today$/i);
+  if (completedTodayMatch) {
+    const cnt = completedTodayMatch[1];
+    if (lang === 'Telugu') return `${leadWs}ఈ రోజు ${cnt} పూర్తయ్యాయి${trailWs}`;
+    if (lang === 'Hindi') return `${leadWs}आज ${cnt} पूर्ण${trailWs}`;
+    if (lang === 'Tamil') return `${leadWs}இன்று ${cnt} முடிந்தன${trailWs}`;
+    if (lang === 'Kannada') return `${leadWs}ಇಂದು ${cnt} ಪೂರ್ಣಗೊಂಡಿವೆ${trailWs}`;
+    if (lang === 'Malayalam') return `${leadWs}ഇന്ന് ${cnt} പൂർത്തിയായി${trailWs}`;
+  }
+
+  // B5. Comma-separated lists like "Hindi, English, Telugu" or "Vedic Astrology, Prashna, KP Astrology"
+  if (trimmed.includes(', ') && !/[.!?]$/.test(trimmed)) {
+    const commaParts = trimmed.split(/\s*,\s*/);
+    if (commaParts.length >= 2 && commaParts.length <= 10 && commaParts.every((p) => p.length > 0 && p.length <= 42)) {
+      let anyCommaChanged = false;
+      const trCommaParts = commaParts.map((part) => {
+        const tPart = translateStringWithDict(part, lang);
+        if (tPart !== part) anyCommaChanged = true;
+        return tPart;
+      });
+      if (anyCommaChanged) {
+        return `${leadWs}${trCommaParts.join(', ')}${trailWs}`;
+      }
+    }
   }
 
   // B. "1 Online" / "28 Online"

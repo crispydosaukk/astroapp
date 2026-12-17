@@ -233,7 +233,7 @@ export function VedicKundliChart({
 
   // Screen sizing
   const windowWidth = Dimensions.get('window').width;
-  const chartOuterSize = Math.min(windowWidth - (compact ? 20 : 28), 376);
+  const chartOuterSize = Math.min(windowWidth - (compact ? 20 : 28), 420);
   const gap = 4;
   const cellSize = Math.floor((chartOuterSize - gap * 5) / 4);
   const centerBoxSize = cellSize * 2 + gap;
@@ -379,9 +379,9 @@ export function VedicKundliChart({
         <View
           style={{
             flexDirection: 'row',
-            marginHorizontal: 16,
+            alignSelf: 'center',
             marginBottom: 12,
-            padding: 3,
+            padding: 4,
             borderRadius: 14,
             backgroundColor: 'rgba(13, 21, 39, 0.92)',
             borderWidth: 1.2,
@@ -396,8 +396,9 @@ export function VedicKundliChart({
               flexDirection: 'row',
               alignItems: 'center',
               justifyContent: 'center',
-              paddingVertical: 7,
-              borderRadius: 11,
+              paddingVertical: 8,
+              paddingHorizontal: 6,
+              borderRadius: 10,
               backgroundColor: currentStyle === 'south-indian' ? '#C9952B' : 'transparent',
               borderWidth: currentStyle === 'south-indian' ? 1 : 0,
               borderColor: currentStyle === 'south-indian' ? '#C9952B' : 'transparent',
@@ -407,13 +408,17 @@ export function VedicKundliChart({
               name="crop_square"
               size={13}
               color={currentStyle === 'south-indian' ? '#0A0E1A' : '#94A3B8'}
-              style={{ marginRight: 5 }}
+              style={{ marginRight: 5, flexShrink: 0 }}
             />
             <Text
+              numberOfLines={1}
+              adjustsFontSizeToFit
+              minimumFontScale={0.72}
               style={{
                 fontSize: 11.5,
                 fontWeight: '800',
                 color: currentStyle === 'south-indian' ? '#0A0E1A' : '#94A3B8',
+                flexShrink: 1,
               }}
             >
               South Indian (Square)
@@ -427,8 +432,9 @@ export function VedicKundliChart({
               flexDirection: 'row',
               alignItems: 'center',
               justifyContent: 'center',
-              paddingVertical: 7,
-              borderRadius: 11,
+              paddingVertical: 8,
+              paddingHorizontal: 6,
+              borderRadius: 10,
               backgroundColor: currentStyle === 'north-indian' ? '#C9952B' : 'transparent',
               borderWidth: currentStyle === 'north-indian' ? 1 : 0,
               borderColor: currentStyle === 'north-indian' ? '#C9952B' : 'transparent',
@@ -438,13 +444,17 @@ export function VedicKundliChart({
               name="diamond"
               size={13}
               color={currentStyle === 'north-indian' ? '#0A0E1A' : '#94A3B8'}
-              style={{ marginRight: 5 }}
+              style={{ marginRight: 5, flexShrink: 0 }}
             />
             <Text
+              numberOfLines={1}
+              adjustsFontSizeToFit
+              minimumFontScale={0.72}
               style={{
                 fontSize: 11.5,
                 fontWeight: '800',
                 color: currentStyle === 'north-indian' ? '#0A0E1A' : '#94A3B8',
+                flexShrink: 1,
               }}
             >
               North Indian (Diamond)
@@ -729,8 +739,8 @@ export function VedicKundliChart({
                       <Text
                         numberOfLines={1}
                         adjustsFontSizeToFit
-                        minimumFontScale={0.62}
-                        style={{ fontSize: 7.5, fontWeight: '800', color: p.style.text, maxWidth: 62 }}
+                        minimumFontScale={0.55}
+                        style={{ fontSize: 7.5, fontWeight: '800', color: p.style.text, maxWidth: 66 }}
                       >
                         {selectedLanguage === 'English'
                           ? p.cleanName.substring(0, 2)
@@ -759,7 +769,7 @@ export function VedicKundliChart({
                 minimumFontScale={0.75}
                 style={{ color: '#FFD700', fontSize: 11.5, fontWeight: '800', letterSpacing: 0.3, flexShrink: 1 }}
               >
-                PLANETARY POSITIONS (GRAHA STHITI)
+                Planetary Positions (Graha Sthiti)
               </Text>
             </View>
             <Text style={{ color: '#94A3B8', fontSize: 10, fontWeight: '600', flexShrink: 0 }}>
@@ -768,7 +778,7 @@ export function VedicKundliChart({
           </View>
 
           {/* Grid of Clean High-Contrast Cards */}
-          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
             {activePlanets.map((p, idx) => (
               <Pressable
                 key={`${p.cleanName}-${idx}`}
@@ -777,7 +787,7 @@ export function VedicKundliChart({
                   onHouseTap?.(p.houseNum, p.signName);
                 }}
                 style={{
-                  width: (chartOuterSize - 6) / 2,
+                  width: (chartOuterSize - 8) / 2,
                   paddingHorizontal: 8,
                   paddingVertical: 8,
                   borderRadius: 12,

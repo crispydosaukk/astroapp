@@ -205,7 +205,7 @@ export async function fetchCalculatedKundli(profile?: {
     // Try live API
     try {
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 4000);
+      const timer = setTimeout(() => controller.abort(), 8000);
       const res = await fetch(`${API_BASE_URL}/kundli/calculate`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },

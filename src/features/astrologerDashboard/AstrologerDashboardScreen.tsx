@@ -53,9 +53,17 @@ import {
   saveAstrologerProfileToFirestore,
   signalCallRoomEnded,
 } from '@/services/consultationService';
+import { patchCachedRealAstrologerOnline } from '@/services/homeDataService';
 import { VedicKundliChart } from '@/components/VedicKundliChart';
+import { LanguagePickerModal } from '@/components/LanguagePickerModal';
 import { fetchCalculatedKundli, KundliChartData } from '@/services/astrologyService';
-import { setCallKeepAlive } from '@/services/callKeepAlive';
+import { useLanguageStore } from '@/theme/languageStore';
+import {
+  playCallConnectedCue,
+  setCallKeepAlive,
+  startIncomingRingtone,
+  stopCallSounds,
+} from '@/services/callKeepAlive';
 import { shareEarningsStatementPdf } from '@/services/earningsPdfService';
 import { AppColors, withAlpha } from '@/theme/colors';
 import { useThemeColors } from '@/theme/themeStore';
@@ -128,6 +136,8 @@ const PRIMARY_SKILL_OPTIONS = [
 export default function AstrologerDashboardScreen() {
   const insets = useSafeAreaInsets();
   const colors = useThemeColors();
+  const selectedLanguage = useLanguageStore((s) => s.selectedLanguage);
+  const [langModalVisible, setLangModalVisible] = useState(false);
   const cms = useAppScreensCmsStore((s) => s.config.astrologerDashboard);
   const loginSupportEmail = useAppScreensCmsStore((s) => s.config.astrologerLogin.adminSupportEmail);
   const adminSupportEmail = cms.blockedSupportEmail || loginSupportEmail || 'admin@astroparihar.com';
@@ -277,6 +287,7 @@ export default function AstrologerDashboardScreen() {
       clearInterval(ringVibrateTimerRef.current);
       ringVibrateTimerRef.current = null;
     }
+    stopCallSounds().catch(() => {});
     try {
       Vibration.cancel();
     } catch {}
@@ -735,6 +746,8 @@ export default function AstrologerDashboardScreen() {
         rateLabel: `₹${getSessionEstimatedTotal(newReq, pricePerMin)}`,
       }).catch(() => {});
 
+      startIncomingRingtone().catch(() => {});
+
       try {
         if (Platform.OS === 'android') {
           Vibration.vibrate([450, 650, 450, 650], true);
@@ -763,7 +776,9 @@ export default function AstrologerDashboardScreen() {
     useCallback(() => {
       return () => {
         stopIncomingRing();
-        stopAstroCallWebViewAudio();
+        if (!activeCallSessionRef.current) {
+          stopAstroCallWebViewAudio();
+        }
       };
     }, [stopIncomingRing, stopAstroCallWebViewAudio])
   );
@@ -840,11 +855,20 @@ export default function AstrologerDashboardScreen() {
     }
     lastLocalOnlineToggleAtRef.current = Date.now();
     setIsOnline(nextVal);
-    showSnackBar(`You are now ${nextVal ? 'Online & Ready for Calls' : 'Offline'}`);
-    await saveAstrologerProfileToFirestore(currentId, {
+    patchCachedRealAstrologerOnline(currentId, nextVal);
+
+    const savedOk = await saveAstrologerProfileToFirestore(currentId, {
       isOnline: nextVal,
       updatedAt: new Date().toISOString(),
     });
+    if (!savedOk) {
+      setIsOnline(!nextVal);
+      patchCachedRealAstrologerOnline(currentId, !nextVal);
+      showSnackBar('Failed to update availability status. Please try again.', AppColors.error);
+      return;
+    }
+
+    showSnackBar(`You are now ${nextVal ? 'Online & Ready for Calls' : 'Offline'}`);
     AsyncStorage.getItem(ASTRO_SESSION_KEY)
       .then((raw) => {
         if (!raw) return;
@@ -874,7 +898,6 @@ export default function AstrologerDashboardScreen() {
         severity: 'info',
       }),
     }).catch(() => {});
-    await AsyncStorage.removeItem('astroparihar_real_astrologers_cache');
   };
 
   const handleSaveProfileDetails = async () => {
@@ -1369,6 +1392,7 @@ export default function AstrologerDashboardScreen() {
 
   const openLiveCallRoom = async (sessionItem: Record<string, any>) => {
     stopIncomingRing();
+    playCallConnectedCue().catch(() => {});
     const durMins = getSessionDurationMins(sessionItem);
     const isVideoCall = sessionItem.type === 'video';
     const [useDirectRtc] = await Promise.all([
@@ -1712,6 +1736,29 @@ export default function AstrologerDashboardScreen() {
         onBack={handlePortalBack}
         testIDPrefix="astrologerDashboard.appBar"
         actions={[
+          <Pressable
+            key="lang"
+            testID="astrologerDashboard.languageBtn"
+            onPress={() => setLangModalVisible(true)}
+            hitSlop={6}
+            style={{
+              flexDirection: 'row',
+              alignItems: 'center',
+              paddingHorizontal: 9,
+              paddingVertical: 6,
+              marginRight: 2,
+              borderRadius: 12,
+              backgroundColor: 'rgba(201, 149, 43, 0.16)',
+              borderWidth: 1,
+              borderColor: 'rgba(201, 149, 43, 0.4)',
+              gap: 4,
+            }}
+          >
+            <AppIcon name="language" size={15} color={AppColors.goldAccent} />
+            <Text style={{ color: AppColors.goldAccent, fontSize: 11, fontWeight: '800' }}>
+              {selectedLanguage.substring(0, 3).toUpperCase()}
+            </Text>
+          </Pressable>,
           {
             icon: 'logout_rounded',
             onPress: () => setShowLogoutModal(true),
@@ -1755,24 +1802,29 @@ export default function AstrologerDashboardScreen() {
                 },
               ]}
             >
-              <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', maxWidth: '100%', paddingHorizontal: 2 }}>
                 <AppIcon
                   name={tab.icon}
-                  size={15}
+                  size={14}
                   color={isActive ? colors.goldAccent : colors.textSecondary}
+                  style={{ flexShrink: 0 }}
                 />
                 <Text
+                  numberOfLines={1}
+                  adjustsFontSizeToFit
+                  minimumFontScale={0.68}
                   style={{
                     color: isActive ? colors.textPrimary : colors.textSecondary,
-                    fontSize: 12,
+                    fontSize: 11.5,
                     fontWeight: isActive ? '800' : '600',
-                    marginLeft: 5,
+                    marginLeft: 4,
+                    flexShrink: 1,
                   }}
                 >
                   {tab.label}
                 </Text>
                 {tab.badge > 0 ? (
-                  <View style={[styles.tabBadge, { backgroundColor: AppColors.error }]}>
+                  <View style={[styles.tabBadge, { backgroundColor: AppColors.error, flexShrink: 0 }]}>
                     <Text style={{ color: '#FFFFFF', fontSize: 9.5, fontWeight: '800' }}>
                       {tab.badge}
                     </Text>
@@ -2136,12 +2188,14 @@ export default function AstrologerDashboardScreen() {
                 {
                   label: cms.todayEarningsLabel || "Today's Earnings",
                   value: `₹${todayEarnings.toLocaleString()}`,
-                  trend: `${todayCompleted.length} ${cms.todayCompletedSuffix || 'completed today'}`,
+                  trendCount: `${todayCompleted.length} `,
+                  trend: cms.todayCompletedSuffix || 'completed today',
                   icon: 'currency_rupee',
                 },
                 {
                   label: cms.activeQueueLabel || 'Active Queue',
                   value: String(incomingRequests.length + activeSessions.length),
+                  trendCount: '',
                   trend: isOnline
                     ? (cms.queueListeningLabel || 'Live & Listening')
                     : (cms.queuePausedLabel || 'Queue Paused'),
@@ -2150,15 +2204,17 @@ export default function AstrologerDashboardScreen() {
                 {
                   label: cms.totalConsultationsLabel || 'Total Consultations',
                   value: String(completedConsultationsCount),
+                  trendCount: '',
                   trend: cms.allTimeCompletedLabel || 'All-time completed',
                   icon: 'people',
                 },
                 {
                   label: cms.averageRatingLabel || 'Average Rating',
                   value: reviewsCount > 0 && rating > 0 ? `${rating.toFixed(1)} ★` : '0.0 ★',
+                  trendCount: reviewsCount > 0 ? `${reviewsCount} ` : '',
                   trend:
                     reviewsCount > 0
-                      ? `${reviewsCount} ${cms.verifiedReviewsSuffix || 'verified reviews'}`
+                      ? (cms.verifiedReviewsSuffix || 'verified reviews')
                       : (cms.noReviewsCountLabel || 'No reviews yet'),
                   icon: 'star',
                 },
@@ -2171,10 +2227,10 @@ export default function AstrologerDashboardScreen() {
                   ]}
                 >
                   <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-                    <Text style={{ color: colors.textMuted, fontSize: 11, fontWeight: '700' }}>
+                    <Text numberOfLines={1} style={{ color: colors.textMuted, fontSize: 11, fontWeight: '700', flex: 1, marginRight: 4 }}>
                       {stat.label}
                     </Text>
-                    <AppIcon name={stat.icon} size={16} color={colors.goldAccent} />
+                    <AppIcon name={stat.icon} size={16} color={colors.goldAccent} style={{ flexShrink: 0 }} />
                   </View>
                   <Text
                     style={{
@@ -2187,6 +2243,7 @@ export default function AstrologerDashboardScreen() {
                     {stat.value}
                   </Text>
                   <Text style={{ color: AppColors.success, fontSize: 10.5, fontWeight: '700', marginTop: 3 }}>
+                    {stat.trendCount}
                     {stat.trend}
                   </Text>
                 </View>
@@ -2319,13 +2376,13 @@ export default function AstrologerDashboardScreen() {
                       { backgroundColor: colors.surface, borderColor: colors.goldAccent },
                     ]}
                   >
-                    <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start' }}>
-                      <View>
-                        <Text style={{ color: colors.textPrimary, fontSize: 16, fontWeight: '800' }}>
+                    <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
+                      <View style={{ flex: 1, minWidth: 0 }}>
+                        <Text numberOfLines={1} style={{ color: colors.textPrimary, fontSize: 16, fontWeight: '800' }}>
                           {req.customerName || 'Customer'}
                         </Text>
-                        <Text style={{ color: colors.textMuted, fontSize: 11.5, marginTop: 2 }}>
-                          Room: {req.roomID} • Requested just now
+                        <Text numberOfLines={1} style={{ color: colors.textMuted, fontSize: 11.5, marginTop: 2 }}>
+                          {'Room:'} {req.roomID} {'• '} {'Requested just now'}
                         </Text>
                       </View>
                       <StatusBadge
@@ -2343,16 +2400,18 @@ export default function AstrologerDashboardScreen() {
                         gap: 6,
                       }}
                     >
-                      <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
+                      <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
                         <Text style={{ color: colors.textSecondary, fontSize: 12.5 }}>Duration:</Text>
                         <Text style={{ color: colors.textPrimary, fontSize: 12.5, fontWeight: '700' }}>
-                          {getSessionDurationMins(req)} mins
+                          {getSessionDurationMins(req)} {'mins'}
                         </Text>
                       </View>
-                      <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
+                      <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
                         <Text style={{ color: colors.textSecondary, fontSize: 12.5 }}>Earnings:</Text>
                         <Text style={{ color: AppColors.success, fontSize: 13, fontWeight: '800' }}>
-                          ₹{getSessionEstimatedTotal(req, pricePerMin)} (₹{getSessionRatePerMin(req, pricePerMin)}/min)
+                          ₹{getSessionEstimatedTotal(req, pricePerMin)} (₹{getSessionRatePerMin(req, pricePerMin)}
+                          {'/min'}
+                          )
                         </Text>
                       </View>
                     </View>
@@ -2407,16 +2466,20 @@ export default function AstrologerDashboardScreen() {
                       },
                     ]}
                   >
-                    <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-                      <View>
-                        <Text style={{ color: colors.textPrimary, fontSize: 16, fontWeight: '800' }}>
+                    <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
+                      <View style={{ flex: 1, minWidth: 0 }}>
+                        <Text numberOfLines={1} style={{ color: colors.textPrimary, fontSize: 16, fontWeight: '800' }}>
                           {sess.customerName || 'Customer'}
                         </Text>
-                        <Text style={{ color: AppColors.success, fontSize: 11.5, fontWeight: '700', marginTop: 2 }}>
-                          ● Session In Progress ({sess.type === 'video' ? 'Video' : 'Audio'})
+                        <Text numberOfLines={1} style={{ color: AppColors.success, fontSize: 11.5, fontWeight: '700', marginTop: 2 }}>
+                          {'● '}
+                          {'Session In Progress'}
+                          {' ('}
+                          {sess.type === 'video' ? 'Video' : 'Audio'}
+                          {')'}
                         </Text>
                       </View>
-                      <Text style={{ color: colors.goldAccent, fontSize: 15, fontWeight: '800' }}>
+                      <Text style={{ color: colors.goldAccent, fontSize: 15, fontWeight: '800', flexShrink: 0 }}>
                         ₹{getSessionEstimatedTotal(sess, pricePerMin)}
                       </Text>
                     </View>
@@ -2463,12 +2526,12 @@ export default function AstrologerDashboardScreen() {
                     { backgroundColor: colors.surface, borderColor: colors.cardBorder },
                   ]}
                 >
-                  <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-                    <View>
-                      <Text style={{ color: colors.textPrimary, fontSize: 15, fontWeight: '800' }}>
+                  <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
+                    <View style={{ flex: 1, minWidth: 0 }}>
+                      <Text numberOfLines={1} style={{ color: colors.textPrimary, fontSize: 15, fontWeight: '800' }}>
                         {hist.customerName || 'Customer'}
                       </Text>
-                      <Text style={{ color: colors.textMuted, fontSize: 11.5, marginTop: 2 }}>
+                      <Text numberOfLines={1} style={{ color: colors.textMuted, fontSize: 11.5, marginTop: 2 }}>
                         {hist.type === 'video' ? 'Video Consultation' : 'Audio Consultation'} •{' '}
                         {hist.date || 'Recent'}
                       </Text>
@@ -2584,7 +2647,8 @@ export default function AstrologerDashboardScreen() {
                   ₹{totalEarnings.toLocaleString()}
                 </Text>
                 <Text style={{ color: AppColors.success, fontSize: 10.5, fontWeight: '700', marginTop: 4 }}>
-                  {`↗ ${cms.allTimeEarningsNote || 'Based on completed calls'}`}
+                  {'↗ '}
+                  {cms.allTimeEarningsNote || 'Based on completed calls'}
                 </Text>
               </View>
 
@@ -2600,12 +2664,13 @@ export default function AstrologerDashboardScreen() {
                 <Text
                   style={{
                     color: colors.textPrimary,
-                    fontSize: 18,
+                    fontSize: 17,
                     fontWeight: '800',
                     marginTop: 6,
                   }}
                 >
-                  {`📅 ${nextPayoutDateStr}`}
+                  {'📅 '}
+                  {nextPayoutDateStr}
                 </Text>
                 <Text style={{ color: colors.textMuted, fontSize: 10.5, marginTop: 4 }}>
                   {cms.nextPayoutNote || 'Auto-settled 1st of month'}
@@ -2621,7 +2686,8 @@ export default function AstrologerDashboardScreen() {
               ]}
             >
               <Text style={{ color: colors.textPrimary, fontSize: 15.5, fontWeight: '800', marginBottom: 12 }}>
-                {`${cms.recentTransactionsTitle || 'Recent Transactions'} (${completedTransactions.length})`}
+                {cms.recentTransactionsTitle || 'Recent Transactions'}
+                {` (${completedTransactions.length})`}
               </Text>
               {completedTransactions.length === 0 ? (
                 <Text style={{ color: colors.textMuted, fontSize: 12.5, textAlign: 'center', paddingVertical: 18 }}>
@@ -2641,16 +2707,21 @@ export default function AstrologerDashboardScreen() {
                       borderBottomColor: colors.divider,
                     }}
                   >
-                    <View>
-                      <Text style={{ color: colors.textPrimary, fontSize: 13.5, fontWeight: '700' }}>
-                        Consultation ({txn.type === 'video' ? 'Video' : 'Call'}) —{' '}
+                    <View style={{ flex: 1, minWidth: 0, marginRight: 10 }}>
+                      <Text numberOfLines={2} style={{ color: colors.textPrimary, fontSize: 13.5, fontWeight: '700' }}>
+                        {'Consultation'}
+                        {' ('}
+                        {txn.type === 'video' ? 'Video' : 'Call'}
+                        {') — '}
                         {txn.customerName || 'Customer'}
                       </Text>
-                      <Text style={{ color: colors.textMuted, fontSize: 11, marginTop: 2 }}>
-                        ID: {String(txn.id || 'TXN').slice(0, 9).toUpperCase()} • {txn.date || 'Today'}
+                      <Text numberOfLines={1} style={{ color: colors.textMuted, fontSize: 11, marginTop: 2 }}>
+                        {'ID'}
+                        {`: ${String(txn.id || 'TXN').slice(0, 9).toUpperCase()} • `}
+                        {txn.date || 'Today'}
                       </Text>
                     </View>
-                    <Text style={{ color: AppColors.success, fontSize: 14.5, fontWeight: '800' }}>
+                    <Text style={{ color: AppColors.success, fontSize: 14.5, fontWeight: '800', flexShrink: 0 }}>
                       +₹{getSessionEstimatedTotal(txn, pricePerMin)}
                     </Text>
                   </View>
@@ -3143,31 +3214,28 @@ export default function AstrologerDashboardScreen() {
         <SafeAreaView edges={['top', 'bottom']} style={{ flex: 1, backgroundColor: '#050811' }}>
           {/* Top Floating Call Control Bar (Matches `/call/[roomID]/page.tsx` lines 386-441) */}
           <View style={styles.callTopHeader}>
-            <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', flexShrink: 0, marginRight: 6 }}>
               <View
                 style={{
                   width: 8,
                   height: 8,
                   borderRadius: 4,
                   backgroundColor: callTimeLeft < 60 ? AppColors.error : AppColors.online,
-                  marginRight: 6,
+                  marginRight: 5,
                 }}
               />
               <Text
                 style={{
                   color: callTimeLeft < 60 ? '#FCA5A5' : '#FFFFFF',
-                  fontSize: 15,
+                  fontSize: 14,
                   fontWeight: '800',
                 }}
               >
                 {formatTimeDisplay(callTimeLeft)}
               </Text>
-              <Text style={{ color: 'rgba(255,255,255,0.6)', fontSize: 11, marginLeft: 4 }}>
-                Remaining
-              </Text>
             </View>
 
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', flexShrink: 1, gap: 5 }}>
               {/* Quick Birth Kundli Switcher Button */}
               <Pressable
                 testID="astrologerDashboard.inCallKundliBtn"
@@ -3175,6 +3243,8 @@ export default function AstrologerDashboardScreen() {
                 style={[
                   styles.customerReportsBtn,
                   {
+                    paddingHorizontal: 9,
+                    paddingVertical: 6,
                     backgroundColor:
                       astroCallTab === 'chart' ? '#FDE68A' : 'rgba(201,168,76,0.22)',
                     borderWidth: 1,
@@ -3184,18 +3254,41 @@ export default function AstrologerDashboardScreen() {
               >
                 <AppIcon
                   name={astroCallTab === 'chart' ? 'videocam' : 'auto_awesome'}
-                  size={14}
+                  size={13}
                   color={astroCallTab === 'chart' ? '#0A0E1A' : '#FDE68A'}
                 />
                 <Text
+                  numberOfLines={1}
                   style={{
                     color: astroCallTab === 'chart' ? '#0A0E1A' : '#FDE68A',
-                    fontSize: 11,
+                    fontSize: 10.5,
                     fontWeight: '800',
-                    marginLeft: 4,
+                    marginLeft: 3,
                   }}
                 >
                   {astroCallTab === 'chart' ? 'Live Call' : 'Kundli'}
+                </Text>
+              </Pressable>
+
+              {/* Language Switcher Pill */}
+              <Pressable
+                testID="astrologerDashboard.inCallLanguageBtn"
+                onPress={() => setLangModalVisible(true)}
+                style={{
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  paddingHorizontal: 8,
+                  paddingVertical: 6,
+                  borderRadius: 100,
+                  backgroundColor: 'rgba(201,168,76,0.18)',
+                  borderWidth: 1,
+                  borderColor: 'rgba(201,168,76,0.6)',
+                  gap: 3,
+                }}
+              >
+                <AppIcon name="language" size={12} color="#FFD700" />
+                <Text style={{ color: '#FFD700', fontSize: 10, fontWeight: '800' }}>
+                  {selectedLanguage.substring(0, 3).toUpperCase()}
                 </Text>
               </Pressable>
 
@@ -3203,10 +3296,10 @@ export default function AstrologerDashboardScreen() {
               <Pressable
                 testID="astrologerDashboard.inCallCustomerReportsBtn"
                 onPress={() => setShowCustomerDrawer(true)}
-                style={styles.customerReportsBtn}
+                style={[styles.customerReportsBtn, { paddingHorizontal: 9, paddingVertical: 6 }]}
               >
-                <AppIcon name="description" size={14} color="#FFFFFF" />
-                <Text style={{ color: '#FFFFFF', fontSize: 11, fontWeight: '800', marginLeft: 4 }}>
+                <AppIcon name="description" size={13} color="#FFFFFF" />
+                <Text numberOfLines={1} style={{ color: '#FFFFFF', fontSize: 10.5, fontWeight: '800', marginLeft: 3 }}>
                   Reports ({customerReports.length})
                 </Text>
               </Pressable>
@@ -3215,9 +3308,9 @@ export default function AstrologerDashboardScreen() {
               <Pressable
                 testID="astrologerDashboard.inCallEndBtn"
                 onPress={() => activeCallSession && handleEndActiveCall(activeCallSession)}
-                style={styles.endCallHeaderBtn}
+                style={[styles.endCallHeaderBtn, { paddingHorizontal: 10, paddingVertical: 6 }]}
               >
-                <Text style={{ color: '#FFFFFF', fontSize: 11, fontWeight: '800' }}>
+                <Text style={{ color: '#FFFFFF', fontSize: 10.5, fontWeight: '800' }}>
                   End
                 </Text>
               </Pressable>
@@ -3500,61 +3593,73 @@ export default function AstrologerDashboardScreen() {
               <ScrollView
                 showsVerticalScrollIndicator={false}
                 style={{ flex: 1, zIndex: 2, backgroundColor: '#080D1A' }}
-                contentContainerStyle={{ paddingVertical: 8, paddingBottom: 28 }}
+                contentContainerStyle={{ paddingHorizontal: 14, paddingTop: 10, paddingBottom: 32 }}
               >
                 {/* Customer Birth Details Header Card */}
                 <View
                   style={{
-                    marginHorizontal: 14,
+                    width: '100%',
+                    maxWidth: 420,
+                    alignSelf: 'center',
                     paddingHorizontal: 15,
-                    paddingVertical: 12,
+                    paddingVertical: 14,
                     borderRadius: 18,
                     backgroundColor: 'rgba(17, 26, 48, 0.96)',
                     borderWidth: 1.5,
                     borderColor: '#C9A84C',
-                    marginBottom: 12,
+                    marginBottom: 14,
                   }}
                 >
                   <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-                    <View style={{ flex: 1 }}>
+                    <View style={{ flex: 1, minWidth: 0 }}>
                       <Text style={{ color: '#FFFFFF', fontSize: 15, fontWeight: '800' }} numberOfLines={1}>
                         👤 {customerChartData?.name || customerDetails?.name || activeCallSession?.customerName || 'Customer'}
                       </Text>
-                      <Text style={{ color: '#94A3B8', fontSize: 11, marginTop: 2 }}>
+                      <Text style={{ color: '#94A3B8', fontSize: 11, marginTop: 2 }} numberOfLines={1}>
                         Customer Birth Kundli (Live Consultation View)
                       </Text>
                     </View>
-                    {customerChartData?.ascendant?.sign ? (
-                      <View
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+                      {customerChartData?.ascendant?.sign ? (
+                        <View
+                          style={{
+                            paddingHorizontal: 9,
+                            paddingVertical: 4,
+                            borderRadius: 8,
+                            backgroundColor: 'rgba(201, 168, 76, 0.25)',
+                            borderWidth: 1,
+                            borderColor: '#C9A84C',
+                            flexDirection: 'row',
+                            alignItems: 'center',
+                          }}
+                        >
+                          <Text style={{ color: '#FFD700', fontSize: 11, fontWeight: '800' }}>
+                            Lagna
+                          </Text>
+                          <Text style={{ color: '#FFD700', fontSize: 11, fontWeight: '800' }}>
+                            {': '}
+                          </Text>
+                          <Text style={{ color: '#FFD700', fontSize: 11, fontWeight: '800' }}>
+                            {customerChartData.ascendant.sign}
+                          </Text>
+                        </View>
+                      ) : null}
+                      <Pressable
+                        onPress={() => setEditingCustomerBirth((prev) => !prev)}
                         style={{
                           paddingHorizontal: 9,
-                          paddingVertical: 4,
+                          paddingVertical: 5,
                           borderRadius: 8,
-                          backgroundColor: 'rgba(201, 168, 76, 0.25)',
+                          backgroundColor: 'rgba(255,255,255,0.1)',
                           borderWidth: 1,
-                          borderColor: '#C9A84C',
+                          borderColor: 'rgba(255,255,255,0.2)',
                         }}
                       >
-                        <Text style={{ color: '#FFD700', fontSize: 11, fontWeight: '800' }}>
-                          Lagna: {customerChartData.ascendant.sign}
+                        <Text style={{ color: '#FDE68A', fontSize: 11, fontWeight: '700' }}>
+                          {editingCustomerBirth ? 'Cancel' : 'Edit'}
                         </Text>
-                      </View>
-                    ) : null}
-                    <Pressable
-                      onPress={() => setEditingCustomerBirth((prev) => !prev)}
-                      style={{
-                        paddingHorizontal: 9,
-                        paddingVertical: 5,
-                        borderRadius: 8,
-                        backgroundColor: 'rgba(255,255,255,0.1)',
-                        borderWidth: 1,
-                        borderColor: 'rgba(255,255,255,0.2)',
-                      }}
-                    >
-                      <Text style={{ color: '#FDE68A', fontSize: 11, fontWeight: '700' }}>
-                        {editingCustomerBirth ? 'Cancel' : 'Edit'}
-                      </Text>
-                    </Pressable>
+                      </Pressable>
+                    </View>
                   </View>
 
                   {editingCustomerBirth ? (
@@ -3661,47 +3766,73 @@ export default function AstrologerDashboardScreen() {
                       </View>
 
                       {customerChartData ? (
-                        <View style={{ flexDirection: 'row', alignItems: 'center', marginTop: 8, flexWrap: 'wrap', gap: 8 }}>
+                        <View style={{ flexDirection: 'row', alignItems: 'center', marginTop: 10, flexWrap: 'wrap', gap: 7 }}>
                           <View
                             style={{
-                              paddingHorizontal: 8,
-                              paddingVertical: 3,
-                              borderRadius: 7,
+                              flexDirection: 'row',
+                              alignItems: 'center',
+                              paddingHorizontal: 9,
+                              paddingVertical: 4,
+                              borderRadius: 8,
                               backgroundColor: 'rgba(255,255,255,0.08)',
                               borderWidth: 0.8,
                               borderColor: 'rgba(201,168,76,0.35)',
                             }}
                           >
-                            <Text style={{ color: '#FFD700', fontSize: 11, fontWeight: '700' }}>
-                              ♈ Rashi: {customerChartData.moonSign}
-                            </Text>
+                            <Text style={{ color: '#FFD700', fontSize: 11, fontWeight: '700' }}>♈ </Text>
+                            <Text style={{ color: '#FFD700', fontSize: 11, fontWeight: '700' }}>Rashi</Text>
+                            <Text style={{ color: '#FFD700', fontSize: 11, fontWeight: '700' }}>{': '}</Text>
+                            <Text style={{ color: '#FFFFFF', fontSize: 11, fontWeight: '700' }}>{customerChartData.moonSign}</Text>
                           </View>
                           <View
                             style={{
-                              paddingHorizontal: 8,
-                              paddingVertical: 3,
-                              borderRadius: 7,
+                              flexDirection: 'row',
+                              alignItems: 'center',
+                              paddingHorizontal: 9,
+                              paddingVertical: 4,
+                              borderRadius: 8,
                               backgroundColor: 'rgba(255,255,255,0.08)',
                               borderWidth: 0.8,
                               borderColor: 'rgba(201,168,76,0.35)',
                             }}
                           >
-                            <Text style={{ color: '#FFD700', fontSize: 11, fontWeight: '700' }}>
-                              🌟 Nakshatra: {customerChartData.nakshatra}
+                            <Text style={{ color: '#FFD700', fontSize: 11, fontWeight: '700' }}>🌟 </Text>
+                            <Text style={{ color: '#FFD700', fontSize: 11, fontWeight: '700' }}>Nakshatra</Text>
+                            <Text style={{ color: '#FFD700', fontSize: 11, fontWeight: '700' }}>{': '}</Text>
+                            <Text style={{ color: '#FFFFFF', fontSize: 11, fontWeight: '700' }}>
+                              {customerChartData.nakshatra}
+                            </Text>
+                            <Text style={{ color: '#94A3B8', fontSize: 10.5, fontWeight: '600' }}>
+                              {' ('}
+                            </Text>
+                            <Text style={{ color: '#94A3B8', fontSize: 10.5, fontWeight: '600' }}>
+                              Pada
+                            </Text>
+                            <Text style={{ color: '#94A3B8', fontSize: 10.5, fontWeight: '600' }}>
+                              {` ${customerChartData.nakshatraPada || 1})`}
                             </Text>
                           </View>
                           <View
                             style={{
-                              paddingHorizontal: 8,
-                              paddingVertical: 3,
-                              borderRadius: 7,
+                              flexDirection: 'row',
+                              alignItems: 'center',
+                              paddingHorizontal: 9,
+                              paddingVertical: 4,
+                              borderRadius: 8,
                               backgroundColor: 'rgba(201,168,76,0.16)',
                               borderWidth: 0.8,
                               borderColor: 'rgba(201,168,76,0.45)',
                             }}
                           >
-                            <Text style={{ color: '#FDE68A', fontSize: 11, fontWeight: '700' }}>
-                              ⏳ Dasha: {customerChartData.dasha?.currentMahadasha} / {customerChartData.dasha?.currentAntardasha}
+                            <Text style={{ color: '#FDE68A', fontSize: 11, fontWeight: '700' }}>⏳ </Text>
+                            <Text style={{ color: '#FDE68A', fontSize: 11, fontWeight: '700' }}>Dasha</Text>
+                            <Text style={{ color: '#FDE68A', fontSize: 11, fontWeight: '700' }}>{': '}</Text>
+                            <Text style={{ color: '#FFFFFF', fontSize: 11, fontWeight: '700' }}>
+                              {customerChartData.dasha?.currentMahadasha || 'Jupiter'}
+                            </Text>
+                            <Text style={{ color: '#FDE68A', fontSize: 11, fontWeight: '700' }}>{' / '}</Text>
+                            <Text style={{ color: '#FFFFFF', fontSize: 11, fontWeight: '700' }}>
+                              {customerChartData.dasha?.currentAntardasha || 'Saturn'}
                             </Text>
                           </View>
                         </View>
@@ -3728,6 +3859,7 @@ export default function AstrologerDashboardScreen() {
                       ascendantSign={customerChartData.ascendant?.sign}
                       moonSign={customerChartData.moonSign}
                       nakshatra={customerChartData.nakshatra}
+                      nakshatraPada={customerChartData.nakshatraPada || 1}
                       planets={customerChartData.planets}
                       chartStyle={customerChartStyle}
                       onChartStyleChange={(s) => setCustomerChartStyle(s)}
@@ -3737,34 +3869,148 @@ export default function AstrologerDashboardScreen() {
                     />
                     <View
                       style={{
-                        marginHorizontal: 14,
-                        marginTop: 12,
+                        width: '100%',
+                        maxWidth: 420,
+                        alignSelf: 'center',
+                        marginTop: 14,
                         padding: 14,
                         borderRadius: 16,
-                        backgroundColor: 'rgba(17, 26, 48, 0.9)',
+                        backgroundColor: 'rgba(17, 26, 48, 0.94)',
                         borderWidth: 1,
-                        borderColor: 'rgba(201, 168, 76, 0.3)',
-                        gap: 6,
+                        borderColor: 'rgba(201, 168, 76, 0.35)',
+                        gap: 10,
                       }}
                     >
-                      <Text style={{ color: '#FDE68A', fontSize: 12, fontWeight: '800' }}>
-                        Dosha &amp; Transit Check
-                      </Text>
-                      <Text style={{ color: '#E2E8F0', fontSize: 12 }}>
-                        • Manglik: {customerChartData.doshas?.isManglik ? `Yes (${customerChartData.doshas?.manglikSeverity || 'Active'})` : customerChartData.doshas?.manglikSeverity || 'No'}
-                      </Text>
-                      <Text style={{ color: '#E2E8F0', fontSize: 12 }}>
-                        • Kaal Sarp: {customerChartData.doshas?.kaalSarpPresent ? 'Present' : 'Absent'}
-                      </Text>
-                      <Text style={{ color: '#E2E8F0', fontSize: 12 }}>
-                        • Sade Sati: {customerChartData.doshas?.sadeSatiStatus || 'Evaluated'}
-                      </Text>
+                      <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                          <AppIcon name="verified_user" size={14} color="#FFD700" />
+                          <Text style={{ color: '#FDE68A', fontSize: 12.5, fontWeight: '800' }}>
+                            Dosha &amp; Transit Check
+                          </Text>
+                        </View>
+                        <View
+                          style={{
+                            paddingHorizontal: 8,
+                            paddingVertical: 2,
+                            borderRadius: 6,
+                            backgroundColor: 'rgba(201,168,76,0.16)',
+                            borderWidth: 0.8,
+                            borderColor: 'rgba(201,168,76,0.4)',
+                          }}
+                        >
+                          <Text style={{ color: '#FFD700', fontSize: 10, fontWeight: '700' }}>
+                            {customerChartData.dasha?.currentMahadasha || 'Jupiter'} / {customerChartData.dasha?.currentAntardasha || 'Saturn'}
+                          </Text>
+                        </View>
+                      </View>
+
+                      <View style={{ gap: 8 }}>
+                        <View
+                          style={{
+                            flexDirection: 'row',
+                            alignItems: 'center',
+                            justifyContent: 'space-between',
+                            paddingVertical: 8,
+                            paddingHorizontal: 10,
+                            borderRadius: 10,
+                            backgroundColor: 'rgba(255,255,255,0.04)',
+                            borderWidth: 0.8,
+                            borderColor: 'rgba(255,255,255,0.08)',
+                            gap: 10,
+                          }}
+                        >
+                          <Text style={{ color: '#E2E8F0', fontSize: 12, fontWeight: '700' }}>Manglik</Text>
+                          <Text
+                            style={{
+                              color: customerChartData.doshas?.isManglik ? '#F59E0B' : '#34D399',
+                              fontSize: 11.5,
+                              fontWeight: '700',
+                              flexShrink: 1,
+                              textAlign: 'right',
+                            }}
+                          >
+                            {customerChartData.doshas?.isManglik ? 'Yes' : (customerChartData.doshas?.manglikSeverity || 'No')}
+                          </Text>
+                        </View>
+
+                        <View
+                          style={{
+                            flexDirection: 'row',
+                            alignItems: 'center',
+                            justifyContent: 'space-between',
+                            paddingVertical: 8,
+                            paddingHorizontal: 10,
+                            borderRadius: 10,
+                            backgroundColor: 'rgba(255,255,255,0.04)',
+                            borderWidth: 0.8,
+                            borderColor: 'rgba(255,255,255,0.08)',
+                            gap: 10,
+                          }}
+                        >
+                          <Text style={{ color: '#E2E8F0', fontSize: 12, fontWeight: '700' }}>Kaal Sarp</Text>
+                          <Text
+                            style={{
+                              color: customerChartData.doshas?.kaalSarpPresent ? '#F59E0B' : '#34D399',
+                              fontSize: 11.5,
+                              fontWeight: '700',
+                              flexShrink: 1,
+                              textAlign: 'right',
+                            }}
+                          >
+                            {customerChartData.doshas?.kaalSarpPresent ? 'Present' : 'Absent'}
+                          </Text>
+                        </View>
+
+                        <View
+                          style={{
+                            flexDirection: 'row',
+                            alignItems: 'center',
+                            justifyContent: 'space-between',
+                            paddingVertical: 8,
+                            paddingHorizontal: 10,
+                            borderRadius: 10,
+                            backgroundColor: 'rgba(255,255,255,0.04)',
+                            borderWidth: 0.8,
+                            borderColor: 'rgba(255,255,255,0.08)',
+                            gap: 10,
+                          }}
+                        >
+                          <Text style={{ color: '#E2E8F0', fontSize: 12, fontWeight: '700' }}>Sade Sati</Text>
+                          <Text
+                            style={{
+                              color: '#CBD5E1',
+                              fontSize: 11.5,
+                              fontWeight: '600',
+                              flex: 1,
+                              textAlign: 'right',
+                            }}
+                          >
+                            {customerChartData.doshas?.sadeSatiStatus || 'Evaluated'}
+                          </Text>
+                        </View>
+                      </View>
+
+                      {customerChartData.yogas && customerChartData.yogas.length > 0 ? (
+                        <View style={{ marginTop: 2, paddingTop: 10, borderTopWidth: 0.8, borderTopColor: 'rgba(255,255,255,0.1)', gap: 6 }}>
+                          <Text style={{ color: '#FDE68A', fontSize: 11.5, fontWeight: '800' }}>
+                            Active Yogas
+                          </Text>
+                          {customerChartData.yogas.slice(0, 3).map((y) => (
+                            <View key={y.name} style={{ backgroundColor: 'rgba(201,168,76,0.08)', borderRadius: 10, padding: 9, borderWidth: 0.6, borderColor: 'rgba(201,168,76,0.25)' }}>
+                              <Text style={{ color: '#FFD700', fontSize: 11.5, fontWeight: '800' }}>{y.name}</Text>
+                              <Text style={{ color: '#CBD5E1', fontSize: 11, marginTop: 2, lineHeight: 15 }}>{y.description}</Text>
+                            </View>
+                          ))}
+                        </View>
+                      ) : null}
                     </View>
                   </>
                 ) : (
                   <View
                     style={{
-                      marginHorizontal: 16,
+                      width: '100%',
+                      maxWidth: 420,
+                      alignSelf: 'center',
                       padding: 24,
                       borderRadius: 18,
                       backgroundColor: 'rgba(255,255,255,0.05)',
@@ -3799,6 +4045,13 @@ export default function AstrologerDashboardScreen() {
               </ScrollView>
             ) : null}
           </View>
+          {activeCallSession !== null ? (
+            <LanguagePickerModal
+              visible={langModalVisible}
+              onClose={() => setLangModalVisible(false)}
+              darkSurface={true}
+            />
+          ) : null}
         </SafeAreaView>
       </PortalOverlay>
 
@@ -4433,6 +4686,12 @@ export default function AstrologerDashboardScreen() {
           </View>
         </View>
       </Dialog>
+      {activeCallSession === null ? (
+        <LanguagePickerModal
+          visible={langModalVisible}
+          onClose={() => setLangModalVisible(false)}
+        />
+      ) : null}
     </SafeAreaView>
   );
 }
@@ -4556,8 +4815,8 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: 16,
-    paddingVertical: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
     backgroundColor: 'rgba(0,0,0,0.75)',
     borderBottomWidth: 1,
     borderBottomColor: 'rgba(255,255,255,0.15)',

@@ -42,7 +42,7 @@ function translateNode(node: React.ReactNode, translate: (t: string) => string):
   return node;
 }
 
-export function Text({ style, children, ...props }: TextProps) {
+export function Text({ style, children, minimumFontScale, ...props }: TextProps) {
   const { textPrimary, textSecondary, textMuted } = useThemeColors();
   const selectedLanguage = useLanguageStore((s) => s.selectedLanguage);
   const translateText = useLanguageStore((s) => s.translateText);
@@ -57,11 +57,42 @@ export function Text({ style, children, ...props }: TextProps) {
     resolvedColor = textMuted;
   }
 
+  // Tamil and Malayalam glyphs have wider/taller system metrics than Latin/Telugu/Kannada.
+  // Calibrate larger sizes gently (~0.90x above 11.5px, never below 11px) so headings/cards
+  // don't wrap into extra lines, and enforce a readable minimumFontScale floor of 0.85.
+  const isWideIndic = selectedLanguage === 'Tamil' || selectedLanguage === 'Malayalam';
+  const baseResolved = resolve(style);
+  let opticalSizeOverride: TextStyle | undefined;
+  if (isWideIndic && typeof flat.fontSize === 'number' && flat.fontSize > 11.5) {
+    const scaledSize = Math.max(11, Math.round(flat.fontSize * 0.9 * 2) / 2);
+    const scaledLh =
+      typeof flat.lineHeight === 'number'
+        ? Math.max(Math.round(scaledSize * 1.28), Math.round(flat.lineHeight * 0.92))
+        : undefined;
+    opticalSizeOverride = scaledLh
+      ? { fontSize: scaledSize, lineHeight: scaledLh }
+      : { fontSize: scaledSize };
+  }
+
+  const effectiveMinScale =
+    isWideIndic && props.adjustsFontSizeToFit
+      ? Math.max(minimumFontScale ?? 0.85, 0.85)
+      : minimumFontScale;
+
   const content = selectedLanguage === 'English'
     ? children
     : translateNode(children, translateText);
 
-  return <RNText allowFontScaling={false} {...props} style={[resolve(style), { color: resolvedColor }]}>{content}</RNText>;
+  return (
+    <RNText
+      allowFontScaling={false}
+      minimumFontScale={effectiveMinScale}
+      {...props}
+      style={[baseResolved, opticalSizeOverride, { color: resolvedColor }]}
+    >
+      {content}
+    </RNText>
+  );
 }
 
 export const TextInput = React.forwardRef<RNTextInput, TextInputProps>(function TextInput({ style, placeholderTextColor, placeholder, ...props }, ref) {

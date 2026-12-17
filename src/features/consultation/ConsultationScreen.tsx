@@ -37,7 +37,7 @@ import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
 import { AnimatedBox } from '@/components/AnimatedBox';
 import { AppIcon } from '@/components/AppIcon';
 import { AppImage } from '@/components/AppImage';
-import { Dialog, showSnackBar } from '@/components/overlays';
+import { Dialog, PortalOverlay, showSnackBar } from '@/components/overlays';
 import { formatDobToDDMMYYYY } from '@/components/pickers';
 import { Text, TextInput } from '@/components/Text';
 import { MarkdownText } from '@/components/MarkdownText';
@@ -56,7 +56,12 @@ import {
 } from '@/services/walletService';
 import { generateZegoRoomId, shouldUseDirectWebRtc } from '@/services/zegoService';
 import { buildWebRtcCallHtml, ZEGO_ERROR_DETECTOR_JS } from '@/services/webrtcCallHtml';
-import { setCallKeepAlive } from '@/services/callKeepAlive';
+import {
+  playCallConnectedCue,
+  setCallKeepAlive,
+  startOutgoingRingback,
+  stopCallSounds,
+} from '@/services/callKeepAlive';
 import { useCurrencyStore } from '@/services/currencyStore';
 import {
   createConsultationBooking,
@@ -704,10 +709,10 @@ export default function ConsultationScreen() {
     (astro as any)?.voiceGender === 'female' || (astro as any)?.gender === 'female'
       ? 'female'
       : (astro as any)?.voiceGender === 'male' || (astro as any)?.gender === 'male'
-      ? 'male'
-      : isFemaleAstrologer(astro.name)
-      ? 'female'
-      : 'male';
+        ? 'male'
+        : isFemaleAstrologer(astro.name)
+          ? 'female'
+          : 'male';
   const [resolvedVoiceGender, setResolvedVoiceGender] = useState<'male' | 'female'>(initialAstroGender);
   const [resolvedVoiceId, setResolvedVoiceId] = useState<string | undefined>(
     (astro as any)?.voiceId || (initialAstroGender === 'female' ? 'coral' : 'ash')
@@ -747,7 +752,7 @@ export default function ConsultationScreen() {
           }
         }
       })
-      .catch(() => {});
+      .catch(() => { });
     return () => {
       cancelled = true;
     };
@@ -902,6 +907,9 @@ export default function ConsultationScreen() {
   const [lastGeneratedReportObj, setLastGeneratedReportObj] = useState<any>(null);
   const [isGeneratingReport, setIsGeneratingReport] = useState(false);
   const reviewRedirectTimerRef = useRef<any>(null);
+  const redirectTimeoutsRef = useRef<Set<ReturnType<typeof setTimeout>>>(new Set());
+  const hasRedirectedRef = useRef(false);
+  const isCancellingRef = useRef(false);
   const [voiceModalVisible, setVoiceModalVisible] = useState(false);
   const [voiceQueryInput, setVoiceQueryInput] = useState('');
   const [spokenTranscript, setSpokenTranscript] = useState('');
@@ -948,6 +956,8 @@ export default function ConsultationScreen() {
       clearTimeout(reviewRedirectTimerRef.current);
       reviewRedirectTimerRef.current = null;
     }
+    redirectTimeoutsRef.current.forEach((t) => clearTimeout(t));
+    redirectTimeoutsRef.current.clear();
     stopAstrologerSpeech();
     try {
       callWebViewRef.current?.injectJavaScript(`
@@ -966,7 +976,7 @@ export default function ConsultationScreen() {
         })();
         true;
       `);
-    } catch {}
+    } catch { }
     if (mounted.current) {
       setIsAiSpeaking(false);
       setSpeakingMsgIdx(null);
@@ -1016,33 +1026,42 @@ export default function ConsultationScreen() {
       isFocusedRef.current = true;
       return () => {
         isFocusedRef.current = false;
-        stopCallAudioImmediate();
+        if (isAi || callEndedRef.current || hasRedirectedRef.current || !connectedRef.current) {
+          stopCallAudioImmediate();
+        }
         setIsKbShown(false);
         setKeyboardHeight(0);
         setIsChatInputFocused(false);
         setIsVoiceInputFocused(false);
         Keyboard.dismiss();
       };
-    }, [stopCallAudioImmediate])
+    }, [isAi, stopCallAudioImmediate])
   );
 
   useEffect(() => {
     const unsubBeforeRemove = navigation.addListener('beforeRemove', (e: any) => {
-      if (connected && !ended && !callEndedRef.current) {
+      if (hasRedirectedRef.current || callEndedRef.current) {
+        isFocusedRef.current = false;
+        stopCallAudioImmediate();
+        return;
+      }
+      if (connectedRef.current && !ended && !callEndedRef.current) {
         e?.preventDefault?.();
         setConfirmEndCallVisible(true);
         return;
       }
-      // If user swipes back on iOS while waiting for Astrologer acceptance, cancel booking so peer doesn't ring
+      // If user swipes back while waiting for Astrologer acceptance, cancel booking cleanly
       if (!isAi && isWaitingAstrologerRef.current && consultationIdRef.current && !acceptedHandledRef.current && !callEndedRef.current) {
         callEndedRef.current = true;
-        cancelConsultationBooking(consultationIdRef.current, 'Customer exited before acceptance', roomID).catch(() => {});
+        isCancellingRef.current = true;
+        cancelConsultationBooking(consultationIdRef.current, 'Customer exited before acceptance', roomID).catch(() => { });
+        if (roomID) signalCallRoomEnded(roomID, 'customer').catch(() => { });
       }
       isFocusedRef.current = false;
       stopCallAudioImmediate();
     });
     return unsubBeforeRemove;
-  }, [navigation, stopCallAudioImmediate, connected, ended, isAi, roomID]);
+  }, [navigation, stopCallAudioImmediate, ended, isAi, roomID]);
 
   // Review states
   const [reviewRating, setReviewRating] = useState(5);
@@ -1160,7 +1179,7 @@ export default function ConsultationScreen() {
 
         if (trialSlotsConsumed > 0) {
           const nextTrialUsed = aiTrialInitialUsedRef.current + Math.min(targetSlot, freeSlotsLimit);
-          updateUserTrialMinutesUsed(authUser?.uid || authUser?.phone, nextTrialUsed).catch(() => {});
+          updateUserTrialMinutesUsed(authUser?.uid || authUser?.phone, nextTrialUsed).catch(() => { });
         }
 
         if (paidSlots <= 0) {
@@ -1204,7 +1223,7 @@ export default function ConsultationScreen() {
                 }, 800);
               }
             })
-            .catch(() => {})
+            .catch(() => { })
             .finally(() => {
               billingInFlightRef.current = false;
             });
@@ -1241,21 +1260,21 @@ export default function ConsultationScreen() {
           try { if (window.__apNotifyAndStopCall) window.__apNotifyAndStopCall('customer'); } catch (e) {}
           true;
         `);
-      } catch {}
+      } catch { }
       if (roomID) {
-        signalCallRoomEnded(roomID, 'customer').catch(() => {});
+        signalCallRoomEnded(roomID, 'customer').catch(() => { });
       }
     }
     setConnecting(false);
     setConfirmEndCallVisible(false);
-    setCallKeepAlive(false).catch(() => {});
+    setCallKeepAlive(false).catch(() => { });
 
     const computedElapsed =
       opts?.forcedDurationSec !== undefined
         ? Math.max(0, opts.forcedDurationSec)
         : callStartedAtMsRef.current
-        ? Math.max(0, Math.floor((Date.now() - callStartedAtMsRef.current) / 1000))
-        : secondsRef.current;
+          ? Math.max(0, Math.floor((Date.now() - callStartedAtMsRef.current) / 1000))
+          : secondsRef.current;
     const durationSec =
       !isAi && bookedDurationRef.current > 0
         ? Math.min(computedElapsed, bookedDurationRef.current * 60)
@@ -1274,8 +1293,8 @@ export default function ConsultationScreen() {
       totalChargedRef.current > 0
         ? totalChargedRef.current
         : isAi && aiTrialRemainingAtStartRef.current > 0 && paidMinutesUsed === 0
-        ? 0
-        : Number((paidMinutesUsed * activeRateNow).toFixed(2));
+          ? 0
+          : Number((paidMinutesUsed * activeRateNow).toFixed(2));
     const finalBalance = balanceRef.current;
     setEndedSummary({
       durationSec,
@@ -1370,18 +1389,18 @@ export default function ConsultationScreen() {
         consultationIdRef.current,
         opts?.byPeer
           ? {
-              roomID,
-              durationMinutes: durationMins,
-              billedMinutes: Math.max(1, billedMinutesCountRef.current || durationMins),
-              totalBilledAmount: charged,
-            }
+            roomID,
+            durationMinutes: durationMins,
+            billedMinutes: Math.max(1, billedMinutesCountRef.current || durationMins),
+            totalBilledAmount: charged,
+          }
           : {
-              endedBy: 'customer',
-              roomID,
-              durationMinutes: durationMins,
-              billedMinutes: Math.max(1, billedMinutesCountRef.current || durationMins),
-              totalBilledAmount: charged,
-            }
+            endedBy: 'customer',
+            roomID,
+            durationMinutes: durationMins,
+            billedMinutes: Math.max(1, billedMinutesCountRef.current || durationMins),
+            totalBilledAmount: charged,
+          }
       ).catch(() => { });
     }
 
@@ -1464,11 +1483,22 @@ export default function ConsultationScreen() {
   };
 
   const redirectAfterCallToAstrologerProfile = useCallback(() => {
+    if (hasRedirectedRef.current) return;
+    hasRedirectedRef.current = true;
+    callEndedRef.current = true;
+    connectedRef.current = false;
+    isWaitingAstrologerRef.current = false;
+    isFocusedRef.current = false;
     if (reviewRedirectTimerRef.current) {
       clearTimeout(reviewRedirectTimerRef.current);
       reviewRedirectTimerRef.current = null;
     }
-    isFocusedRef.current = false;
+    redirectTimeoutsRef.current.forEach((t) => clearTimeout(t));
+    redirectTimeoutsRef.current.clear();
+    setConnected(false);
+    setConnecting(false);
+    setIsWaitingAstrologer(false);
+    setConfirmEndCallVisible(false);
     setEnded(false);
     setLowBalanceVisible(false);
     setAuthModalVisible(false);
@@ -1490,16 +1520,33 @@ export default function ConsultationScreen() {
     }
   }, [isAi, extra?.fromProfile, astro, stopCallAudioImmediate]);
 
-  const cancelCallBeforeAcceptance = async () => {
+  const scheduleRedirectToAstrologerProfile = useCallback(
+    (delayMs: number) => {
+      if (hasRedirectedRef.current) return;
+      const t = setTimeout(() => {
+        redirectTimeoutsRef.current.delete(t);
+        if (mounted.current) {
+          redirectAfterCallToAstrologerProfile();
+        }
+      }, delayMs);
+      redirectTimeoutsRef.current.add(t);
+    },
+    [redirectAfterCallToAstrologerProfile]
+  );
+
+  const cancelCallBeforeAcceptance = () => {
+    if (isCancellingRef.current || hasRedirectedRef.current) return;
+    isCancellingRef.current = true;
     callEndedRef.current = true;
+    isWaitingAstrologerRef.current = false;
+    const cId = consultationIdRef.current;
     stopTimers();
     stopCallAudioImmediate();
-    if (consultationIdRef.current) {
-      await cancelConsultationBooking(
-        consultationIdRef.current,
-        'Cancelled by user before acceptance',
-        roomID
-      );
+    if (cId) {
+      cancelConsultationBooking(cId, 'Cancelled by user before acceptance', roomID).catch(() => { });
+    }
+    if (roomID) {
+      signalCallRoomEnded(roomID, 'customer').catch(() => { });
     }
     showSnackBar('Consultation request cancelled. No amount was deducted.', '#D97706');
     redirectAfterCallToAstrologerProfile();
@@ -1564,7 +1611,7 @@ export default function ConsultationScreen() {
       (async () => {
         const userUid = authUser?.uid || authUser?.phone;
         const [, trialUsed] = await Promise.all([
-          useCurrencyStore.getState().refreshPricingSettings().catch(() => {}),
+          useCurrencyStore.getState().refreshPricingSettings().catch(() => { }),
           getUserTrialMinutesUsed(userUid),
         ]);
         const cState = useCurrencyStore.getState();
@@ -1638,7 +1685,7 @@ export default function ConsultationScreen() {
 
         // 4. Honor Free Trial Minute 1 if eligible, else deduct Minute 1 from wallet
         if (trialRemaining > 0) {
-          updateUserTrialMinutesUsed(userUid, trialUsed + 1).catch(() => {});
+          updateUserTrialMinutesUsed(userUid, trialUsed + 1).catch(() => { });
           totalChargedRef.current = 0;
           setTotalCharged(0);
           startSynchronizedCallTimer({ isAiCall: true });
@@ -1676,9 +1723,9 @@ export default function ConsultationScreen() {
 
     Promise.all([
       getWalletBalance(),
-      useCurrencyStore.getState().refreshPricingSettings().catch(() => {}),
+      useCurrencyStore.getState().refreshPricingSettings().catch(() => { }),
     ]).then(async ([curBal]) => {
-      if (!mounted.current) return;
+      if (!mounted.current || callEndedRef.current || hasRedirectedRef.current) return;
       setBalance(curBal);
 
       const affordableMins = Math.floor(curBal / Math.max(1, ratePerMin));
@@ -1717,9 +1764,20 @@ export default function ConsultationScreen() {
           duration: bookedMins,
         });
 
+        if (!mounted.current || callEndedRef.current || hasRedirectedRef.current) {
+          if (bookingRes.success && bookingRes.consultationId) {
+            cancelConsultationBooking(
+              bookingRes.consultationId,
+              'Customer exited before booking completed',
+              roomID
+            ).catch(() => { });
+          }
+          return;
+        }
+
         if (!bookingRes.success || !bookingRes.consultationId) {
           showSnackBar(bookingRes.error || 'Failed to request consultation.', '#CF4444');
-          setTimeout(() => { redirectAfterCallToAstrologerProfile(); }, 1200);
+          scheduleRedirectToAstrologerProfile(1200);
           return;
         }
 
@@ -1731,14 +1789,27 @@ export default function ConsultationScreen() {
         // Countdown timer: 60s
         let countdownSec = 60;
         timers.current.countdown = setInterval(() => {
+          if (!mounted.current || callEndedRef.current || hasRedirectedRef.current) {
+            if (timers.current.countdown) {
+              clearInterval(timers.current.countdown);
+              timers.current.countdown = undefined;
+            }
+            return;
+          }
           countdownSec -= 1;
           setAcceptanceCountdown(countdownSec);
           if (countdownSec <= 0) {
-            clearInterval(timers.current.countdown);
-            clearInterval(timers.current.poll);
+            if (timers.current.countdown) {
+              clearInterval(timers.current.countdown);
+              timers.current.countdown = undefined;
+            }
+            if (timers.current.poll) {
+              clearInterval(timers.current.poll);
+              timers.current.poll = undefined;
+            }
             cancelConsultationBooking(activeConsultId, 'Astrologer timeout (60s)', roomID).catch(() => { });
             showSnackBar(`${astro.name} is currently occupied with devotees. Please try again or select another astrologer.`, '#D97706');
-            setTimeout(() => { redirectAfterCallToAstrologerProfile(); }, 1500);
+            scheduleRedirectToAstrologerProfile(1500);
           }
         }, 1000);
 
@@ -1878,7 +1949,7 @@ export default function ConsultationScreen() {
                 timers.current.poll = undefined;
               }
               showSnackBar(`${astro.name} is unavailable right now. No amount has been deducted.`, '#D97706');
-              setTimeout(() => { redirectAfterCallToAstrologerProfile(); }, 1500);
+              scheduleRedirectToAstrologerProfile(1500);
             }
           } finally {
             pollInFlightRef.current = false;
@@ -1899,14 +1970,14 @@ export default function ConsultationScreen() {
           completeConsultationBooking(consultationIdRef.current, {
             endedBy: 'customer',
             roomID,
-          }).catch(() => {});
+          }).catch(() => { });
         } else if (consultationIdRef.current && !acceptedHandledRef.current) {
-          cancelConsultationBooking(consultationIdRef.current, 'Customer exited before acceptance', roomID).catch(() => {});
+          cancelConsultationBooking(consultationIdRef.current, 'Customer exited before acceptance', roomID).catch(() => { });
         } else if (roomID) {
-          signalCallRoomEnded(roomID, 'customer').catch(() => {});
+          signalCallRoomEnded(roomID, 'customer').catch(() => { });
         }
       }
-      setCallKeepAlive(false).catch(() => {});
+      setCallKeepAlive(false).catch(() => { });
       stopTimers();
       stopCallAudioImmediate();
     };
@@ -1920,14 +1991,19 @@ export default function ConsultationScreen() {
         setConfirmEndCallVisible(false);
         return true;
       }
-      if (connected && !ended && !callEndedRef.current) {
+      if (hasRedirectedRef.current) {
+        return true;
+      }
+      if (connectedRef.current && !ended && !callEndedRef.current) {
         setConfirmEndCallVisible(true);
         return true;
       }
-      isFocusedRef.current = false;
-      stopTimers();
-      stopCallAudioImmediate();
-      return false;
+      if (!isAi && isWaitingAstrologerRef.current && !acceptedHandledRef.current && !callEndedRef.current) {
+        cancelCallBeforeAcceptance();
+        return true;
+      }
+      redirectAfterCallToAstrologerProfile();
+      return true;
     };
     const backSub = BackHandler.addEventListener('hardwareBackPress', onBackPress);
     return () => {
@@ -2289,6 +2365,8 @@ export default function ConsultationScreen() {
       await submitConsultationReview({
         astrologerId: String((astro as any).id || 'swami-shankarananda'),
         astrologerName: astro.name,
+        customerId: authUser?.uid || undefined,
+        customerName: isAuth && devoteeName && devoteeName !== 'Guest' ? devoteeName : undefined,
         rating: reviewRating,
         reviewText: reviewComment.trim() || 'Very accurate reading and compassionate Vedic guidance.',
         tags: selectedTags,
@@ -2316,11 +2394,32 @@ export default function ConsultationScreen() {
 
   useEffect(() => {
     const keepActive = !isAi && connected && !ended && !callEndedRef.current;
-    setCallKeepAlive(keepActive).catch(() => {});
+    setCallKeepAlive(keepActive).catch(() => { });
     return () => {
-      setCallKeepAlive(false).catch(() => {});
+      setCallKeepAlive(false).catch(() => { });
     };
   }, [isAi, connected, ended]);
+
+  // Isolated Customer Outgoing Ringback + Call-Lifted Cue (does not touch call state, timers, or WebRTC)
+  const wasWaitingForRingSoundRef = useRef(false);
+  useEffect(() => {
+    if (isAi || Platform.OS === 'web') return;
+    const shouldPlayRingback = isWaitingAstrologer && !connected && !ended && !callEndedRef.current;
+    if (shouldPlayRingback) {
+      wasWaitingForRingSoundRef.current = true;
+      startOutgoingRingback().catch(() => { });
+      return () => {
+        stopCallSounds().catch(() => { });
+      };
+    }
+    stopCallSounds().catch(() => { });
+    if (connected && !ended && !callEndedRef.current && wasWaitingForRingSoundRef.current) {
+      wasWaitingForRingSoundRef.current = false;
+      playCallConnectedCue().catch(() => { });
+    } else if (ended || callEndedRef.current) {
+      wasWaitingForRingSoundRef.current = false;
+    }
+  }, [isAi, isWaitingAstrologer, connected, ended]);
 
   const callWebViewSource = useMemo(() => {
     if (useWebRtcFallback) {
@@ -2339,16 +2438,16 @@ export default function ConsultationScreen() {
         roomID
       )}?embed=1&role=customer&uid=${encodeURIComponent(
         authUser?.uid || 'cust'
-      )}&name=${encodeURIComponent(devoteeNameRef.current || 'Devotee')}&type=${
-        isVideo ? 'video' : 'call'
-      }&duration=${bookedDurationMins}&nativeBilling=1`,
+      )}&name=${encodeURIComponent(devoteeNameRef.current || 'Devotee')}&type=${isVideo ? 'video' : 'call'
+        }&duration=${bookedDurationMins}&nativeBilling=1`,
     };
   }, [roomID, useWebRtcFallback, isVideo, authUser?.uid, bookedDurationMins]);
-  const devoteeDob = formatDobToDDMMYYYY(activeProfile?.dob || authUser?.dob) || '15/10/1995';
-  const devoteeTob = activeProfile?.time || authUser?.tob || '12:00 PM';
-  const devoteePob = activeProfile?.place || authUser?.pob || 'New Delhi, India';
-  const devoteeRashi = activeProfile?.zodiac || activeProfile?.moonSign || authUser?.moonSign || authUser?.zodiac || chartData?.moonSign || 'Cancer';
-  const devoteeNakshatra = activeProfile?.nakshatra || authUser?.nakshatra || chartData?.nakshatra || 'Punarvasu';
+  const devoteeDob = formatDobToDDMMYYYY(chartData?.dob || activeProfile?.dob || authUser?.dob) || '15/10/1995';
+  const devoteeTob = chartData?.tob || activeProfile?.time || authUser?.tob || '12:00 PM';
+  const devoteePob = chartData?.pob || activeProfile?.place || authUser?.pob || 'New Delhi, India';
+  const devoteeRashi = chartData?.moonSign || activeProfile?.moonSign || activeProfile?.zodiac || authUser?.moonSign || authUser?.zodiac || 'Cancer';
+  const devoteeNakshatra = chartData?.nakshatra || activeProfile?.nakshatra || authUser?.nakshatra || 'Punarvasu';
+  const devoteeNakshatraPada = chartData?.nakshatraPada || 1;
   const devoteeLagna = chartData?.ascendant?.sign || 'Scorpio';
 
   const activePlanets = chartData?.planets && chartData.planets.length > 0
@@ -2464,8 +2563,10 @@ export default function ConsultationScreen() {
             {/* Top Back Navigation Button */}
             <Pressable
               onPress={() => {
-                if (connected && !ended && !callEndedRef.current) {
+                if (connectedRef.current && !ended && !callEndedRef.current) {
                   setConfirmEndCallVisible(true);
+                } else if (!isAi && isWaitingAstrologerRef.current && !acceptedHandledRef.current && !callEndedRef.current) {
+                  cancelCallBeforeAcceptance();
                 } else {
                   redirectAfterCallToAstrologerProfile();
                 }
@@ -2534,12 +2635,12 @@ export default function ConsultationScreen() {
                   languageModalGuardTsRef.current = Date.now();
                   setLanguageModalVisible(true);
                 }}
-                hitSlop={{ top: 8, bottom: 2, left: 6, right: 6 }}
+                hitSlop={10}
                 style={{
                   flexDirection: 'row',
                   alignItems: 'center',
-                  paddingHorizontal: 6,
-                  paddingVertical: 4,
+                  paddingHorizontal: 8,
+                  paddingVertical: 5,
                   borderRadius: 10,
                   backgroundColor: 'rgba(201, 168, 76, 0.2)',
                   borderWidth: 1,
@@ -2593,6 +2694,28 @@ export default function ConsultationScreen() {
                   {walletLoading ? 'Loading...' : formatPrice(balance)}
                 </Text>
               </View>
+
+              {/* Native Force-End Pill for Human Calls so user can always end cleanly even if WebView is still connecting */}
+              {!isAi && connected && !ended && !callEndedRef.current ? (
+                <Pressable
+                  testID="consultation.headerEnd"
+                  onPress={() => setConfirmEndCallVisible(true)}
+                  hitSlop={6}
+                  style={{
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    paddingHorizontal: 7,
+                    paddingVertical: 3.5,
+                    borderRadius: 10,
+                    backgroundColor: '#EF4444',
+                  }}
+                >
+                  <AppIcon name="call_end_rounded" color="#FFFFFF" size={11} />
+                  <Text style={{ marginLeft: 3, color: '#FFFFFF', fontSize: 10, fontWeight: '800' }}>
+                    {cms.controlLabels?.endCall || 'End'}
+                  </Text>
+                </Pressable>
+              ) : null}
             </View>
           </View>
 
@@ -2691,15 +2814,15 @@ export default function ConsultationScreen() {
                       callTab === 'stream'
                         ? { flex: 1, overflow: 'hidden', zIndex: 2 }
                         : {
-                            position: 'absolute',
-                            top: 0,
-                            left: 0,
-                            right: 0,
-                            bottom: 0,
-                            opacity: 0.01,
-                            zIndex: 0,
-                            overflow: 'hidden',
-                          }
+                          position: 'absolute',
+                          top: 0,
+                          left: 0,
+                          right: 0,
+                          bottom: 0,
+                          opacity: 0.01,
+                          zIndex: 0,
+                          overflow: 'hidden',
+                        }
                     }
                     pointerEvents={callTab === 'stream' ? 'auto' : 'none'}
                   >
@@ -2719,7 +2842,7 @@ export default function ConsultationScreen() {
                       onPermissionRequest={(request: any) => {
                         try {
                           request.grant(request.resources);
-                        } catch {}
+                        } catch { }
                       }}
                       injectedJavaScript={useWebRtcFallback ? undefined : ZEGO_ERROR_DETECTOR_JS}
                       onMessage={(ev: WebViewMessageEvent) => {
@@ -2736,403 +2859,465 @@ export default function ConsultationScreen() {
                           } else if (data?.type === 'CALL_ENDED' && !callEndedRef.current) {
                             endCall();
                           }
-                        } catch {}
+                        } catch { }
                       }}
                     />
                   </View>
                 )}
 
                 {callTab === 'chart' ? (
-                  <ScrollView showsVerticalScrollIndicator={false} style={{ flex: 1, zIndex: 2, backgroundColor: '#080D1A' }} contentContainerStyle={{ paddingVertical: 6, paddingBottom: 28 }}>
-                  {/* Devotee Birth Details Header Card */}
-                  <View
-                    style={{
-                      marginHorizontal: 16,
-                      paddingHorizontal: 16,
-                      paddingVertical: 12,
-                      borderRadius: 18,
-                      backgroundColor: 'rgba(17, 26, 48, 0.95)',
-                      borderWidth: 1.5,
-                      borderColor: '#C9A84C',
-                      shadowColor: '#C9A84C',
-                      shadowOpacity: 0.2,
-                      shadowRadius: 8,
-                      elevation: 4,
-                      marginBottom: 12,
-                    }}
+                  <ScrollView
+                    showsVerticalScrollIndicator={false}
+                    style={{ flex: 1, zIndex: 2, backgroundColor: '#080D1A' }}
+                    contentContainerStyle={{ paddingHorizontal: 14, paddingTop: 10, paddingBottom: 32 }}
                   >
-                    <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-                      <Text style={{ color: '#FFFFFF', fontSize: 15, fontWeight: '800' }}>
-                        👤 {devoteeName}
-                      </Text>
-                      <View style={{ paddingHorizontal: 9, paddingVertical: 3, borderRadius: 8, backgroundColor: 'rgba(201, 168, 76, 0.25)', borderWidth: 1, borderColor: '#C9A84C' }}>
-                        <Text style={{ color: '#FFD700', fontSize: 11, fontWeight: '800' }}>
-                          Lagna: {devoteeLagna}
-                        </Text>
-                      </View>
-                    </View>
-
-                    <View style={{ flexDirection: 'row', alignItems: 'center', marginTop: 6, flexWrap: 'wrap', gap: 10 }}>
-                      <Text style={{ color: '#F8FAFC', fontSize: 11.5, fontWeight: '600' }}>
-                        📅 {devoteeDob} • ⏰ {devoteeTob}
-                      </Text>
-                      <Text numberOfLines={1} style={{ color: '#CBD5E1', fontSize: 11.5, fontWeight: '500', flexShrink: 1 }}>
-                        📍 {devoteePob}
-                      </Text>
-                    </View>
-
-                    <View style={{ flexDirection: 'row', alignItems: 'center', marginTop: 7, flexWrap: 'wrap', gap: 8 }}>
-                      <View style={{ paddingHorizontal: 8, paddingVertical: 2.5, borderRadius: 7, backgroundColor: 'rgba(255, 255, 255, 0.08)', borderWidth: 0.8, borderColor: 'rgba(201, 168, 76, 0.35)' }}>
-                        <Text style={{ color: '#FFD700', fontSize: 11, fontWeight: '700' }}>
-                          ♈ Rashi: {devoteeRashi}
-                        </Text>
-                      </View>
-                      <View style={{ paddingHorizontal: 8, paddingVertical: 2.5, borderRadius: 7, backgroundColor: 'rgba(255, 255, 255, 0.08)', borderWidth: 0.8, borderColor: 'rgba(201, 168, 76, 0.35)' }}>
-                        <Text style={{ color: '#FFD700', fontSize: 11, fontWeight: '700' }}>
-                          🌟 Nakshatra: {devoteeNakshatra}
-                        </Text>
-                      </View>
-                    </View>
-                  </View>
-
-                  {/* Fully Dynamic Vedic Kundli Chart */}
-                  <VedicKundliChart
-                    chartData={chartData}
-                    devoteeName={devoteeName}
-                    dob={devoteeDob}
-                    tob={devoteeTob}
-                    pob={devoteePob}
-                    ascendantSign={devoteeLagna}
-                    moonSign={devoteeRashi}
-                    nakshatra={devoteeNakshatra}
-                    planets={activePlanets}
-                    chartStyle={inCallChartFormat === 'north' ? 'north-indian' : 'south-indian'}
-                    onChartStyleChange={(s) => setInCallChartFormat(s === 'north-indian' ? 'north' : 'south')}
-                    showFormatSwitcher={true}
-                    showPlanetaryList={true}
-                    compact={false}
-                  />
-                </ScrollView>
-              ) : !isAi ? (
-                !connected || ended || callEndedRef.current || Platform.OS === 'web' || !roomID ? (
-                  <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 24 }}>
-                    <Avatar uri={astro.imageUrl} size={92} border={2.5} />
-                    <Text style={{ color: '#FFFFFF', fontSize: 18, fontWeight: '800', marginTop: 14, textAlign: 'center' }}>
-                      {astro.name}
-                    </Text>
-                    <Text style={{ color: ended || callEndedRef.current ? '#FCA5A5' : '#FFD700', fontSize: 13, fontWeight: '700', marginTop: 6, textAlign: 'center' }}>
-                      {ended || callEndedRef.current
-                        ? (callEndedReason || 'Consultation Session Ended')
-                        : `${isVideo ? 'Video' : 'Voice'} Consultation • Room ${roomID}`}
-                    </Text>
-                    {(ended || callEndedRef.current) ? (
-                      <Pressable
-                        onPress={redirectAfterCallToAstrologerProfile}
-                        style={{
-                          marginTop: 18,
-                          paddingHorizontal: 22,
-                          paddingVertical: 11,
-                          borderRadius: 12,
-                          backgroundColor: '#C9A84C',
-                        }}
-                      >
-                        <Text style={{ color: '#0A0E1A', fontSize: 13.5, fontWeight: '800' }}>
-                          {isAi ? 'Back to Astrologers' : 'Back to Astrologer Profile'}
-                        </Text>
-                      </Pressable>
-                    ) : null}
-                  </View>
-                ) : null
-              ) : (
-                /* Native In-App AI Astrologer Voice & Text Consultation View */
-                <View style={{ flex: 1, paddingHorizontal: 14 }}>
-                  {/* Astrologer Avatar & Speaking Wave Animation (Collapsed to compact bar during chat keypad) */}
-                  {!isChatKeypadOpen ? (
-                    <View style={{ alignItems: 'center', marginTop: 2, marginBottom: 8 }}>
-                      <Animated.View style={[{ width: 104, height: 104, alignItems: 'center', justifyContent: 'center' }, isAiSpeaking ? pulseStyle : {}]}>
-                        <View
-                          style={{
-                            position: 'absolute',
-                            width: 98,
-                            height: 98,
-                            borderRadius: 49,
-                            backgroundColor: isAiSpeaking ? 'rgba(201, 168, 76, 0.28)' : 'rgba(201, 168, 76, 0.12)',
-                            borderWidth: 1.5,
-                            borderColor: isAiSpeaking ? '#FFD700' : 'rgba(201, 168, 76, 0.4)',
-                          }}
-                        />
-                        <Pressable onPress={handleMicToggle} style={{ alignItems: 'center' }}>
-                          <Avatar uri={astro.imageUrl} size={82} border={2.5} />
-                        </Pressable>
-                      </Animated.View>
-
-                      <Text style={{ color: '#FFFFFF', fontSize: 16, fontWeight: '800', marginTop: 4 }}>
-                        {astro.name}
-                      </Text>
-
-                      <Pressable
-                        onPressIn={handleHoldMicStart}
-                        onPressOut={handleHoldMicEnd}
-                        onPress={handleMicToggle}
-                        style={{
-                          flexDirection: 'row',
-                          alignItems: 'center',
-                          marginTop: 4,
-                          paddingHorizontal: 12,
-                          paddingVertical: 4.5,
-                          borderRadius: 16,
-                          backgroundColor: isHoldingMic ? 'rgba(16, 185, 129, 0.3)' : 'rgba(201, 168, 76, 0.2)',
-                          borderWidth: 1,
-                          borderColor: isHoldingMic ? '#10B981' : '#C9A84C',
-                        }}
-                      >
-                        <AppIcon name={isHoldingMic ? 'graphic_eq' : 'mic_rounded'} size={13} color={isHoldingMic ? '#34D399' : '#FFD700'} style={{ marginRight: 5 }} />
-                        <Text style={{ color: isHoldingMic ? '#34D399' : '#FFD700', fontSize: 11, fontWeight: '800' }}>
-                          {isHoldingMic
-                            ? (selectedLanguage === 'Telugu' ? 'విడువగానే పంపబడుతుంది (Release to Send)' : selectedLanguage === 'Hindi' ? 'छोड़ें - पूछें' : 'Release to Send')
-                            : isAiSpeaking
-                              ? `🔊 ${astro.name} is speaking...`
-                              : selectedLanguage === 'Telugu'
-                                ? 'పట్టుకుని మాట్లాడండి (Hold to Speak)'
-                                : selectedLanguage === 'Hindi'
-                                  ? 'दबाकर बोलें (Hold to Speak)'
-                                  : 'Hold to speak with astrologer'}
-                        </Text>
-                      </Pressable>
-
-                      {/* Animated Equalizer Wave Bars */}
-                      <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', marginTop: 4, gap: 3 }}>
-                        {[0.3, 0.6, 0.9, 1.0, 0.8, 0.5, 0.7, 0.4].map((scale, i) => (
-                          <View
-                            key={i}
-                            style={{
-                              width: 3.5,
-                              height: isAiSpeaking ? Math.max(4, 16 * scale) : 4,
-                              borderRadius: 2,
-                              backgroundColor: isAiSpeaking ? '#FFD700' : 'rgba(255, 255, 255, 0.25)',
-                            }}
-                          />
-                        ))}
-                      </View>
-                    </View>
-                  ) : (
-                    /* Sleek compact header when typing so transcript gets full space */
+                    {/* Devotee Birth Details Header Card */}
                     <View
                       style={{
-                        flexDirection: 'row',
-                        alignItems: 'center',
-                        justifyContent: 'space-between',
-                        paddingVertical: 6,
-                        paddingHorizontal: 10,
-                        marginBottom: 6,
-                        borderRadius: 14,
-                        backgroundColor: 'rgba(13, 21, 39, 0.88)',
-                        borderWidth: 1,
-                        borderColor: 'rgba(201, 168, 76, 0.3)',
-                        overflow: 'hidden',
+                        width: '100%',
+                        maxWidth: 420,
+                        alignSelf: 'center',
+                        paddingHorizontal: 15,
+                        paddingVertical: 14,
+                        borderRadius: 18,
+                        backgroundColor: 'rgba(17, 26, 48, 0.95)',
+                        borderWidth: 1.5,
+                        borderColor: '#C9A84C',
+                        shadowColor: '#C9A84C',
+                        shadowOpacity: 0.2,
+                        shadowRadius: 8,
+                        elevation: 4,
+                        marginBottom: 14,
                       }}
                     >
-                      <View style={{ flexDirection: 'row', alignItems: 'center', flex: 1, minWidth: 0, marginRight: 10 }}>
-                        <Avatar uri={astro.imageUrl} size={28} border={1.5} />
-                        <View style={{ marginLeft: 8, flex: 1, minWidth: 0 }}>
-                          <Text
-                            style={{ color: '#FFFFFF', fontSize: 13, lineHeight: 17, fontWeight: '800' }}
-                            numberOfLines={2}
-                            ellipsizeMode="tail"
-                          >
-                            {astro.name}
-                          </Text>
-                          {isAiSpeaking && (
-                            <View style={{ flexDirection: 'row', alignItems: 'center', marginTop: 1 }}>
-                              <View style={{ width: 5, height: 5, borderRadius: 2.5, backgroundColor: '#FFD700', marginRight: 4 }} />
-                              <Text style={{ color: '#FFD700', fontSize: 10, fontWeight: '700' }} numberOfLines={1}>
-                                {selectedLanguage === 'Telugu' ? 'మాట్లాడుతున్నారు...' : selectedLanguage === 'Hindi' ? 'बोल रहे हैं...' : 'Speaking...'}
-                              </Text>
-                            </View>
-                          )}
+                      <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                        <Text numberOfLines={1} style={{ color: '#FFFFFF', fontSize: 15, fontWeight: '800', flex: 1 }}>
+                          👤 {devoteeName}
+                        </Text>
+                        <View style={{ paddingHorizontal: 9, paddingVertical: 4, borderRadius: 8, backgroundColor: 'rgba(201, 168, 76, 0.25)', borderWidth: 1, borderColor: '#C9A84C', flexDirection: 'row', alignItems: 'center' }}>
+                          <Text style={{ color: '#FFD700', fontSize: 11, fontWeight: '800' }}>Lagna</Text>
+                          <Text style={{ color: '#FFD700', fontSize: 11, fontWeight: '800' }}>{': '}</Text>
+                          <Text style={{ color: '#FFD700', fontSize: 11, fontWeight: '800' }}>{devoteeLagna}</Text>
                         </View>
                       </View>
-                      <Pressable
-                        onPress={() => {
-                          Keyboard.dismiss();
-                          setIsChatInputFocused(false);
-                        }}
-                        style={{
-                          flexShrink: 0,
-                          flexDirection: 'row',
-                          alignItems: 'center',
-                          paddingHorizontal: 10,
-                          paddingVertical: 5,
-                          borderRadius: 14,
-                          backgroundColor: 'rgba(201, 168, 76, 0.18)',
-                          borderWidth: 1,
-                          borderColor: 'rgba(201, 168, 76, 0.45)',
-                        }}
-                      >
-                        <AppIcon name="keyboard_hide_rounded" size={14} color="#FFD700" />
-                        <Text style={{ color: '#FFD700', fontSize: 11, fontWeight: '700', marginLeft: 4 }}>
-                          {selectedLanguage === 'Telugu' ? 'కీప్యాడ్ దాచు' : selectedLanguage === 'Hindi' ? 'कीबोर्ड छिपाएं' : 'Hide Keypad'}
-                        </Text>
-                      </Pressable>
-                    </View>
-                  )}
 
-                  {/* Native Live Transcript Card */}
-                  <View
-                    style={{
-                      flex: 1,
-                      borderRadius: 18,
-                      backgroundColor: 'rgba(13, 21, 39, 0.96)',
-                      borderWidth: 1.2,
-                      borderColor: 'rgba(201, 168, 76, 0.4)',
-                      padding: 10,
-                      marginBottom: isChatKeypadOpen ? 4 : 8,
-                    }}
-                  >
-                    <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6, paddingBottom: 5, borderBottomWidth: 1, borderBottomColor: 'rgba(201, 168, 76, 0.2)' }}>
-                      <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-                        <AppIcon name="record_voice_over_rounded" size={14} color="#FFD700" style={{ marginRight: 5 }} />
-                        <Text style={{ color: '#FFD700', fontSize: 11, fontWeight: '800', letterSpacing: 0.5 }}>
-                          LIVE TRANSCRIPT ({selectedLanguage.toUpperCase()})
+                      <View style={{ flexDirection: 'row', alignItems: 'center', marginTop: 8, flexWrap: 'wrap', gap: 10 }}>
+                        <Text style={{ color: '#F8FAFC', fontSize: 11.5, fontWeight: '600' }}>
+                          📅 {devoteeDob} • ⏰ {devoteeTob}
+                        </Text>
+                        <Text numberOfLines={1} style={{ color: '#CBD5E1', fontSize: 11.5, fontWeight: '500', flexShrink: 1 }}>
+                          📍 {devoteePob}
                         </Text>
                       </View>
-                      <Text style={{ color: '#94A3B8', fontSize: 10, fontWeight: '600' }}>
-                        {messages.filter((m) => !m.isSystem).length} exchanges
-                      </Text>
+
+                      <View style={{ flexDirection: 'row', alignItems: 'center', marginTop: 10, flexWrap: 'wrap', gap: 7 }}>
+                        <View style={{ flexDirection: 'row', alignItems: 'center', paddingHorizontal: 9, paddingVertical: 4, borderRadius: 8, backgroundColor: 'rgba(255, 255, 255, 0.08)', borderWidth: 0.8, borderColor: 'rgba(201, 168, 76, 0.35)' }}>
+                          <Text style={{ color: '#FFD700', fontSize: 11, fontWeight: '700' }}>♈ </Text>
+                          <Text style={{ color: '#FFD700', fontSize: 11, fontWeight: '700' }}>Rashi</Text>
+                          <Text style={{ color: '#FFD700', fontSize: 11, fontWeight: '700' }}>{': '}</Text>
+                          <Text style={{ color: '#FFFFFF', fontSize: 11, fontWeight: '700' }}>{devoteeRashi}</Text>
+                        </View>
+                        <View style={{ flexDirection: 'row', alignItems: 'center', paddingHorizontal: 9, paddingVertical: 4, borderRadius: 8, backgroundColor: 'rgba(255, 255, 255, 0.08)', borderWidth: 0.8, borderColor: 'rgba(201, 168, 76, 0.35)' }}>
+                          <Text style={{ color: '#FFD700', fontSize: 11, fontWeight: '700' }}>🌟 </Text>
+                          <Text style={{ color: '#FFD700', fontSize: 11, fontWeight: '700' }}>Nakshatra</Text>
+                          <Text style={{ color: '#FFD700', fontSize: 11, fontWeight: '700' }}>{': '}</Text>
+                          <Text style={{ color: '#FFFFFF', fontSize: 11, fontWeight: '700' }}>{devoteeNakshatra}</Text>
+                          <Text style={{ color: '#94A3B8', fontSize: 10.5, fontWeight: '600' }}>{' ('}</Text>
+                          <Text style={{ color: '#94A3B8', fontSize: 10.5, fontWeight: '600' }}>Pada</Text>
+                          <Text style={{ color: '#94A3B8', fontSize: 10.5, fontWeight: '600' }}>{` ${devoteeNakshatraPada})`}</Text>
+                        </View>
+                        <View style={{ flexDirection: 'row', alignItems: 'center', paddingHorizontal: 9, paddingVertical: 4, borderRadius: 8, backgroundColor: 'rgba(201, 168, 76, 0.16)', borderWidth: 0.8, borderColor: 'rgba(201, 168, 76, 0.45)' }}>
+                          <Text style={{ color: '#FDE68A', fontSize: 11, fontWeight: '700' }}>⏳ </Text>
+                          <Text style={{ color: '#FDE68A', fontSize: 11, fontWeight: '700' }}>Dasha</Text>
+                          <Text style={{ color: '#FDE68A', fontSize: 11, fontWeight: '700' }}>{': '}</Text>
+                          <Text style={{ color: '#FFFFFF', fontSize: 11, fontWeight: '700' }}>{chartData?.dasha?.currentMahadasha || 'Jupiter'}</Text>
+                          <Text style={{ color: '#FDE68A', fontSize: 11, fontWeight: '700' }}>{' / '}</Text>
+                          <Text style={{ color: '#FFFFFF', fontSize: 11, fontWeight: '700' }}>{chartData?.dasha?.currentAntardasha || 'Saturn'}</Text>
+                        </View>
+                      </View>
                     </View>
 
-                    <FlatList
-                      ref={listRef}
-                      data={visibleTranscriptMessages}
-                      extraData={speakingMsgIdx}
-                      keyExtractor={(m, i) => `t_${i}_${m.time}`}
-                      showsVerticalScrollIndicator={false}
-                      contentContainerStyle={{ paddingVertical: 4, flexGrow: 1 }}
-                      initialNumToRender={12}
-                      maxToRenderPerBatch={8}
-                      windowSize={9}
-                      updateCellsBatchingPeriod={30}
-                      removeClippedSubviews={Platform.OS === 'android'}
-                      ListEmptyComponent={
-                        <View style={{ padding: 10, borderRadius: 12, backgroundColor: 'rgba(201, 168, 76, 0.12)', borderWidth: 1, borderColor: 'rgba(201, 168, 76, 0.25)' }}>
-                          <Text style={{ color: '#FFD700', fontSize: 10.5, fontWeight: '700', marginBottom: 2 }}>
-                            {astro.name} • {fmt(seconds)}
-                          </Text>
-                          <Text style={{ color: '#F8FAFC', fontSize: 11.5, lineHeight: 16 }}>
-                            {selectedLanguage === 'Telugu'
-                              ? `నమస్కారం! నేను మీ జ్యోతిష నిపుణుడు ${astroDisplayName}. మీ కుండలి పరిశీలించడానికి సిద్ధంగా ఉన్నాను. మీ ఉద్యోగం, వివాహం, ఆర్థికం లేదా గ్రహ పరిహారాల గురించి ఏ ప్రశ్న అయినా అడగండి.`
-                              : selectedLanguage === 'Hindi'
-                                ? `नमस्ते! मैं आपका ज्योतिषी ${astroDisplayName} हूँ। आपकी जन्म कुंडली के अनुसार करियर, विवाह, धन या ग्रह शांति के बारे में आप क्या जानना चाहते हैं?`
-                                : `Namaste! I am ${astro.name}. I am actively examining your Janam Kundli. Ask any question regarding your career, marriage, finances, or planetary remedies.`}
-                          </Text>
-                        </View>
-                      }
-                      renderItem={({ item: m, index: msgIdx }) => (
-                        <ConsultationTranscriptItem
-                          m={m}
-                          msgIdx={msgIdx}
-                          isMsgSpeaking={speakingMsgIdx === msgIdx}
-                          astroName={astro.name}
-                          selectedLanguage={selectedLanguage}
-                          stopLabel={cms.uiLabels?.stopLabel || (selectedLanguage === 'Telugu' ? 'ఆపు' : 'Stop')}
-                          listenLabel={cms.uiLabels?.listenLabel || (selectedLanguage === 'Telugu' ? 'వినండి' : 'Listen')}
-                          onToggleSpeak={handleToggleSpeakTranscript}
-                        />
-                      )}
-                      ListFooterComponent={
-                        isAiAnalyzing ? (
-                          <View
-                            style={{
-                              marginVertical: 6,
-                              alignSelf: 'flex-start',
-                              maxWidth: '92%',
-                              paddingHorizontal: 12,
-                              paddingVertical: 9,
-                              borderRadius: 14,
-                              backgroundColor: 'rgba(201, 168, 76, 0.16)',
-                              borderWidth: 1.2,
-                              borderColor: '#FFD700',
-                              flexDirection: 'row',
-                              alignItems: 'center',
-                            }}
-                          >
-                            <ActivityIndicator size="small" color="#FFD700" style={{ marginRight: 8 }} />
-                            <View style={{ flex: 1 }}>
-                              <Text style={{ color: '#FFD700', fontSize: 10.5, fontWeight: '800' }}>
-                                {astro.name} • {selectedLanguage === 'Telugu' ? 'గ్రహ విశ్లేషణ జరుగుతోంది...' : selectedLanguage === 'Hindi' ? 'ग्रह विश्लेषण हो रहा है...' : 'Analyzing Kundli...'}
-                              </Text>
-                              <Text style={{ color: '#F8FAFC', fontSize: 11, marginTop: 1, fontWeight: '600', lineHeight: 15 }}>
-                                {analyzingTipText}
-                              </Text>
-                            </View>
-                          </View>
-                        ) : null
-                      }
+                    {/* Fully Dynamic Vedic Kundli Chart */}
+                    <VedicKundliChart
+                      chartData={chartData}
+                      devoteeName={devoteeName}
+                      dob={devoteeDob}
+                      tob={devoteeTob}
+                      pob={devoteePob}
+                      ascendantSign={devoteeLagna}
+                      moonSign={devoteeRashi}
+                      nakshatra={devoteeNakshatra}
+                      nakshatraPada={devoteeNakshatraPada}
+                      planets={activePlanets}
+                      chartStyle={inCallChartFormat === 'north' ? 'north-indian' : 'south-indian'}
+                      onChartStyleChange={(s) => setInCallChartFormat(s === 'north-indian' ? 'north' : 'south')}
+                      showFormatSwitcher={true}
+                      showPlanetaryList={true}
+                      compact={false}
                     />
 
-                    {/* Quick Voice Topics Bar (hidden during keypad typing for space) */}
-                    {!isChatKeypadOpen && (
-                      <View style={{ marginTop: 4, paddingTop: 4, borderTopWidth: 1, borderTopColor: 'rgba(255, 255, 255, 0.08)' }}>
-                        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6, paddingVertical: 2 }}>
-                          {QUICK_VOICE_TOPICS.map((topic, tIdx) => (
-                            <Pressable
-                              key={tIdx}
-                              onPress={() => handleQuickTopicVoiceConsult(topic.query)}
-                              style={({ pressed }) => ({
-                                paddingHorizontal: 9,
-                                paddingVertical: 4.5,
-                                borderRadius: 12,
-                                backgroundColor: 'rgba(201, 168, 76, 0.18)',
-                                borderWidth: 1,
-                                borderColor: '#C9A84C',
-                                opacity: pressed ? 0.8 : 1,
-                              })}
-                            >
-                              <Text style={{ color: '#FFD700', fontSize: 10.5, fontWeight: '700' }}>
-                                {topic.label}
-                              </Text>
-                            </Pressable>
+                    {chartData?.doshas ? (
+                      <View
+                        style={{
+                          width: '100%',
+                          maxWidth: 420,
+                          alignSelf: 'center',
+                          marginTop: 14,
+                          padding: 14,
+                          borderRadius: 16,
+                          backgroundColor: 'rgba(17, 26, 48, 0.94)',
+                          borderWidth: 1,
+                          borderColor: 'rgba(201, 168, 76, 0.35)',
+                          gap: 8,
+                        }}
+                      >
+                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                          <AppIcon name="verified_user" size={14} color="#FFD700" />
+                          <Text style={{ color: '#FDE68A', fontSize: 12.5, fontWeight: '800' }}>
+                            Dosha &amp; Transit Check
+                          </Text>
+                        </View>
+                        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingVertical: 8, paddingHorizontal: 10, borderRadius: 10, backgroundColor: 'rgba(255,255,255,0.04)', borderWidth: 0.8, borderColor: 'rgba(255,255,255,0.08)', gap: 10 }}>
+                          <Text style={{ color: '#E2E8F0', fontSize: 12, fontWeight: '700' }}>Manglik</Text>
+                          <Text style={{ color: chartData.doshas.isManglik ? '#F59E0B' : '#34D399', fontSize: 11.5, fontWeight: '700', textAlign: 'right' }}>
+                            {chartData.doshas.isManglik ? 'Yes' : (chartData.doshas.manglikSeverity || 'No')}
+                          </Text>
+                        </View>
+                        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingVertical: 8, paddingHorizontal: 10, borderRadius: 10, backgroundColor: 'rgba(255,255,255,0.04)', borderWidth: 0.8, borderColor: 'rgba(255,255,255,0.08)', gap: 10 }}>
+                          <Text style={{ color: '#E2E8F0', fontSize: 12, fontWeight: '700' }}>Kaal Sarp</Text>
+                          <Text style={{ color: chartData.doshas.kaalSarpPresent ? '#F59E0B' : '#34D399', fontSize: 11.5, fontWeight: '700', textAlign: 'right' }}>
+                            {chartData.doshas.kaalSarpPresent ? 'Present' : 'Absent'}
+                          </Text>
+                        </View>
+                        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingVertical: 8, paddingHorizontal: 10, borderRadius: 10, backgroundColor: 'rgba(255,255,255,0.04)', borderWidth: 0.8, borderColor: 'rgba(255,255,255,0.08)', gap: 10 }}>
+                          <Text style={{ color: '#E2E8F0', fontSize: 12, fontWeight: '700' }}>Sade Sati</Text>
+                          <Text style={{ color: '#CBD5E1', fontSize: 11.5, fontWeight: '600', flex: 1, textAlign: 'right' }}>
+                            {chartData.doshas.sadeSatiStatus || 'Evaluated'}
+                          </Text>
+                        </View>
+                      </View>
+                    ) : null}
+                  </ScrollView>
+                ) : !isAi ? (
+                  !connected || ended || callEndedRef.current || Platform.OS === 'web' || !roomID ? (
+                    <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 24 }}>
+                      <Avatar uri={astro.imageUrl} size={92} border={2.5} />
+                      <Text style={{ color: '#FFFFFF', fontSize: 18, fontWeight: '800', marginTop: 14, textAlign: 'center' }}>
+                        {astro.name}
+                      </Text>
+                      <Text style={{ color: ended || callEndedRef.current ? '#FCA5A5' : '#FFD700', fontSize: 13, fontWeight: '700', marginTop: 6, textAlign: 'center' }}>
+                        {ended || callEndedRef.current
+                          ? (callEndedReason || 'Consultation Session Ended')
+                          : `${isVideo ? 'Video' : 'Voice'} Consultation • Room ${roomID}`}
+                      </Text>
+                      {(ended || callEndedRef.current) ? (
+                        <Pressable
+                          onPress={redirectAfterCallToAstrologerProfile}
+                          style={{
+                            marginTop: 18,
+                            paddingHorizontal: 22,
+                            paddingVertical: 11,
+                            borderRadius: 12,
+                            backgroundColor: '#C9A84C',
+                          }}
+                        >
+                          <Text style={{ color: '#0A0E1A', fontSize: 13.5, fontWeight: '800' }}>
+                            {isAi ? 'Back to Astrologers' : 'Back to Astrologer Profile'}
+                          </Text>
+                        </Pressable>
+                      ) : null}
+                    </View>
+                  ) : null
+                ) : (
+                  /* Native In-App AI Astrologer Voice & Text Consultation View */
+                  <View style={{ flex: 1, paddingHorizontal: 14 }}>
+                    {/* Astrologer Avatar & Speaking Wave Animation (Collapsed to compact bar during chat keypad) */}
+                    {!isChatKeypadOpen ? (
+                      <View style={{ alignItems: 'center', marginTop: 2, marginBottom: 8 }}>
+                        <Animated.View style={[{ width: 104, height: 104, alignItems: 'center', justifyContent: 'center' }, isAiSpeaking ? pulseStyle : {}]}>
+                          <View
+                            style={{
+                              position: 'absolute',
+                              width: 98,
+                              height: 98,
+                              borderRadius: 49,
+                              backgroundColor: isAiSpeaking ? 'rgba(201, 168, 76, 0.28)' : 'rgba(201, 168, 76, 0.12)',
+                              borderWidth: 1.5,
+                              borderColor: isAiSpeaking ? '#FFD700' : 'rgba(201, 168, 76, 0.4)',
+                            }}
+                          />
+                          <Pressable onPress={handleMicToggle} style={{ alignItems: 'center' }}>
+                            <Avatar uri={astro.imageUrl} size={82} border={2.5} />
+                          </Pressable>
+                        </Animated.View>
+
+                        <Text style={{ color: '#FFFFFF', fontSize: 16, fontWeight: '800', marginTop: 4 }}>
+                          {astro.name}
+                        </Text>
+
+                        <Pressable
+                          onPressIn={handleHoldMicStart}
+                          onPressOut={handleHoldMicEnd}
+                          onPress={handleMicToggle}
+                          style={{
+                            flexDirection: 'row',
+                            alignItems: 'center',
+                            marginTop: 4,
+                            paddingHorizontal: 12,
+                            paddingVertical: 4.5,
+                            borderRadius: 16,
+                            backgroundColor: isHoldingMic ? 'rgba(16, 185, 129, 0.3)' : 'rgba(201, 168, 76, 0.2)',
+                            borderWidth: 1,
+                            borderColor: isHoldingMic ? '#10B981' : '#C9A84C',
+                          }}
+                        >
+                          <AppIcon name={isHoldingMic ? 'graphic_eq' : 'mic_rounded'} size={13} color={isHoldingMic ? '#34D399' : '#FFD700'} style={{ marginRight: 5 }} />
+                          <Text style={{ color: isHoldingMic ? '#34D399' : '#FFD700', fontSize: 11, fontWeight: '800' }}>
+                            {isHoldingMic
+                              ? (selectedLanguage === 'Telugu' ? 'విడువగానే పంపబడుతుంది (Release to Send)' : selectedLanguage === 'Hindi' ? 'छोड़ें - पूछें' : 'Release to Send')
+                              : isAiSpeaking
+                                ? `🔊 ${astro.name} is speaking...`
+                                : selectedLanguage === 'Telugu'
+                                  ? 'పట్టుకుని మాట్లాడండి (Hold to Speak)'
+                                  : selectedLanguage === 'Hindi'
+                                    ? 'दबाकर बोलें (Hold to Speak)'
+                                    : 'Hold to speak with astrologer'}
+                          </Text>
+                        </Pressable>
+
+                        {/* Animated Equalizer Wave Bars */}
+                        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', marginTop: 4, gap: 3 }}>
+                          {[0.3, 0.6, 0.9, 1.0, 0.8, 0.5, 0.7, 0.4].map((scale, i) => (
+                            <View
+                              key={i}
+                              style={{
+                                width: 3.5,
+                                height: isAiSpeaking ? Math.max(4, 16 * scale) : 4,
+                                borderRadius: 2,
+                                backgroundColor: isAiSpeaking ? '#FFD700' : 'rgba(255, 255, 255, 0.25)',
+                              }}
+                            />
                           ))}
-                        </ScrollView>
+                        </View>
+                      </View>
+                    ) : (
+                      /* Sleek compact header when typing so transcript gets full space */
+                      <View
+                        style={{
+                          flexDirection: 'row',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          paddingVertical: 6,
+                          paddingHorizontal: 10,
+                          marginBottom: 6,
+                          borderRadius: 14,
+                          backgroundColor: 'rgba(13, 21, 39, 0.88)',
+                          borderWidth: 1,
+                          borderColor: 'rgba(201, 168, 76, 0.3)',
+                          overflow: 'hidden',
+                        }}
+                      >
+                        <View style={{ flexDirection: 'row', alignItems: 'center', flex: 1, minWidth: 0, marginRight: 10 }}>
+                          <Avatar uri={astro.imageUrl} size={28} border={1.5} />
+                          <View style={{ marginLeft: 8, flex: 1, minWidth: 0 }}>
+                            <Text
+                              style={{ color: '#FFFFFF', fontSize: 13, lineHeight: 17, fontWeight: '800' }}
+                              numberOfLines={2}
+                              ellipsizeMode="tail"
+                            >
+                              {astro.name}
+                            </Text>
+                            {isAiSpeaking && (
+                              <View style={{ flexDirection: 'row', alignItems: 'center', marginTop: 1 }}>
+                                <View style={{ width: 5, height: 5, borderRadius: 2.5, backgroundColor: '#FFD700', marginRight: 4 }} />
+                                <Text style={{ color: '#FFD700', fontSize: 10, fontWeight: '700' }} numberOfLines={1}>
+                                  {selectedLanguage === 'Telugu' ? 'మాట్లాడుతున్నారు...' : selectedLanguage === 'Hindi' ? 'बोल रहे हैं...' : 'Speaking...'}
+                                </Text>
+                              </View>
+                            )}
+                          </View>
+                        </View>
+                        <Pressable
+                          onPress={() => {
+                            Keyboard.dismiss();
+                            setIsChatInputFocused(false);
+                          }}
+                          style={{
+                            flexShrink: 0,
+                            flexDirection: 'row',
+                            alignItems: 'center',
+                            paddingHorizontal: 10,
+                            paddingVertical: 5,
+                            borderRadius: 14,
+                            backgroundColor: 'rgba(201, 168, 76, 0.18)',
+                            borderWidth: 1,
+                            borderColor: 'rgba(201, 168, 76, 0.45)',
+                          }}
+                        >
+                          <AppIcon name="keyboard_hide_rounded" size={14} color="#FFD700" />
+                          <Text style={{ color: '#FFD700', fontSize: 11, fontWeight: '700', marginLeft: 4 }}>
+                            {selectedLanguage === 'Telugu' ? 'కీప్యాడ్ దాచు' : selectedLanguage === 'Hindi' ? 'कीबोर्ड छिपाएं' : 'Hide Keypad'}
+                          </Text>
+                        </Pressable>
                       </View>
                     )}
 
-                    {/* Guidance Tooltip while user is asking */}
+                    {/* Native Live Transcript Card */}
                     <View
                       style={{
-                        flexDirection: 'row',
-                        alignItems: 'center',
-                        backgroundColor: 'rgba(201, 168, 76, 0.12)',
-                        borderRadius: 10,
-                        paddingHorizontal: 8,
-                        paddingVertical: 3.5,
-                        marginTop: 4,
-                        marginBottom: 4,
-                        borderWidth: 1,
-                        borderColor: 'rgba(201, 168, 76, 0.25)',
+                        flex: 1,
+                        borderRadius: 18,
+                        backgroundColor: 'rgba(13, 21, 39, 0.96)',
+                        borderWidth: 1.2,
+                        borderColor: 'rgba(201, 168, 76, 0.4)',
+                        padding: 10,
+                        marginBottom: isChatKeypadOpen ? 4 : 8,
                       }}
                     >
-                      <AppIcon name="lightbulb" size={12} color="#FFD700" style={{ marginRight: 5 }} />
-                      <Text style={{ color: '#FFD700', fontSize: 10.5, fontWeight: '700', flex: 1 }} numberOfLines={1}>
-                        {selectedLanguage === 'Telugu'
-                          ? 'చిట్కా: ఉద్యోగం, వివాహం, ఆర్థికం లేదా గ్రహ పరిహారాల గురించి అడగండి'
-                          : selectedLanguage === 'Hindi'
-                            ? 'सुझाव: करियर, विवाह, धन लाभ या ग्रह शांति उपाय पूछें'
-                            : 'Tip: Ask about career, marriage timing, wealth or dosha remedies'}
-                      </Text>
-                    </View>
+                      <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6, paddingBottom: 5, borderBottomWidth: 1, borderBottomColor: 'rgba(201, 168, 76, 0.2)' }}>
+                        <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+                          <AppIcon name="record_voice_over_rounded" size={14} color="#FFD700" style={{ marginRight: 5 }} />
+                          <Text style={{ color: '#FFD700', fontSize: 11, fontWeight: '800', letterSpacing: 0.5 }}>
+                            LIVE TRANSCRIPT ({selectedLanguage.toUpperCase()})
+                          </Text>
+                        </View>
+                        <Text style={{ color: '#94A3B8', fontSize: 10, fontWeight: '600' }}>
+                          {messages.filter((m) => !m.isSystem).length} exchanges
+                        </Text>
+                      </View>
 
-                    {/* Voice / Text Question Input Row (Isolated Memoized Composer) */}
-                    <ConsultationComposer
-                      selectedLanguage={selectedLanguage}
-                      isChatKeypadOpen={isChatKeypadOpen}
-                      onSend={handleComposerSendStable}
-                      onFocusScroll={handleComposerFocusScrollStable}
-                      onKeyboardGone={handleComposerKbGoneStable}
-                    />
+                      <FlatList
+                        ref={listRef}
+                        data={visibleTranscriptMessages}
+                        extraData={speakingMsgIdx}
+                        keyExtractor={(m, i) => `t_${i}_${m.time}`}
+                        showsVerticalScrollIndicator={false}
+                        contentContainerStyle={{ paddingVertical: 4, flexGrow: 1 }}
+                        initialNumToRender={12}
+                        maxToRenderPerBatch={8}
+                        windowSize={9}
+                        updateCellsBatchingPeriod={30}
+                        removeClippedSubviews={Platform.OS === 'android'}
+                        ListEmptyComponent={
+                          <View style={{ padding: 10, borderRadius: 12, backgroundColor: 'rgba(201, 168, 76, 0.12)', borderWidth: 1, borderColor: 'rgba(201, 168, 76, 0.25)' }}>
+                            <Text style={{ color: '#FFD700', fontSize: 10.5, fontWeight: '700', marginBottom: 2 }}>
+                              {astro.name} • {fmt(seconds)}
+                            </Text>
+                            <Text style={{ color: '#F8FAFC', fontSize: 11.5, lineHeight: 16 }}>
+                              {selectedLanguage === 'Telugu'
+                                ? `నమస్కారం! నేను మీ జ్యోతిష నిపుణుడు ${astroDisplayName}. మీ కుండలి పరిశీలించడానికి సిద్ధంగా ఉన్నాను. మీ ఉద్యోగం, వివాహం, ఆర్థికం లేదా గ్రహ పరిహారాల గురించి ఏ ప్రశ్న అయినా అడగండి.`
+                                : selectedLanguage === 'Hindi'
+                                  ? `नमस्ते! मैं आपका ज्योतिषी ${astroDisplayName} हूँ। आपकी जन्म कुंडली के अनुसार करियर, विवाह, धन या ग्रह शांति के बारे में आप क्या जानना चाहते हैं?`
+                                  : `Namaste! I am ${astro.name}. I am actively examining your Janam Kundli. Ask any question regarding your career, marriage, finances, or planetary remedies.`}
+                            </Text>
+                          </View>
+                        }
+                        renderItem={({ item: m, index: msgIdx }) => (
+                          <ConsultationTranscriptItem
+                            m={m}
+                            msgIdx={msgIdx}
+                            isMsgSpeaking={speakingMsgIdx === msgIdx}
+                            astroName={astro.name}
+                            selectedLanguage={selectedLanguage}
+                            stopLabel={cms.uiLabels?.stopLabel || (selectedLanguage === 'Telugu' ? 'ఆపు' : 'Stop')}
+                            listenLabel={cms.uiLabels?.listenLabel || (selectedLanguage === 'Telugu' ? 'వినండి' : 'Listen')}
+                            onToggleSpeak={handleToggleSpeakTranscript}
+                          />
+                        )}
+                        ListFooterComponent={
+                          isAiAnalyzing ? (
+                            <View
+                              style={{
+                                marginVertical: 6,
+                                alignSelf: 'flex-start',
+                                maxWidth: '92%',
+                                paddingHorizontal: 12,
+                                paddingVertical: 9,
+                                borderRadius: 14,
+                                backgroundColor: 'rgba(201, 168, 76, 0.16)',
+                                borderWidth: 1.2,
+                                borderColor: '#FFD700',
+                                flexDirection: 'row',
+                                alignItems: 'center',
+                              }}
+                            >
+                              <ActivityIndicator size="small" color="#FFD700" style={{ marginRight: 8 }} />
+                              <View style={{ flex: 1 }}>
+                                <Text style={{ color: '#FFD700', fontSize: 10.5, fontWeight: '800' }}>
+                                  {astro.name} • {selectedLanguage === 'Telugu' ? 'గ్రహ విశ్లేషణ జరుగుతోంది...' : selectedLanguage === 'Hindi' ? 'ग्रह विश्लेषण हो रहा है...' : 'Analyzing Kundli...'}
+                                </Text>
+                                <Text style={{ color: '#F8FAFC', fontSize: 11, marginTop: 1, fontWeight: '600', lineHeight: 15 }}>
+                                  {analyzingTipText}
+                                </Text>
+                              </View>
+                            </View>
+                          ) : null
+                        }
+                      />
+
+                      {/* Quick Voice Topics Bar (hidden during keypad typing for space) */}
+                      {!isChatKeypadOpen && (
+                        <View style={{ marginTop: 4, paddingTop: 4, borderTopWidth: 1, borderTopColor: 'rgba(255, 255, 255, 0.08)' }}>
+                          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6, paddingVertical: 2 }}>
+                            {QUICK_VOICE_TOPICS.map((topic, tIdx) => (
+                              <Pressable
+                                key={tIdx}
+                                onPress={() => handleQuickTopicVoiceConsult(topic.query)}
+                                style={({ pressed }) => ({
+                                  paddingHorizontal: 9,
+                                  paddingVertical: 4.5,
+                                  borderRadius: 12,
+                                  backgroundColor: 'rgba(201, 168, 76, 0.18)',
+                                  borderWidth: 1,
+                                  borderColor: '#C9A84C',
+                                  opacity: pressed ? 0.8 : 1,
+                                })}
+                              >
+                                <Text style={{ color: '#FFD700', fontSize: 10.5, fontWeight: '700' }}>
+                                  {topic.label}
+                                </Text>
+                              </Pressable>
+                            ))}
+                          </ScrollView>
+                        </View>
+                      )}
+
+                      {/* Guidance Tooltip while user is asking */}
+                      <View
+                        style={{
+                          flexDirection: 'row',
+                          alignItems: 'center',
+                          backgroundColor: 'rgba(201, 168, 76, 0.12)',
+                          borderRadius: 10,
+                          paddingHorizontal: 8,
+                          paddingVertical: 3.5,
+                          marginTop: 4,
+                          marginBottom: 4,
+                          borderWidth: 1,
+                          borderColor: 'rgba(201, 168, 76, 0.25)',
+                        }}
+                      >
+                        <AppIcon name="lightbulb" size={12} color="#FFD700" style={{ marginRight: 5 }} />
+                        <Text style={{ color: '#FFD700', fontSize: 10.5, fontWeight: '700', flex: 1 }} numberOfLines={1}>
+                          {selectedLanguage === 'Telugu'
+                            ? 'చిట్కా: ఉద్యోగం, వివాహం, ఆర్థికం లేదా గ్రహ పరిహారాల గురించి అడగండి'
+                            : selectedLanguage === 'Hindi'
+                              ? 'सुझाव: करियर, विवाह, धन लाभ या ग्रह शांति उपाय पूछें'
+                              : 'Tip: Ask about career, marriage timing, wealth or dosha remedies'}
+                        </Text>
+                      </View>
+
+                      {/* Voice / Text Question Input Row (Isolated Memoized Composer) */}
+                      <ConsultationComposer
+                        selectedLanguage={selectedLanguage}
+                        isChatKeypadOpen={isChatKeypadOpen}
+                        onSend={handleComposerSendStable}
+                        onFocusScroll={handleComposerFocusScrollStable}
+                        onKeyboardGone={handleComposerKbGoneStable}
+                      />
+                    </View>
                   </View>
-                </View>
-              )}
+                )}
               </>
             )}
           </View>
@@ -3879,32 +4064,31 @@ export default function ConsultationScreen() {
       </Dialog>
 
       {/* Dynamic Language Change Modal */}
-      <Modal
+      <PortalOverlay
         visible={languageModalVisible}
-        transparent
-        statusBarTranslucent
-        animationType="none"
         onRequestClose={() => {
           languageModalGuardTsRef.current = Date.now();
           setLanguageModalVisible(false);
         }}
       >
-        <Pressable
+        <View
           style={{
             flex: 1,
-            backgroundColor: 'rgba(0,0,0,0.72)',
             justifyContent: 'center',
             alignItems: 'center',
             padding: 20,
           }}
-          onPress={(e) => {
-            e.stopPropagation();
-            languageModalGuardTsRef.current = Date.now();
-            setLanguageModalVisible(false);
-          }}
         >
           <Pressable
-            onPress={(e) => e.stopPropagation()}
+            accessibilityRole="button"
+            accessibilityLabel="Dismiss language selector"
+            style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(0,0,0,0.72)' }}
+            onPress={() => {
+              languageModalGuardTsRef.current = Date.now();
+              setLanguageModalVisible(false);
+            }}
+          />
+          <View
             style={{
               width: '100%',
               maxWidth: 360,
@@ -3930,8 +4114,7 @@ export default function ConsultationScreen() {
                 testID="consultation.langModalClose"
                 accessibilityRole="button"
                 accessibilityLabel="Close language selector"
-                onPress={(e) => {
-                  e.stopPropagation();
+                onPress={() => {
                   languageModalGuardTsRef.current = Date.now();
                   setLanguageModalVisible(false);
                 }}
@@ -3970,12 +4153,11 @@ export default function ConsultationScreen() {
                 return (
                   <Pressable
                     key={lang.name}
-                    onPress={(e) => {
-                      e.stopPropagation();
+                    onPress={() => {
                       languageModalGuardTsRef.current = Date.now();
+                      setLanguageModalVisible(false);
                       setSelectedLanguage(lang.name);
                       useLanguageStore.getState().setLanguage(lang.name as any);
-                      setLanguageModalVisible(false);
 
                       if (!isAi) {
                         // In a live human call, keep the WebRTC audio/video stream untouched & never show Kundli automatically
@@ -4049,9 +4231,9 @@ export default function ConsultationScreen() {
                 );
               })}
             </View>
-          </Pressable>
-        </Pressable>
-      </Modal>
+          </View>
+        </View>
+      </PortalOverlay>
 
       {/* Professional Minimum 5-Min Balance Modal */}
       <Modal

@@ -35,32 +35,56 @@ export function TabBar({
           ]}
         />
       ) : null}
-      {tabs.map((t, i) => (
-        <Pressable key={t} testID={`${testIDPrefix}.${i}`} onPress={() => onChange(i)} style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
-          <Text
-            style={{
-              color: i === index ? labelColor : unselectedLabelColor, fontSize, fontFamily: ralewayFamily(fontWeight),
-            }}
-          >
-            {t}
-          </Text>
-        </Pressable>
-      ))}
+      {tabs.map((t, i) => {
+        const activeColor =
+          indicatorStyle === 'pill' && labelColor.toLowerCase() === indicatorColor.toLowerCase()
+            ? '#FFFFFF'
+            : labelColor;
+        return (
+          <Pressable key={t} testID={`${testIDPrefix}.${i}`} onPress={() => onChange(i)} style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
+            <Text
+              style={{
+                color: i === index ? activeColor : unselectedLabelColor, fontSize, fontFamily: ralewayFamily(fontWeight),
+              }}
+            >
+              {t}
+            </Text>
+          </Pressable>
+        );
+      })}
     </View>
   );
 }
 
-export function TabPager({ index, onChange, children, height }: { index: number; onChange: (i: number) => void; children: React.ReactNode[]; height?: number }) {
+export function TabPager({
+  index,
+  onChange,
+  children,
+  height,
+  autoHeight = false,
+}: {
+  index: number;
+  onChange: (i: number) => void;
+  children: React.ReactNode[];
+  height?: number;
+  autoHeight?: boolean;
+}) {
   const ref = useRef<ScrollView>(null);
   const [w, setW] = useState(0);
+  const [pageHeights, setPageHeights] = useState<Record<number, number>>({});
   useEffect(() => { if (w > 0) ref.current?.scrollTo({ x: index * w, animated: true }); }, [index, w]);
+  const resolvedHeight = autoHeight ? (pageHeights[index] ?? height) : height;
   return (
-    <View style={{ height, flex: height ? undefined : 1 }} onLayout={(e) => setW(e.nativeEvent.layout.width)}>
+    <View
+      style={resolvedHeight ? { height: resolvedHeight } : { flex: 1 }}
+      onLayout={(e) => setW(e.nativeEvent.layout.width)}
+    >
       {w > 0 ? (
         <ScrollView
           ref={ref}
           horizontal
-          style={{ flex: 1 }}
+          style={autoHeight ? undefined : { flex: 1 }}
+          contentContainerStyle={autoHeight ? { alignItems: 'flex-start' } : undefined}
           pagingEnabled
           showsHorizontalScrollIndicator={false}
           onMomentumScrollEnd={(e) => {
@@ -68,7 +92,26 @@ export function TabPager({ index, onChange, children, height }: { index: number;
             if (i !== index) onChange(i);
           }}
         >
-          {children.map((c, i) => <View key={i} style={{ width: w, height: height ?? '100%' }}>{c}</View>)}
+          {children.map((c, i) =>
+            autoHeight ? (
+              <View
+                key={i}
+                style={{ width: w }}
+                onLayout={(e) => {
+                  const h = Math.ceil(e.nativeEvent.layout.height);
+                  if (h > 0) {
+                    setPageHeights((prev) => (prev[i] === h ? prev : { ...prev, [i]: h }));
+                  }
+                }}
+              >
+                {c}
+              </View>
+            ) : (
+              <View key={i} style={{ width: w, height: height ?? '100%' }}>
+                {c}
+              </View>
+            )
+          )}
         </ScrollView>
       ) : null}
     </View>

@@ -7,8 +7,9 @@
  * - search field is uncontrolled in source, so "Clear Filters" resets the query but not the visible text
  */
 import { BlurView } from 'expo-blur';
-import React, { useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, FlatList, Platform, Pressable, RefreshControl, ScrollView, View } from 'react-native';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ActivityIndicator, AppState, FlatList, Platform, Pressable, RefreshControl, ScrollView, View } from 'react-native';
+import { useFocusEffect } from 'expo-router';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import Animated, { Easing, useAnimatedStyle, useSharedValue, withDelay, withTiming } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -24,6 +25,7 @@ import {
   fetchAiAstrologers,
   fetchRealAstrologers,
   STORAGE_REAL_ASTROLOGERS_KEY,
+  subscribeRealAstrologerUpdates,
 } from '@/services/homeDataService';
 import { generateZegoRoomId } from '@/services/zegoService';
 import { AppRoutes, push, useExtra } from '@/navigation/routes';
@@ -1035,6 +1037,10 @@ export default function LiveAstrologersScreen() {
     }
   };
 
+  const isFocusedRef = useRef(true);
+  const fetchAstrologersRef = useRef(fetchAstrologers);
+  fetchAstrologersRef.current = fetchAstrologers;
+
   useEffect(() => {
     let isMounted = true;
 
@@ -1050,18 +1056,43 @@ export default function LiveAstrologersScreen() {
       } catch {}
     });
 
-    // 2. Fetch fresh live statuses
-    fetchAstrologers(true).finally(() => {
+    const unsubReal = subscribeRealAstrologerUpdates((updated) => {
+      if (isMounted) setRealAstrologers(mapRealAstrologers(updated));
+    });
+
+    // 2. Fetch fresh live statuses immediately
+    fetchAstrologersRef.current(true).finally(() => {
       if (isMounted) setLoading(false);
     });
 
-    // 3. Spaced polling every 25 seconds so admin Active/Suspend/Online toggles reflect promptly
-    const pollInterval = setInterval(() => fetchAstrologers(true), 25000);
+    // 3. Fast 5s polling while focused & active + immediate foreground sync
+    const pollInterval = setInterval(() => {
+      if (isFocusedRef.current && AppState.currentState === 'active') {
+        fetchAstrologersRef.current(true);
+      }
+    }, 5000);
+    const appStateSub = AppState.addEventListener('change', (state) => {
+      if (state === 'active' && isFocusedRef.current) {
+        fetchAstrologersRef.current(true);
+      }
+    });
     return () => {
       isMounted = false;
+      unsubReal();
       clearInterval(pollInterval);
+      appStateSub.remove();
     };
   }, []);
+
+  useFocusEffect(
+    useCallback(() => {
+      isFocusedRef.current = true;
+      fetchAstrologersRef.current(true);
+      return () => {
+        isFocusedRef.current = false;
+      };
+    }, [])
+  );
 
   const activePool = astrologerType === 'ai' ? aiAstrologers : realAstrologers;
 
@@ -1124,21 +1155,35 @@ export default function LiveAstrologersScreen() {
             onPress={() => setAstrologerType('real')}
             style={{
               flex: 1,
+              minWidth: 0,
               flexDirection: 'row',
               alignItems: 'center',
               justifyContent: 'center',
               paddingVertical: 10,
+              paddingHorizontal: 8,
               borderRadius: 12,
               backgroundColor: astrologerType === 'real' ? '#713B32' : 'transparent',
               borderWidth: astrologerType === 'real' ? 1 : 0,
               borderColor: '#C9A84C',
+              overflow: 'hidden',
             }}
           >
-            <Text style={{ fontSize: 14 }}>🕉️</Text>
-            <Text style={{ marginLeft: 6, color: astrologerType === 'real' ? '#FFFFFF' : (colors.isLight ? '#5A6A85' : '#A0A8C0'), fontSize: 13, fontWeight: '700' }}>
+            <Text style={{ fontSize: 13, flexShrink: 0 }}>🕉️</Text>
+            <Text
+              numberOfLines={1}
+              adjustsFontSizeToFit
+              minimumFontScale={0.68}
+              style={{
+                marginLeft: 5,
+                color: astrologerType === 'real' ? '#FFFFFF' : (colors.isLight ? '#5A6A85' : '#A0A8C0'),
+                fontSize: 12.5,
+                fontWeight: '700',
+                flexShrink: 1,
+              }}
+            >
               {cms.realTabLabel}
             </Text>
-            <View style={{ marginLeft: 6, paddingHorizontal: 6, paddingVertical: 2, borderRadius: 10, backgroundColor: astrologerType === 'real' ? '#C9A84C' : (colors.isLight ? '#F0EBE0' : argb('26A0A8C0')) }}>
+            <View style={{ marginLeft: 5, flexShrink: 0, paddingHorizontal: 6, paddingVertical: 2, borderRadius: 10, backgroundColor: astrologerType === 'real' ? '#C9A84C' : (colors.isLight ? '#F0EBE0' : argb('26A0A8C0')) }}>
               <Text style={{ color: astrologerType === 'real' ? '#080D1A' : (colors.isLight ? '#5A6A85' : '#A0A8C0'), fontSize: 10, fontWeight: '800' }}>
                 {realAstrologers.length}
               </Text>
@@ -1150,21 +1195,35 @@ export default function LiveAstrologersScreen() {
             onPress={() => setAstrologerType('ai')}
             style={{
               flex: 1,
+              minWidth: 0,
               flexDirection: 'row',
               alignItems: 'center',
               justifyContent: 'center',
               paddingVertical: 10,
+              paddingHorizontal: 8,
               borderRadius: 12,
               backgroundColor: astrologerType === 'ai' ? '#713B32' : 'transparent',
               borderWidth: astrologerType === 'ai' ? 1 : 0,
               borderColor: '#C9A84C',
+              overflow: 'hidden',
             }}
           >
-            <Text style={{ fontSize: 14 }}>🔮</Text>
-            <Text style={{ marginLeft: 6, color: astrologerType === 'ai' ? '#FFFFFF' : (colors.isLight ? '#5A6A85' : '#A0A8C0'), fontSize: 13, fontWeight: '700' }}>
+            <Text style={{ fontSize: 13, flexShrink: 0 }}>🔮</Text>
+            <Text
+              numberOfLines={1}
+              adjustsFontSizeToFit
+              minimumFontScale={0.68}
+              style={{
+                marginLeft: 5,
+                color: astrologerType === 'ai' ? '#FFFFFF' : (colors.isLight ? '#5A6A85' : '#A0A8C0'),
+                fontSize: 12.5,
+                fontWeight: '700',
+                flexShrink: 1,
+              }}
+            >
               {cms.aiTabLabel}
             </Text>
-            <View style={{ marginLeft: 6, paddingHorizontal: 6, paddingVertical: 2, borderRadius: 10, backgroundColor: astrologerType === 'ai' ? '#C9A84C' : (colors.isLight ? '#F0EBE0' : argb('26A0A8C0')) }}>
+            <View style={{ marginLeft: 5, flexShrink: 0, paddingHorizontal: 6, paddingVertical: 2, borderRadius: 10, backgroundColor: astrologerType === 'ai' ? '#C9A84C' : (colors.isLight ? '#F0EBE0' : argb('26A0A8C0')) }}>
               <Text style={{ color: astrologerType === 'ai' ? '#080D1A' : (colors.isLight ? '#5A6A85' : '#A0A8C0'), fontSize: 10, fontWeight: '800' }}>
                 {aiAstrologers.length}
               </Text>

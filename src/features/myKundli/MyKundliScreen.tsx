@@ -15,6 +15,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { EXPAND_LAYOUT, Expandable } from '@/components/AnimatedBox';
 import { AppBar, BoxBackButton } from '@/components/AppBar';
 import { AppIcon } from '@/components/AppIcon';
+import { LanguagePickerModal } from '@/components/LanguagePickerModal';
 import { ElevatedButton } from '@/components/common';
 import { BottomSheet, showSnackBar, useSheet } from '@/components/overlays';
 import { lh, Text } from '@/components/Text';
@@ -27,6 +28,7 @@ import { useAuthStore } from '@/features/auth/authStore';
 import { fillCmsTemplate, useAppScreensCmsStore } from '@/services/appScreensCmsStore';
 import type { AppScreensCmsConfig } from '@/services/appScreensCmsDefaults';
 import { withAlpha } from '@/theme/colors';
+import { useLanguageStore } from '@/theme/languageStore';
 import { useThemeColors } from '@/theme/themeStore';
 
 const ZODIAC_WHEEL = ['Aries', 'Taurus', 'Gemini', 'Cancer', 'Leo', 'Virgo', 'Libra', 'Scorpio', 'Sagittarius', 'Capricorn', 'Aquarius', 'Pisces'];
@@ -370,6 +372,8 @@ function HouseDetailSheet({ house, onClose, cms, colors }: { house: number; onCl
 export default function MyKundliScreen() {
   const colors = useThemeColors();
   const insets = useSafeAreaInsets();
+  const selectedLanguage = useLanguageStore((s) => s.selectedLanguage);
+  const [langModalVisible, setLangModalVisible] = useState(false);
   const cms = useAppScreensCmsStore((s) => s.config.myKundli);
   const authUser = useAuthStore((s) => s.user);
   const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
@@ -461,6 +465,29 @@ export default function MyKundliScreen() {
         backColor={colors.textPrimary}
         leading={<BoxBackButton testID="myKundli.back" onPress={() => router.back()} />}
         actions={[
+          <Pressable
+            key="lang"
+            testID="myKundli.language"
+            onPress={() => setLangModalVisible(true)}
+            hitSlop={6}
+            style={{
+              flexDirection: 'row',
+              alignItems: 'center',
+              paddingHorizontal: 9,
+              paddingVertical: 6,
+              marginRight: 2,
+              borderRadius: 12,
+              backgroundColor: withAlpha(colors.goldAccent, 22),
+              borderWidth: 1,
+              borderColor: colors.cardBorder,
+              gap: 4,
+            }}
+          >
+            <AppIcon name="language" color={colors.goldAccent} size={15} />
+            <Text style={{ color: colors.goldAccent, fontSize: 11, fontWeight: '800' }}>
+              {selectedLanguage.substring(0, 3).toUpperCase()}
+            </Text>
+          </Pressable>,
           {
             icon: 'share_outlined',
             color: colors.goldAccent,
@@ -475,7 +502,7 @@ export default function MyKundliScreen() {
           },
         ]}
       />
-      <ScrollView>
+      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: 14, paddingTop: 10 }}>
         {/* profile card */}
         <LinearGradient
           colors={
@@ -486,11 +513,12 @@ export default function MyKundliScreen() {
           start={{ x: 0, y: 0 }}
           end={{ x: 1, y: 1 }}
           style={{
-            marginHorizontal: 20,
-            marginTop: 8,
-            marginBottom: 16,
-            padding: 20,
-            borderRadius: 22,
+            width: '100%',
+            maxWidth: 420,
+            alignSelf: 'center',
+            marginBottom: 14,
+            padding: 18,
+            borderRadius: 20,
             borderWidth: 1,
             borderColor: colors.cardBorder,
             flexDirection: 'row',
@@ -521,7 +549,7 @@ export default function MyKundliScreen() {
         </LinearGradient>
 
         {/* Vedic Kundli Birth Chart (Matching Reference Image 2) */}
-        <Animated.View style={[{ marginHorizontal: 16, marginVertical: 8, alignItems: 'center' }, chartStyle]}>
+        <Animated.View style={[{ marginVertical: 4, alignItems: 'center' }, chartStyle]}>
           <VedicKundliChart
             chartData={chartData}
             devoteeName={isUserLoggedIn ? (chartData?.name || activeProfile?.name || authUser?.name || cms.defaultDevoteeLabel) : cms.guestLabel}
@@ -565,7 +593,7 @@ export default function MyKundliScreen() {
           }
           start={{ x: 0, y: 0 }}
           end={{ x: 1, y: 1 }}
-          style={{ marginHorizontal: 20, marginVertical: 8, padding: 20, borderRadius: 20, borderWidth: 1, borderColor: colors.cardBorder }}
+          style={{ width: '100%', maxWidth: 420, alignSelf: 'center', marginTop: 14, marginBottom: 10, padding: 18, borderRadius: 20, borderWidth: 1, borderColor: colors.cardBorder }}
         >
           <View style={{ flexDirection: 'row', alignItems: 'center' }}>
             <Text style={{ fontSize: 20 }}>🤖</Text>
@@ -581,7 +609,7 @@ export default function MyKundliScreen() {
         {sectionsList.map((s, i) => {
           const isExp = expanded.has(i);
           return (
-            <Animated.View key={`${i}-${s.title}`} layout={EXPAND_LAYOUT} style={{ marginHorizontal: 20, marginVertical: 4, borderRadius: 16, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.cardBorder, overflow: 'hidden' }}>
+            <Animated.View key={`${i}-${s.title}`} layout={EXPAND_LAYOUT} style={{ width: '100%', maxWidth: 420, alignSelf: 'center', marginVertical: 4, borderRadius: 16, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.cardBorder, overflow: 'hidden' }}>
               <Pressable testID={`myKundli.section.${i}`} onPress={() => toggle(i)} style={{ flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16, paddingVertical: 12, minHeight: 56 }}>
                 <View style={{ width: 36, height: 36, borderRadius: 10, backgroundColor: withAlpha(colors.goldAccent, 20), alignItems: 'center', justifyContent: 'center' }}>
                   <AppIcon name={s.icon} color={colors.goldAccent} size={18} />
@@ -605,6 +633,7 @@ export default function MyKundliScreen() {
       <BottomSheet visible={houseSheet.visible} onClose={houseSheet.close} testID="myKundli.houseSheet">
         {houseSheet.value != null ? <HouseDetailSheet house={houseSheet.value} onClose={houseSheet.close} cms={cms} colors={colors} /> : null}
       </BottomSheet>
+      <LanguagePickerModal visible={langModalVisible} onClose={() => setLangModalVisible(false)} />
     </View>
   );
 }

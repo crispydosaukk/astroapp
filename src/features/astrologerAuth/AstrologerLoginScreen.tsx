@@ -112,12 +112,15 @@ export default function AstrologerLoginScreen() {
     useRef<RNTextInput>(null),
   ];
 
-  // Keep Astrologer logged in: if already verified, go straight to Dashboard
+  // Keep Astrologer logged in ONLY when active portal is explicitly 'astrologer' and not switched to customer
   useEffect(() => {
     let active = true;
-    AsyncStorage.getItem(ASTRO_SESSION_KEY)
-      .then((raw) => {
-        if (!active || !raw) return;
+    Promise.all([
+      AsyncStorage.getItem(ASTRO_SESSION_KEY),
+      AsyncStorage.getItem('astroparihar_active_portal'),
+    ])
+      .then(([raw, portal]) => {
+        if (!active || !raw || portal !== 'astrologer') return;
         const parsed = JSON.parse(raw);
         if (parsed && (parsed.id || parsed.phone)) {
           go(AppRoutes.astrologerDashboardScreen);

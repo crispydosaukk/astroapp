@@ -10,9 +10,9 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { BlurView } from 'expo-blur';
 import { LinearGradient } from 'expo-linear-gradient';
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useFocusEffect } from 'expo-router';
-import { ActivityIndicator, Platform, Pressable, ScrollView, useWindowDimensions, View } from 'react-native';
+import { ActivityIndicator, AppState, Platform, Pressable, ScrollView, useWindowDimensions, View } from 'react-native';
 import Animated, { interpolate, useAnimatedScrollHandler, useAnimatedStyle, useSharedValue } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AppIcon } from '@/components/AppIcon';
@@ -106,9 +106,9 @@ function StatDivider() {
 function Row2({ left, right, leftColor }: { left: string; right: string; leftColor?: string }) {
   const colors = useThemeColors();
   return (
-    <View style={{ marginBottom: 8, flexDirection: 'row', justifyContent: 'space-between' }}>
-      <Text style={{ color: leftColor ?? colors.textSecondary, fontSize: 12 }}>{left}</Text>
-      <Text style={{ color: colors.goldAccent, fontSize: 12, fontWeight: '600' }}>{right}</Text>
+    <View style={{ marginBottom: 10, flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', gap: 12 }}>
+      <Text style={{ color: leftColor ?? colors.textSecondary, fontSize: 12, flexShrink: 0, maxWidth: '44%' }}>{left}</Text>
+      <Text style={{ color: colors.goldAccent, fontSize: 12, fontWeight: '600', flex: 1, flexShrink: 1, textAlign: 'right' }}>{right}</Text>
     </View>
   );
 }
@@ -191,23 +191,64 @@ export default function AstrologerDetailScreen() {
   const [isRecharging, setIsRecharging] = useState(false);
   const [rechargeMsg, setRechargeMsg] = useState('');
   const [reviewsList, setReviewsList] = useState<DynamicReview[]>([]);
+  const [liveCompletedSessionsCount, setLiveCompletedSessionsCount] = useState<number>(0);
 
-  // 1. Real-Time Firestore Polling (every 4s) for Online/Offline Status, Profile & Completed Consultations
+  const isDetailFocusedRef = useRef(true);
+  const inFlightProfileSyncRef = useRef(false);
+  const latestConsultCountRef = useRef(0);
+  const liveReviewsCountRef = useRef(0);
+  const syncProfileNowRef = useRef<(isInitial?: boolean) => Promise<void>>(async () => {});
+
+  // 1. Fast Real-Time Firestore Sync (every 2.5s when active, plus immediate on focus/foreground)
   useEffect(() => {
     let isMounted = true;
 
+    const syncConsultations = async () => {
+      if (!initialData.id || initialData.isAi) return;
+      try {
+        const consultationsList = await fetchAstrologerConsultations(String(initialData.id));
+        if (!isMounted) return;
+        const completedCalls = consultationsList.filter((c) => c.status === 'completed');
+        latestConsultCountRef.current = completedCalls.length;
+        setLiveCompletedSessionsCount(completedCalls.length);
+        const consultReviews: DynamicReview[] = [];
+        for (const c of completedCalls) {
+          if (c.review || c.comment || c.rating) {
+            consultReviews.push({
+              name: c.customerName || 'Client',
+              rating: Number(c.rating) || 5,
+              date: c.date || '',
+              avatar: '🌟',
+              text: c.review || c.comment || '',
+              tags: c.type ? [`${c.type === 'video' ? 'Video' : 'Voice'} Consultation`] : undefined,
+            });
+          }
+        }
+        if (consultReviews.length > 0) {
+          liveReviewsCountRef.current = Math.max(liveReviewsCountRef.current, consultReviews.length);
+          setReviewsList((prev) => (prev.length >= consultReviews.length ? prev : consultReviews));
+        }
+        setData((prev) => {
+          const nextConsults = Math.max(Number(prev.consultations) || 0, completedCalls.length);
+          const nextReviews = Math.max(Number(prev.reviews) || 0, consultReviews.length, liveReviewsCountRef.current);
+          if (String(nextConsults) === prev.consultations && String(nextReviews) === prev.reviews) return prev;
+          return {
+            ...prev,
+            consultations: String(nextConsults),
+            reviews: String(nextReviews),
+          };
+        });
+      } catch {}
+    };
+
     const syncFromFirestore = async (isInitial = false) => {
       if (!initialData.id || initialData.isAi) return;
+      if (!isInitial && inFlightProfileSyncRef.current) return;
+      inFlightProfileSyncRef.current = true;
       if (isInitial) setSyncingLive(true);
       try {
-        const [liveDoc, consultationsList] = await Promise.all([
-          fetchAstrologerProfileFromFirestore(String(initialData.id)),
-          fetchAstrologerConsultations(String(initialData.id)),
-        ]);
-
+        const liveDoc = await fetchAstrologerProfileFromFirestore(String(initialData.id));
         if (!isMounted) return;
-
-        const completedCalls = consultationsList.filter((c) => c.status === 'completed');
 
         if (liveDoc) {
           const liveName = liveDoc.name || initialData.name || '';
@@ -255,11 +296,13 @@ export default function AstrologerDetailScreen() {
           const livePrice =
             Number(liveDoc.amount ?? liveDoc.pricePerMinute ?? liveDoc.price ?? initialData.price) || 25;
 
-          const totalConsultsNum =
-            Number(liveDoc.totalConsultations ?? liveDoc.consultations ?? completedCalls.length) || 0;
+          const docConsults =
+            Number(liveDoc.totalConsultations ?? liveDoc.consultationsCount ?? liveDoc.consultations ?? 0) || 0;
+          const totalConsultsNum = Math.max(docConsults, latestConsultCountRef.current);
 
-          const totalReviewsNum =
-            Number(liveDoc.reviewsCount ?? liveDoc.reviews ?? completedCalls.length) || 0;
+          const firestoreReviewsArrLen = Array.isArray(liveDoc.reviewsList) ? liveDoc.reviewsList.length : 0;
+          const docReviews = Number(liveDoc.reviewsCount ?? liveDoc.reviews ?? 0) || 0;
+          const totalReviewsNum = Math.max(docReviews, firestoreReviewsArrLen, liveReviewsCountRef.current);
 
           const certsArr = Array.isArray(liveDoc.certifications)
             ? liveDoc.certifications
@@ -295,7 +338,7 @@ export default function AstrologerDetailScreen() {
             status: liveDoc.status || (prev.status as string) || '',
           }));
 
-          // Collect real reviews from Firestore astrologer doc + completed consultations
+          // Collect real reviews from Firestore astrologer doc
           const firestoreReviews: DynamicReview[] = [];
           if (Array.isArray(liveDoc.reviewsList) && liveDoc.reviewsList.length > 0) {
             for (const r of liveDoc.reviewsList) {
@@ -309,18 +352,6 @@ export default function AstrologerDetailScreen() {
               });
             }
           }
-          for (const c of completedCalls) {
-            if (c.review || c.comment || c.rating) {
-              firestoreReviews.push({
-                name: c.customerName || 'Client',
-                rating: Number(c.rating) || 5,
-                date: c.date || '',
-                avatar: '🌟',
-                text: c.review || c.comment || '',
-                tags: c.type ? [`${c.type === 'video' ? 'Video' : 'Voice'} Consultation`] : undefined,
-              });
-            }
-          }
 
           if (firestoreReviews.length > 0) {
             setReviewsList(firestoreReviews);
@@ -329,17 +360,47 @@ export default function AstrologerDetailScreen() {
       } catch {
         // Keep current state on network hiccup
       } finally {
+        inFlightProfileSyncRef.current = false;
         if (isMounted && isInitial) setSyncingLive(false);
       }
     };
 
+    syncProfileNowRef.current = syncFromFirestore;
     syncFromFirestore(true);
-    const pollInterval = setInterval(() => syncFromFirestore(false), 4000);
+    syncConsultations();
+
+    const pollInterval = setInterval(() => {
+      if (isDetailFocusedRef.current && AppState.currentState === 'active') {
+        syncFromFirestore(false);
+      }
+    }, 2500);
+    const consultInterval = setInterval(() => {
+      if (isDetailFocusedRef.current && AppState.currentState === 'active') {
+        syncConsultations();
+      }
+    }, 15000);
+    const appStateSub = AppState.addEventListener('change', (state) => {
+      if (state === 'active' && isDetailFocusedRef.current) {
+        syncFromFirestore(false);
+      }
+    });
     return () => {
       isMounted = false;
       clearInterval(pollInterval);
+      clearInterval(consultInterval);
+      appStateSub.remove();
     };
   }, [initialData.id, initialData.isAi, initialData.name, initialData.specialty]);
+
+  useFocusEffect(
+    useCallback(() => {
+      isDetailFocusedRef.current = true;
+      syncProfileNowRef.current(false);
+      return () => {
+        isDetailFocusedRef.current = false;
+      };
+    }, [])
+  );
 
   // 2. Wallet & Live Reviews API Sync (strictly filtered to this astrologer ID)
   useEffect(() => {
@@ -367,16 +428,24 @@ export default function AstrologerDetailScreen() {
             (data.name && r.astrologerName?.toLowerCase() === data.name.toLowerCase())
         );
         if (matching.length > 0) {
-          setReviewsList(
-            matching.map((r) => ({
-              name: r.customerName,
-              rating: r.rating,
-              date: r.date,
-              avatar: r.rating === 5 ? '🙏' : '⭐',
-              text: r.reviewText,
-              tags: r.tags,
-            }))
+          liveReviewsCountRef.current = Math.max(liveReviewsCountRef.current, matching.length);
+          const mappedReviews = matching.map((r) => ({
+            name: r.customerName,
+            rating: r.rating,
+            date: r.date,
+            avatar: r.rating === 5 ? '🙏' : '⭐',
+            text: r.reviewText,
+            tags: r.tags,
+          }));
+          const avgRating = Number(
+            (mappedReviews.reduce((acc, item) => acc + (Number(item.rating) || 5), 0) / mappedReviews.length).toFixed(1)
           );
+          setReviewsList(mappedReviews);
+          setData((prev) => ({
+            ...prev,
+            reviews: String(Math.max(Number(prev.reviews) || 0, mappedReviews.length)),
+            rating: avgRating > 0 ? avgRating : prev.rating,
+          }));
         }
       });
     }
@@ -405,16 +474,24 @@ export default function AstrologerDetailScreen() {
                 (data.name && r.astrologerName?.toLowerCase() === data.name.toLowerCase())
             );
             if (matching.length > 0) {
-              setReviewsList(
-                matching.map((r) => ({
-                  name: r.customerName,
-                  rating: r.rating,
-                  date: r.date,
-                  avatar: r.rating === 5 ? '🙏' : '⭐',
-                  text: r.reviewText,
-                  tags: r.tags,
-                }))
+              liveReviewsCountRef.current = Math.max(liveReviewsCountRef.current, matching.length);
+              const mappedReviews = matching.map((r) => ({
+                name: r.customerName,
+                rating: r.rating,
+                date: r.date,
+                avatar: r.rating === 5 ? '🙏' : '⭐',
+                text: r.reviewText,
+                tags: r.tags,
+              }));
+              const avgRating = Number(
+                (mappedReviews.reduce((acc, item) => acc + (Number(item.rating) || 5), 0) / mappedReviews.length).toFixed(1)
               );
+              setReviewsList(mappedReviews);
+              setData((prev) => ({
+                ...prev,
+                reviews: String(Math.max(Number(prev.reviews) || 0, mappedReviews.length)),
+                rating: avgRating > 0 ? avgRating : prev.rating,
+              }));
             }
           })
           .catch(() => {});
@@ -469,6 +546,16 @@ export default function AstrologerDetailScreen() {
     }
     return items;
   }, [data.education, data.certifications, data.learningSource, cms.educationLabels]);
+
+  const effectiveReviewsCount = Math.max(Number(data.reviews) || 0, reviewsList.length);
+  const effectiveConsultationsCount = Math.max(Number(data.consultations) || 0, liveCompletedSessionsCount);
+  const effectiveRating = useMemo(() => {
+    if (reviewsList.length > 0) {
+      const avg = reviewsList.reduce((acc, r) => acc + (Number(r.rating) || 5), 0) / reviewsList.length;
+      return Number(avg.toFixed(1));
+    }
+    return Number(data.rating) || 0;
+  }, [reviewsList, data.rating]);
 
   const ratingDistribution = useMemo(() => {
     if (reviewsList.length === 0) {
@@ -588,11 +675,17 @@ export default function AstrologerDetailScreen() {
   };
 
   const { height: screenH } = useWindowDimensions();
-  const tabPagerHeight = tab === 0 ? 580 : tab === 1 ? Math.max(380, reviewsList.length * 175 + 200) : 460;
+  const [stickyBarHeight, setStickyBarHeight] = useState(168);
+  const tabPagerHeight = tab === 0 ? 640 : tab === 1 ? Math.max(400, reviewsList.length * 190 + 220) : 580;
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.background }} testID="astrologerDetail.screen">
-      <Animated.ScrollView onScroll={onScroll} scrollEventThrottle={16} showsVerticalScrollIndicator={false}>
+      <Animated.ScrollView
+        onScroll={onScroll}
+        scrollEventThrottle={16}
+        showsVerticalScrollIndicator={false}
+        contentContainerStyle={{ paddingBottom: Math.max(stickyBarHeight + 28, 180 + insets.bottom) }}
+      >
         {/* Hero Image Header */}
         <View style={{ height: HEADER_H, overflow: 'hidden' }}>
           <Animated.View style={[{ position: 'absolute', top: 0, left: 0, right: 0, height: HEADER_H }, imgStyle]}>
@@ -703,11 +796,11 @@ export default function AstrologerDetailScreen() {
             borderColor: colors.cardBorder,
           }}
         >
-          <StatItem value={data.rating ? String(data.rating) : '—'} label={cms.statLabels.rating} icon="⭐" color={colors.goldAccent} />
+          <StatItem value={effectiveRating > 0 ? String(effectiveRating) : '—'} label={cms.statLabels.rating} icon="⭐" color={colors.goldAccent} />
           <StatDivider />
-          <StatItem value={String(data.reviews || '0')} label={cms.statLabels.reviews} icon="💬" color="#4FC3F7" />
+          <StatItem value={String(effectiveReviewsCount)} label={cms.statLabels.reviews} icon="💬" color="#4FC3F7" />
           <StatDivider />
-          <StatItem value={String(data.consultations || '0')} label={cms.statLabels.sessions} icon="🎯" color="#2D9E6B" />
+          <StatItem value={String(effectiveConsultationsCount)} label={cms.statLabels.sessions} icon="🎯" color="#2D9E6B" />
           <StatDivider />
           <StatItem value={formatRate(price)} label={cms.statLabels.rate} icon="💎" color="#FFB347" />
         </View>
@@ -752,14 +845,14 @@ export default function AstrologerDetailScreen() {
             tabs={[cms.tabs.about, `${cms.tabs.reviewsPrefix} (${reviewsList.length})`, cms.tabs.availability]}
             index={tab}
             onChange={setTab}
-            indicatorColor={colors.goldAccent}
-            labelColor={colors.goldAccent}
-            unselectedLabelColor={colors.textMuted}
+            indicatorColor="#713B32"
+            labelColor="#FFFFFF"
+            unselectedLabelColor={colors.textSecondary}
           />
         </View>
         <View style={{ height: 16 }} />
 
-        <TabPager index={tab} onChange={setTab} height={tabPagerHeight}>
+        <TabPager index={tab} onChange={setTab} height={tabPagerHeight} autoHeight>
           {[
             /* TAB 0: 100% LIVE FIRESTORE ABOUT, SKILLS & EDUCATION */
             <View key="about" style={{ paddingHorizontal: 20, gap: 12 }}>
@@ -819,7 +912,7 @@ export default function AstrologerDetailScreen() {
               >
                 <View style={{ alignItems: 'center' }}>
                   <Text style={{ color: colors.goldAccent, fontSize: 40, fontWeight: '800' }}>
-                    {data.rating ? String(data.rating) : '—'}
+                    {effectiveRating > 0 ? String(effectiveRating) : '—'}
                   </Text>
                   <View style={{ flexDirection: 'row' }}>
                     {[0, 1, 2, 3, 4].map((i) => (
@@ -971,7 +1064,6 @@ export default function AstrologerDetailScreen() {
             </View>,
           ]}
         </TabPager>
-        <View style={{ height: 100 + insets.bottom }} />
       </Animated.ScrollView>
 
       {/* Pinned Toolbar */}
@@ -1037,6 +1129,10 @@ export default function AstrologerDetailScreen() {
 
       {/* Sticky CTAs — Strictly reflects Online vs Offline state */}
       <View
+        onLayout={(e) => {
+          const h = Math.ceil(e.nativeEvent.layout.height);
+          if (h > 0) setStickyBarHeight((prev) => (Math.abs(prev - h) > 2 ? h : prev));
+        }}
         style={{
           position: 'absolute',
           left: 0,
@@ -1056,34 +1152,48 @@ export default function AstrologerDetailScreen() {
         <View
           style={{
             backgroundColor: colors.isLight ? 'rgba(250,249,246,0.92)' : argb('CC080D1A'),
-            paddingHorizontal: 20,
-            paddingTop: 12,
-            paddingBottom: Math.max(28, insets.bottom + 12),
+            paddingHorizontal: 18,
+            paddingTop: 10,
+            paddingBottom: Math.max(26, insets.bottom + 10),
           }}
         >
-          <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-            <View style={{ flex: 1 }}>
-              <Text style={{ color: colors.goldAccent, fontSize: 18, fontWeight: '800' }}>{formatRate(price)}</Text>
-              <Text style={{ color: isOnline ? '#3DCB7A' : '#CF4444', fontSize: 11, fontWeight: '700' }}>
-                {isOnline ? `🟢 ${cms.onlineBadge}` : `🔴 ${cms.offlineBadge}`}
-              </Text>
-            </View>
+          <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10, marginBottom: 10 }}>
+            <Text
+              numberOfLines={1}
+              adjustsFontSizeToFit
+              minimumFontScale={0.78}
+              style={{ color: colors.goldAccent, fontSize: 17, fontWeight: '800', flexShrink: 0 }}
+            >
+              {formatRate(price)}
+            </Text>
+            <Text
+              numberOfLines={1}
+              adjustsFontSizeToFit
+              minimumFontScale={0.72}
+              style={{ color: isOnline ? '#3DCB7A' : '#CF4444', fontSize: 11.5, fontWeight: '700', flexShrink: 1, textAlign: 'right' }}
+            >
+              {isOnline ? `🟢 ${cms.onlineBadge}` : `🔴 ${cms.offlineBadge}`}
+            </Text>
+          </View>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
             {(
               [
                 ['Chat', cms.voiceCallBtn, 'call_rounded', false],
                 ['Book', cms.videoCallBtn, 'videocam_rounded', true],
               ] as const
-            ).map(([t, label, icon, primary], i) => (
+            ).map(([t, label, icon, primary]) => (
               <Pressable
                 key={t}
                 testID={`astrologerDetail.${t.toLowerCase()}`}
                 disabled={!isOnline}
                 onPress={() => openBookingSheet(t)}
                 style={{
-                  marginLeft: i ? 8 : 0,
+                  flex: 1,
+                  minWidth: 0,
                   flexDirection: 'row',
                   alignItems: 'center',
-                  paddingHorizontal: 14,
+                  justifyContent: 'center',
+                  paddingHorizontal: 10,
                   paddingVertical: 11,
                   borderRadius: 12,
                   backgroundColor: !isOnline
@@ -1100,13 +1210,18 @@ export default function AstrologerDetailScreen() {
                   name={icon}
                   color={!isOnline ? colors.textMuted : primary ? '#FFFFFF' : colors.goldAccent}
                   size={16}
+                  style={{ flexShrink: 0 }}
                 />
                 <Text
+                  numberOfLines={1}
+                  adjustsFontSizeToFit
+                  minimumFontScale={0.72}
                   style={{
                     marginLeft: 6,
                     color: !isOnline ? colors.textMuted : primary ? '#FFFFFF' : colors.textPrimary,
                     fontSize: 12.5,
                     fontWeight: '700',
+                    flexShrink: 1,
                   }}
                 >
                   {label}
@@ -1118,18 +1233,23 @@ export default function AstrologerDetailScreen() {
             testID="astrologerDetail.book"
             disabled={!isOnline}
             onPress={() => openBookingSheet('Book')}
-            style={{ marginTop: 10, borderRadius: 14, overflow: 'hidden', opacity: isOnline ? 1 : 0.5 }}
+            style={{ marginTop: 9, borderRadius: 14, overflow: 'hidden', opacity: isOnline ? 1 : 0.5 }}
           >
             <LinearGradient
               colors={isOnline ? ['#713B32', '#8E4C41'] : ['#4B5563', '#374151']}
               start={{ x: 0, y: 0.5 }}
               end={{ x: 1, y: 0.5 }}
-              style={{ paddingVertical: 14, alignItems: 'center' }}
+              style={{ paddingVertical: 13, paddingHorizontal: 14, alignItems: 'center' }}
             >
-              <Text style={{ color: '#FFFFFF', fontSize: 15, fontWeight: '800' }}>
+              <Text
+                numberOfLines={1}
+                adjustsFontSizeToFit
+                minimumFontScale={0.74}
+                style={{ color: '#FFFFFF', fontSize: 14.5, fontWeight: '800', textAlign: 'center' }}
+              >
                 {isOnline
-                  ? `${cms.startLivePrefix} ${data.name ? data.name.split(' ')[0] : 'Astrologer'}`
-                  : `🔴 ${data.name ? data.name.split(' ')[0] : 'Astrologer'} ${cms.offlineBtnSuffix}`}
+                  ? `${cms.startLivePrefix} ${data.name ? data.name.trim() : 'Astrologer'}`
+                  : `🔴 ${data.name ? data.name.trim() : 'Astrologer'} ${cms.offlineBtnSuffix}`}
               </Text>
             </LinearGradient>
           </Pressable>

@@ -1108,6 +1108,9 @@ export default function ServicesScreen() {
                               {cat.badge ? (
                                 <View
                                   style={{
+                                    flexShrink: 1,
+                                    marginLeft: 6,
+                                    maxWidth: '68%',
                                     paddingHorizontal: 7,
                                     paddingVertical: 2.5,
                                     borderRadius: 8,
@@ -1116,7 +1119,12 @@ export default function ServicesScreen() {
                                     borderColor: withAlpha(colors.goldAccent, colors.isLight ? 60 : 80),
                                   }}
                                 >
-                                  <Text style={{ color: colors.goldAccent, fontSize: 9.5, fontWeight: '800', letterSpacing: 0.2 }}>
+                                  <Text
+                                    numberOfLines={1}
+                                    adjustsFontSizeToFit
+                                    minimumFontScale={0.72}
+                                    style={{ color: colors.goldAccent, fontSize: 9.5, fontWeight: '800', letterSpacing: 0.2 }}
+                                  >
                                     {cat.badge}
                                   </Text>
                                 </View>

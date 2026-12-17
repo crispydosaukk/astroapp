@@ -99,6 +99,16 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         await AsyncStorage.setItem(STORAGE_USER_KEY, JSON.stringify(user));
         await AsyncStorage.setItem(STORAGE_ONBOARDING_KEY, 'true');
         await AsyncStorage.setItem('astroparihar_active_portal', 'customer');
+        // Clear any prior Astrologer portal session when signing in as a Customer
+        await AsyncStorage.removeItem('astro_verified_session').catch(() => {});
+        try {
+          const {
+            setAstrologerPushSessionActive,
+            unregisterPushTokensForPortal,
+          } = await import('@/services/notificationStore');
+          setAstrologerPushSessionActive(false);
+          unregisterPushTokensForPortal({ portal: 'astrologer' }).catch(() => {});
+        } catch {}
         if (effectiveToken) await AsyncStorage.setItem(STORAGE_TOKEN_KEY, effectiveToken);
 
         // Save user-scoped birth details so each user has their own isolated record
@@ -220,16 +230,22 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       } catch {}
 
       try {
-        const { unregisterPushTokensForPortal, useNotificationStore } = await import('@/services/notificationStore');
+        const {
+          setAstrologerPushSessionActive,
+          unregisterPushTokensForPortal,
+          useNotificationStore,
+        } = await import('@/services/notificationStore');
         await unregisterPushTokensForPortal({
           portal: 'customer',
           uid: prevUser?.uid || undefined,
           phone: prevUser?.phone || undefined,
         }).catch(() => {});
+        setAstrologerPushSessionActive(false);
+        await unregisterPushTokensForPortal({ portal: 'astrologer' }).catch(() => {});
         await useNotificationStore.getState().resetForGuest();
       } catch {}
 
-      // Clear all active user session and cached chat keys so guest mode is 100% clean
+      // Clear all active user & portal session keys so logging out never auto-enters Astrologer portal
       const allKeys = await AsyncStorage.getAllKeys();
       const keysToRemove = allKeys.filter((k) =>
         k.startsWith('astroparihar_chat_messages') ||
@@ -241,6 +257,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         k.startsWith('astroparihar_notifications_') ||
         k === 'astroparihar_push_token_v1' ||
         k === 'astroparihar_active_portal' ||
+        k === 'astro_verified_session' ||
         k === STORAGE_USER_KEY ||
         k === STORAGE_TOKEN_KEY
       );
