@@ -12,7 +12,7 @@ import { Image } from 'expo-image';
 import * as ImagePicker from 'expo-image-picker';
 import * as Speech from 'expo-speech';
 import { StatusBar } from 'expo-status-bar';
-import { router, useFocusEffect } from 'expo-router';
+import { useFocusEffect, useNavigation } from 'expo-router';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
@@ -36,7 +36,6 @@ import { BottomSheet, Dialog, PortalOverlay, SheetContainer, showSnackBar } from
 import { lh, Text, TextInput } from '@/components/Text';
 import { LIVE_BASE_URL } from '@/config/api';
 import { ASTRO_SESSION_KEY } from '@/features/astrologerAuth/AstrologerLoginScreen';
-import { useAuthStore } from '@/features/auth/authStore';
 import { AppRoutes, go, useExtra } from '@/navigation/routes';
 import {
   acceptConsultationCall,
@@ -137,6 +136,8 @@ export default function AstrologerDashboardScreen() {
   const insets = useSafeAreaInsets();
   const colors = useThemeColors();
   const selectedLanguage = useLanguageStore((s) => s.selectedLanguage);
+  const navigation = useNavigation();
+  const allowExitNavRef = useRef<boolean>(false);
   const [langModalVisible, setLangModalVisible] = useState(false);
   const cms = useAppScreensCmsStore((s) => s.config.astrologerDashboard);
   const loginSupportEmail = useAppScreensCmsStore((s) => s.config.astrologerLogin.adminSupportEmail);
@@ -332,12 +333,14 @@ export default function AstrologerDashboardScreen() {
     try {
       const raw = await AsyncStorage.getItem(ASTRO_SESSION_KEY);
       if (!raw) {
+        allowExitNavRef.current = true;
         go(AppRoutes.astrologerLoginScreen);
         return;
       }
       const session = JSON.parse(raw);
       const targetId = session.id || '';
       if (!targetId) {
+        allowExitNavRef.current = true;
         go(AppRoutes.astrologerLoginScreen);
         return;
       }
@@ -1536,28 +1539,20 @@ export default function AstrologerDashboardScreen() {
     ]).catch(() => {});
     setShowLogoutModal(false);
     showSnackBar('Signed out of Astrologer Dashboard');
+    allowExitNavRef.current = true;
     go(AppRoutes.astrologerLoginScreen);
   };
 
-  const handlePortalBack = useCallback(() => {
-    if (activeCallSession) {
-      setShowCustomerDrawer(false);
-      return;
-    }
-    if (activeTab !== 'overview') {
-      setActiveTab('overview');
-      return;
-    }
-    if (router.canGoBack()) {
-      router.back();
-      return;
-    }
-    const authState = useAuthStore.getState();
-    const isCustomerSignedIn = Boolean(
-      authState.isAuthenticated && authState.user && (authState.user.uid || authState.user.phone)
-    );
-    router.replace((isCustomerSignedIn ? AppRoutes.homeDashboardScreen : AppRoutes.signInScreen) as any);
-  }, [activeCallSession, activeTab]);
+  useEffect(() => {
+    const unsubBeforeRemove = navigation.addListener('beforeRemove', (e: any) => {
+      if (allowExitNavRef.current) return;
+      const actionType = e?.data?.action?.type;
+      if (actionType === 'POP' || actionType === 'GO_BACK' || actionType === 'POP_TO_TOP') {
+        e?.preventDefault?.();
+      }
+    });
+    return unsubBeforeRemove;
+  }, [navigation]);
 
   useEffect(() => {
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
@@ -1566,15 +1561,61 @@ export default function AstrologerDashboardScreen() {
         handleEndActiveCall(activeCallSession);
         return true;
       }
-      if (activeTab !== 'overview') {
-        setActiveTab('overview');
+      if (showLogoutModal) {
+        setShowLogoutModal(false);
         return true;
       }
-      handlePortalBack();
+      if (langModalVisible) {
+        setLangModalVisible(false);
+        return true;
+      }
+      if (showNameConfirmModal) {
+        setShowNameConfirmModal(false);
+        return true;
+      }
+      if (showNameLockedModal) {
+        setShowNameLockedModal(false);
+        return true;
+      }
+      if (showNameEditModal) {
+        setShowNameEditModal(false);
+        return true;
+      }
+      if (showWithdrawModal) {
+        setShowWithdrawModal(false);
+        return true;
+      }
+      if (selectedReportModal) {
+        setSelectedReportModal(null);
+        return true;
+      }
+      if (showCustomerDrawer) {
+        setShowCustomerDrawer(false);
+        return true;
+      }
+      if (peerEndedNotice) {
+        setPeerEndedNotice(null);
+        return true;
+      }
+      if (Platform.OS === 'android') {
+        BackHandler.exitApp();
+      }
       return true;
     });
     return () => sub.remove();
-  }, [activeCallSession, activeTab, handlePortalBack, stopAstroCallWebViewAudio]);
+  }, [
+    activeCallSession,
+    stopAstroCallWebViewAudio,
+    showLogoutModal,
+    langModalVisible,
+    showNameConfirmModal,
+    showNameLockedModal,
+    showNameEditModal,
+    showWithdrawModal,
+    selectedReportModal,
+    showCustomerDrawer,
+    peerEndedNotice,
+  ]);
 
   const formatTimeDisplay = (sec: number) => {
     const m = Math.floor(sec / 60);
@@ -1713,6 +1754,7 @@ export default function AstrologerDashboardScreen() {
               label={cms.blockedReturnLoginBtn || 'Return to Astrologer Login'}
               onPress={async () => {
                 await AsyncStorage.removeItem(ASTRO_SESSION_KEY).catch(() => {});
+                allowExitNavRef.current = true;
                 go(AppRoutes.astrologerLoginScreen);
               }}
               paddingV={12}
@@ -1733,7 +1775,6 @@ export default function AstrologerDashboardScreen() {
       <StatusBar style={colors.isLight ? 'dark' : 'light'} />
       <AppBar
         title={cms.headerTitle || 'Astrologer Portal'}
-        onBack={handlePortalBack}
         testIDPrefix="astrologerDashboard.appBar"
         actions={[
           <Pressable

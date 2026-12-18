@@ -282,6 +282,8 @@ export default function RootLayout() {
                 options={
                   r === 'consultation-screen'
                     ? { ...PUSH, contentStyle: { backgroundColor: '#080D1A' } }
+                    : r === 'astrologer-dashboard-screen'
+                    ? { ...PUSH, gestureEnabled: false }
                     : PUSH
                 }
               />
