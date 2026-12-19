@@ -1,3 +1,5 @@
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import * as Application from 'expo-application';
 import Constants from 'expo-constants';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, AppState, Linking, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
@@ -69,10 +71,14 @@ function normalizeIosUpdateFields(params: {
   };
 }
 
+const UPDATE_DISMISS_STORAGE_KEY = 'astroparihar_update_dismissed_v1';
+const OPTIONAL_DISMISS_TTL_MS = 24 * 60 * 60 * 1000;
+
 function getInstalledAppVersion(): string {
-  const nativeVer = (Constants as any)?.nativeAppVersion as string | undefined;
+  const nativeAppVer = Application.nativeApplicationVersion;
+  const legacyConstVer = (Constants as any)?.nativeAppVersion as string | undefined;
   const expoVer = Constants.expoConfig?.version;
-  return (nativeVer || expoVer || '1.0.16').trim();
+  return (nativeAppVer || legacyConstVer || expoVer || '1.0.22').trim();
 }
 
 export function AppUpdateModal() {
@@ -89,10 +95,12 @@ export function AppUpdateModal() {
   );
 
   const dismissedVersionRef = useRef<string | null>(null);
+  const dismissedUntilRef = useRef<number>(0);
+  const dismissHydratedRef = useRef<boolean>(false);
   const lastCheckAtRef = useRef<number>(0);
 
   const evaluateUpdateState = useCallback(
-    (params: {
+    async (params: {
       cfg: AppUpdateCmsConfig;
       targetLatest: string;
       minSupported: string;
@@ -111,17 +119,38 @@ export function AppUpdateModal() {
       }
       const mustForce = Boolean(
         forcedFlag ||
-          cfg.forceUpdate ||
-          (minSupported && compareSemver(minSupported, installedVersion) > 0)
+        cfg.forceUpdate ||
+        (minSupported && compareSemver(minSupported, installedVersion) > 0)
       );
+
+      if (!mustForce && !dismissHydratedRef.current) {
+        dismissHydratedRef.current = true;
+        try {
+          const raw = await AsyncStorage.getItem(UPDATE_DISMISS_STORAGE_KEY);
+          if (raw) {
+            const parsed = JSON.parse(raw);
+            if (parsed?.version && Number(parsed?.until) > Date.now()) {
+              dismissedVersionRef.current = String(parsed.version);
+              dismissedUntilRef.current = Number(parsed.until);
+            }
+          }
+        } catch { }
+      }
 
       setModalConfig(cfg);
       setLatestVersion(targetLatest);
       setIsForced(mustForce);
       setStoreUrl(url);
 
-      if (mustForce || dismissedVersionRef.current !== targetLatest) {
+      const isSuppressedForVersion =
+        !mustForce &&
+        dismissedVersionRef.current === targetLatest &&
+        Date.now() < dismissedUntilRef.current;
+
+      if (mustForce || !isSuppressedForVersion) {
         setVisible(true);
+      } else {
+        setVisible(false);
       }
     },
     [installedVersion]
@@ -177,20 +206,20 @@ export function AppUpdateModal() {
           typeof data.latestVersion === 'string' && data.latestVersion
             ? data.latestVersion
             : platform === 'ios'
-            ? cfg.latestIosVersion
-            : cfg.latestAndroidVersion;
+              ? cfg.latestIosVersion
+              : cfg.latestAndroidVersion;
         const rawMin =
           typeof data.minSupportedVersion === 'string' && data.minSupportedVersion
             ? data.minSupportedVersion
             : platform === 'ios'
-            ? cfg.minSupportedIosVersion
-            : cfg.minSupportedAndroidVersion;
+              ? cfg.minSupportedIosVersion
+              : cfg.minSupportedAndroidVersion;
         const rawUrl =
           typeof data.storeUrl === 'string' && data.storeUrl
             ? data.storeUrl
             : platform === 'ios'
-            ? cfg.iosStoreUrl
-            : cfg.androidStoreUrl;
+              ? cfg.iosStoreUrl
+              : cfg.androidStoreUrl;
 
         const normalized =
           platform === 'ios'
@@ -249,7 +278,7 @@ export function AppUpdateModal() {
           await Linking.openURL(marketUrl);
           return;
         }
-      } catch {}
+      } catch { }
     }
 
     try {
@@ -274,7 +303,14 @@ export function AppUpdateModal() {
 
   const handleDismiss = useCallback(() => {
     if (isForced) return;
+    const until = Date.now() + OPTIONAL_DISMISS_TTL_MS;
     dismissedVersionRef.current = latestVersion;
+    dismissedUntilRef.current = until;
+    dismissHydratedRef.current = true;
+    AsyncStorage.setItem(
+      UPDATE_DISMISS_STORAGE_KEY,
+      JSON.stringify({ version: latestVersion, until })
+    ).catch(() => { });
     setVisible(false);
   }, [isForced, latestVersion]);
 
