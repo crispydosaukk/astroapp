@@ -2,16 +2,16 @@
  * ZegoCloud & WebRTC Call Integration Service for AstroParihar
  * 
  * Synchronized with website credentials and call routing:
- * - App ID: 1951519898
- * - Server Secret: d68c140051b7d8f2404c2b2b9b586886
+ * - App ID: 1552810702
+ * - Server Secret: af8764acd804fe01746ce793f084adfe
  * - Web Call Room: https://astroparihar.com/call/[roomID]
  * - AI Voice Room: https://astroparihar.com/ai-call/[sessionId]
  */
 import * as Linking from 'expo-linking';
 
 export const ZEGO_CONFIG = {
-  appId: 1951519898,
-  serverSecret: 'd68c140051b7d8f2404c2b2b9b586886',
+  appId: 1552810702,
+  serverSecret: 'af8764acd804fe01746ce793f084adfe',
   webCallBaseUrl: 'https://astroparihar.com/call/',
   aiCallBaseUrl: 'https://astroparihar.com/ai-call/',
 } as const;
