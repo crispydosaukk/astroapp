@@ -236,6 +236,8 @@ export default function AstrologerDashboardScreen() {
   const [loadingCustomerChart, setLoadingCustomerChart] = useState<boolean>(false);
   const [customerChartStyle, setCustomerChartStyle] = useState<'south-indian' | 'north-indian'>('south-indian');
   const [editingCustomerBirth, setEditingCustomerBirth] = useState<boolean>(false);
+  const editingCustomerBirthRef = useRef<boolean>(false);
+  editingCustomerBirthRef.current = editingCustomerBirth;
   const [birthDraftName, setBirthDraftName] = useState<string>('');
   const [birthDraftDob, setBirthDraftDob] = useState<string>('');
   const [birthDraftTob, setBirthDraftTob] = useState<string>('12:00 PM');
@@ -1365,10 +1367,12 @@ export default function AstrologerDashboardScreen() {
         .toString()
         .trim() || 'Male';
 
-    setBirthDraftName(resolvedName);
-    setBirthDraftDob(resolvedDob);
-    setBirthDraftTob(resolvedTob);
-    setBirthDraftPob(resolvedPob);
+    if (override || !editingCustomerBirthRef.current) {
+      setBirthDraftName(resolvedName);
+      setBirthDraftDob(resolvedDob);
+      setBirthDraftTob(resolvedTob);
+      setBirthDraftPob(resolvedPob);
+    }
 
     if (!resolvedDob) {
       setCustomerChartData(null);

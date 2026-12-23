@@ -5,6 +5,8 @@
  * whenever ZegoCloud rejects room login (e.g. error code 1001004 / invalid appid).
  */
 
+import { LIVE_BASE_URL } from '@/config/api';
+
 const FIRESTORE_PROJECT_ID = 'astroparihar-85e2d';
 const FIRESTORE_API_KEY = 'AIzaSyCXZ9S7Th0lpAVLMnZnRlgusCH1dPgF98g';
 const FIRESTORE_BASE = `https://firestore.googleapis.com/v1/projects/${FIRESTORE_PROJECT_ID}/databases/(default)/documents`;
@@ -73,6 +75,7 @@ export function buildWebRtcCallHtml(params: {
   const safeVideo = JSON.stringify(Boolean(params.isVideo));
   const safeBase = JSON.stringify(FIRESTORE_BASE);
   const safeKey = JSON.stringify(FIRESTORE_API_KEY);
+  const safeApiBase = JSON.stringify(LIVE_BASE_URL);
 
   return `<!DOCTYPE html>
 <html>
@@ -124,6 +127,7 @@ export function buildWebRtcCallHtml(params: {
       var IS_VIDEO = ${safeVideo};
       var FS_BASE = ${safeBase};
       var FS_KEY = ${safeKey};
+      var API_BASE = ${safeApiBase};
 
       var localVideo = document.getElementById('localVideo');
       var remoteVideo = document.getElementById('remoteVideo');
@@ -173,6 +177,7 @@ export function buildWebRtcCallHtml(params: {
       var micRecovering = false;
       var seenCands = {};
       var pendingIce = [];
+      var futureIceByEpoch = {};
 
       function showErr(msg) {
         errBox.textContent = msg;
@@ -355,6 +360,24 @@ export function buildWebRtcCallHtml(params: {
 
       function flushIce() {
         if (!pc || !pc.remoteDescription) return;
+        var keys = Object.keys(futureIceByEpoch);
+        for (var ki = 0; ki < keys.length; ki++) {
+          var kNum = Number(keys[ki]);
+          if (offerEpoch && kNum > 0 && kNum < offerEpoch) {
+            delete futureIceByEpoch[keys[ki]];
+          }
+        }
+        var flushKeys = offerEpoch ? [String(offerEpoch), '0'] : ['0'];
+        for (var fk = 0; fk < flushKeys.length; fk++) {
+          var buffered = futureIceByEpoch[flushKeys[fk]];
+          if (buffered && buffered.length) {
+            delete futureIceByEpoch[flushKeys[fk]];
+            for (var j = 0; j < buffered.length; j++) {
+              seenCands[buffered[j].id] = true;
+              pendingIce.push(buffered[j].cand);
+            }
+          }
+        }
         while (pendingIce.length > 0) {
           var c = pendingIce.shift();
           try { pc.addIceCandidate(new RTCIceCandidate(c)).catch(function(){}); } catch (e) {}
@@ -386,21 +409,33 @@ export function buildWebRtcCallHtml(params: {
               var doc = data.documents[i];
               var id = (doc.name || '').split('/').pop();
               if (!id || seenCands[id]) continue;
-              seenCands[id] = true;
               var f = doc.fields || {};
               var ep = parseIntVal(f.epoch);
-              if (offerEpoch && ep && ep !== offerEpoch) continue;
               var cand = {
                 candidate: parseStr(f.candidate),
                 sdpMid: parseStr(f.sdpMid),
                 sdpMLineIndex: parseIntVal(f.sdpMLineIndex)
               };
-              if (!cand.candidate) continue;
-              if (pc && pc.remoteDescription) {
-                try { pc.addIceCandidate(new RTCIceCandidate(cand)).catch(function(){}); } catch (e) {}
-              } else {
-                pendingIce.push(cand);
+              if (!cand.candidate) {
+                seenCands[id] = true;
+                continue;
               }
+              if (offerEpoch && ep && ep < offerEpoch) {
+                seenCands[id] = true;
+                continue;
+              }
+              if (!pc || !pc.remoteDescription || !offerEpoch || (ep && ep !== offerEpoch)) {
+                var fKey = String(ep || 0);
+                if (!futureIceByEpoch[fKey]) futureIceByEpoch[fKey] = [];
+                var dup = false;
+                for (var k = 0; k < futureIceByEpoch[fKey].length; k++) {
+                  if (futureIceByEpoch[fKey][k].id === id) { dup = true; break; }
+                }
+                if (!dup) futureIceByEpoch[fKey].push({ id: id, cand: cand });
+                continue;
+              }
+              seenCands[id] = true;
+              try { pc.addIceCandidate(new RTCIceCandidate(cand)).catch(function(){}); } catch (e) {}
             }
           }).catch(function(){});
       }
@@ -412,8 +447,23 @@ export function buildWebRtcCallHtml(params: {
           { urls: 'stun:stun2.l.google.com:19302' },
           { urls: 'stun:stun3.l.google.com:19302' },
           { urls: 'stun:stun4.l.google.com:19302' },
+          { urls: 'stun:global.stun.twilio.com:3478' },
           { urls: 'stun:stun.cloudflare.com:3478' }
         ];
+        try {
+          if (API_BASE) {
+            var ctrl0 = typeof AbortController !== 'undefined' ? new AbortController() : null;
+            var t0 = ctrl0 ? setTimeout(function() { ctrl0.abort(); }, 1600) : null;
+            var r0 = await fetch(API_BASE + '/api/ice-servers', ctrl0 ? { signal: ctrl0.signal } : undefined);
+            if (t0) clearTimeout(t0);
+            if (r0 && r0.ok) {
+              var j0 = await r0.json();
+              if (j0 && Array.isArray(j0.iceServers) && j0.iceServers.length > 0) {
+                return j0.iceServers.concat(base);
+              }
+            }
+          }
+        } catch (e) {}
         try {
           var ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
           var t = ctrl ? setTimeout(function() { ctrl.abort(); }, 1500) : null;
@@ -425,7 +475,7 @@ export function buildWebRtcCallHtml(params: {
             if (rawIce) {
               var parsed = JSON.parse(rawIce);
               if (Array.isArray(parsed) && parsed.length > 0) {
-                return base.concat(parsed);
+                return parsed.concat(base);
               }
             }
           }
